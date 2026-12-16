@@ -1,7 +1,7 @@
 # Sesswire 首版设计
 
 - 日期：2026-12-16
-- 状态：设计草案，待用户审阅；未开始实现
+- 状态：用户确认继续，进入原生接口验证计划；未开始实现
 - 项目定位：A lightweight message router for agent sessions.
 - 第一目标：同一台 Windows 机器上的原生 Codex CLI 与 Claude Code 会话能够发现彼此、发送消息并收到关联正确的回复。
 
@@ -227,9 +227,15 @@ Sesswire 是会话通信的路由器与交换机。它负责发现、身份归�
 | Codex 活跃会话入口 | app-server 有 turn 操作；内部 agent mailbox 有即时投递语义 | 是否能安全连接任意独立打开的 CLI，原生拥有关系与入口限制；不得用内部子代理工具直接类推 |
 | CC 出站身份 | `CLAUDE_CODE_SESSION_ID` 注入 stdio MCP 子进程，但值保留在启动时 | `/clear`、显式与隐式恢复、MCP 重连后的身份校正，避免错发 |
 | CC hook 辅助绑定 | hook 输入有当前 `session_id`，可配置 MCP tool hook；启动 SessionStart 时 MCP 尚未就绪 | 业务调用与绑定准确关联、并发与重连、hook 再入；不假定一个连接永久等于一个会话 |
+| CC mod 候选 | 官方文档描述逐调用 `$.session.id()`、`$.session.send()` 和会话收发事件 | 本机版本是否支持、清空与恢复后的真实身份；CC 内部发送能力不等于外部产品已有入站入口 |
+| CC Channel 候选 | 官方文档定义自定义 MCP channel 与 `notifications/claude/channel`，可向打开的会话推送事件 | 本机 research preview 的可用条件、启动授权、忙碌时机与重连；通知仅有 transport write，没有原生接收 ACK |
 | CC 原生收信 | 官方 cross-session 文档描述 Windows named pipe、认证及接收策略 | 完整载荷、真实端点发现、认证、策略和回执含义 |
 | 已打开会话接入 | MCP 与 hook 提供接入机制 | 各版本能否原地加载配置或重连；需要恢复时给出真实说明 |
 | 传输确认 | 两端存在不同受理机制 | 是否有幂等编号和状态查询；不确定交付后如何安全恢复 |
+
+补充可靠性约束：已核对的 Codex 源码中，CLI `queue` 每次调用生成新的 `client_user_message_id`，未暴露由调用方复用该编号的参数。适配器通过重跑命令重试时，不能据此宣称原生幂等。协议层 `thread/queue/add` 的可控编号可另行验证，但前提是存在安全连接目标运行时的方式。
+
+CC 入站优先验证已公开完整协议的 Channel；named pipe 文档目前只给出了路径发现和首行认证，缺少完整消息帧与确认协议，不能自行猜测实现。Channel 是 research preview，不能只凭版本号判断可用；若只能证明通知写入 MCP transport，应记录写入证据并将原生接收保持为结果待确认。实验中额外调用观察工具是测试证据，不要求实际产品的每个接收 agent 自动回执。
 
 可行性验证矩阵：
 
@@ -263,10 +269,15 @@ Sesswire 是会话通信的路由器与交换机。它负责发现、身份归�
 - [Claude Code MCP](https://code.claude.com/docs/en/mcp)
 - [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 - [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
+- [Claude Code mods API](https://code.claude.com/docs/en/plugins/mods/api)
+- [Claude Code mods reference](https://code.claude.com/docs/en/plugins/mods/reference)
+- [Claude Code Channels](https://code.claude.com/docs/en/channels)
+- [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference)
 - [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 - [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
 - [Codex app-server](https://developers.openai.com/codex/app-server)
 - [Codex MCP tool metadata，固定源码快照](https://github.com/openai/codex/blob/45b87b451a4770c15f586c16b14eadedf3765913/codex-rs/core/src/mcp_tool_call.rs)
 - [Codex MCP connection pool，固定源码快照](https://github.com/openai/codex/blob/45b87b451a4770c15f586c16b14eadedf3765913/codex-rs/codex-mcp/src/connection_pool.rs)
+- [Codex queue command，固定源码快照](https://github.com/openai/codex/blob/45b87b451a4770c15f586c16b14eadedf3765913/codex-rs/tui/src/session_queue_commands.rs)
 
 源码快照证据不能替代具体安装版本的动态验证。

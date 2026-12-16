@@ -10,9 +10,10 @@ Sesswire 承担路由器和交换机的角色：处理会话地址、消息转�
 
 ## 当前状态
 
-项目处于设计阶段，尚无可运行的程序。当前仓库只包含设计文档。
+项目进入原生接口验证计划阶段，尚无可运行的程序。当前仓库包含设计与验证计划，未修改 Codex 或 Claude Code 的产品配置。
 
 - [首版设计](docs/superpowers/specs/2026-12-16-sesswire-design.md)：使用流程、寻址规则、适配器边界、可靠性与接口验证范围。
+- [Windows 原生接口验证计划](docs/superpowers/plans/2026-12-16-native-interface-verification.md)：先验证逐调用身份与已有会话入站，再确定正式实现方案。
 
 ## 首版方向
 
