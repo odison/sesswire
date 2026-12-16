@@ -12,7 +12,7 @@
 
 ## 范围和证据
 
-本计划产物是可运行的实验探针与实测报告。仓库当前只有文档，以下复选框均未执行。它不修改用户现有产品配置、不向当前工作会话发测试消息、不读取现有 transcript。临时 profile 可能需要独立登录；不复制登录文件，不打印凭证。
+本计划产物是可运行的实验探针与实测报告。Task 1 已完成本地协议自检；原生交互验证仍待独立登录，详见[执行记录](../reports/2026-12-16-native-interface-verification.md)。它不修改用户现有产品配置、不向当前工作会话发测试消息、不读取现有 transcript。不复制登录文件，不打印凭证。
 
 临时会话的正常认证、目录信任和 development Channel 确认由原生产品完成。若需要用户完成登录，应在准备好探针后再提出这一个具体阻塞，不先索取笼统授权。
 
@@ -28,10 +28,13 @@
 | tools/native-probe/codex.mjs | 读取原始 MCP 请求，只保存允许的身份字段 |
 | tools/native-probe/channel.mjs | CC stdio Channel、本机 HTTP 入站、显式观察工具 |
 | tools/native-probe/smoke.mjs | Channel 初始化与 HTTP 写入的本地验证，不调用模型 |
+| tools/native-probe/codex-smoke.mjs | 原始协议、身份冲突、等待上限与自然退出的合成验证 |
 | tools/native-probe/cc-mod/.claude-plugin/plugin.json | 临时 mod manifest |
 | tools/native-probe/cc-mod/hooks/hooks.json | 注册 mod 模块 |
 | tools/native-probe/cc-mod/hooks/register.js | 每次工具调用读取当前 CC ID |
 | tools/native-probe/README.md | 启动命令、实验提示、证据与退出步骤 |
+| tools/native-probe/prepare.ps1 | 创建独立测试目录与双会话 MCP 配置 |
+| tools/native-probe/start-session.ps1 | 可选的交互启动辅助脚本；不替代独立原生启动支持 |
 | .gitignore | 忽略探针依赖与生成类型；不忽略需要提交的 lockfile |
 | docs/superpowers/reports/2026-12-16-native-interface-verification.md | 执行后才创建的实测报告 |
 
@@ -39,7 +42,7 @@
 
 **Files:** 上表中的 package、codex、channel、smoke 和 .gitignore。
 
-- [ ] **Step 1: 建立独立依赖。** 创建 tools/native-probe/package.json：
+- [x] **Step 1: 建立独立依赖。** 创建 tools/native-probe/package.json：
 
 ~~~json
 {
@@ -58,7 +61,7 @@ node_modules/
 tools/native-probe/cc-mod/.claude-plugin/types/
 ~~~
 
-- [ ] **Step 2: 创建 Codex 原始协议探针。** tools/native-probe/codex.mjs 完整内容如下。读取原始 JSON，避免协议 schema 丢弃 root._meta；root 与 params 同字段冲突时返回身份未证实，不选择其中一个。仅实现本实验需要的 MCP lifecycle、identity、bounded wait，不宣称是通用 MCP server。
+- [x] **Step 2: 创建 Codex 原始协议探针。** 下方保留最初候选，已执行实现以 tools/native-probe/codex.mjs 为准。读取原始 JSON，避免协议 schema 丢弃 root._meta；root 与 params 同字段冲突时返回身份未证实，不选择其中一个。仅实现本实验需要的 MCP lifecycle、identity、bounded wait，不宣称是通用 MCP server。
 
 ~~~javascript
 import { appendFileSync } from 'node:fs'
@@ -125,7 +128,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 日志只含四个原生字段、冲突标志、时间和固定事件名；不记录模型正文、环境或整条 JSON-RPC。当前版本若拒绝这个最小 MCP 握手，记录实际协议错误后修正探针；不能通过假报已调用来越过验证。
 
-- [ ] **Step 3: 创建 Channel 探针。** tools/native-probe/channel.mjs 完整内容：
+- [x] **Step 3: 创建 Channel 探针。** 下方保留最初候选，已执行实现以 tools/native-probe/channel.mjs 为准：
 
 ~~~javascript
 import { appendFileSync, writeFileSync } from 'node:fs'
@@ -207,7 +210,7 @@ process.on('SIGTERM', () => { void stop() })
 
 这是实验服务，HTTP 受理只代表探针收到了输入。写入 transport 后仍明确返回 native_receipt=unknown。不要额外声明 Channel permission-relay capability，不接管用户工具审批。
 
-- [ ] **Step 4: 创建无需登录的 Channel smoke。** tools/native-probe/smoke.mjs：
+- [x] **Step 4: 创建无需登录的 Channel smoke。** 已实现的 tools/native-probe/smoke.mjs 在下方候选基础上补充自然退出及 PID/端口关闭验证；另有 codex-smoke.mjs 验证原始身份协议：
 
 ~~~javascript
 import assert from 'node:assert/strict'
@@ -247,13 +250,14 @@ try {
 } finally { await client.close() }
 ~~~
 
-- [ ] **Step 5: 安装、静态检查并运行 smoke。** 使用以下独立命令，每条检查退出码：
+- [x] **Step 5: 安装、静态检查并运行 smoke。** 使用以下独立命令，每条检查退出码：
 
 ~~~powershell
-npm install --prefix H:/work/plugins/sesswire/tools/native-probe --ignore-scripts
+npm --prefix H:/work/plugins/sesswire/tools/native-probe install --ignore-scripts --save-exact @modelcontextprotocol/sdk@1.32.2
 node --check H:/work/plugins/sesswire/tools/native-probe/codex.mjs
 node --check H:/work/plugins/sesswire/tools/native-probe/channel.mjs
 node H:/work/plugins/sesswire/tools/native-probe/smoke.mjs
+node H:/work/plugins/sesswire/tools/native-probe/codex-smoke.mjs
 ~~~
 
 预期 smoke 输出 PASS，包含证据目录，正常退出。只证明 MCP/HTTP 探针本身可用；未调用或验证 Claude Code。保存 package-lock.json；检查 npm ls 的直接依赖确为固定版本。
@@ -265,7 +269,7 @@ node H:/work/plugins/sesswire/tools/native-probe/smoke.mjs
 - [ ] **Step 1: 建立两个同目录的独立会话。** 打开两个新的 PowerShell，使用同一个临时 codex-home 和 workspace，分别设置不同 JSONL 路径。测试窗口中设置 CODEX_HOME 不影响当前工作窗口。首个窗口执行：
 
 ~~~powershell
-$probeRoot = Join-Path $env:TEMP ('sesswire-codex-' + [guid]::NewGuid().ToString('N'))
+$probeRoot = Join-Path $env:LOCALAPPDATA ('Sesswire/native-probe/sesswire-codex-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $probeRoot 'home'),(Join-Path $probeRoot 'workspace') | Out-Null
 $env:CODEX_HOME = Join-Path $probeRoot 'home'
 $probeLog = (Join-Path $probeRoot 'codex-a.jsonl').Replace('\','/')
@@ -274,6 +278,8 @@ codex --no-daemon --no-alt-screen -C (Join-Path $probeRoot 'workspace') -s read-
 ~~~
 
 第二窗口将 probeRoot 设置为首个窗口打印/记录的同一路径，使用同一 home、workspace，将日志文件改成 codex-b.jsonl；不新建第二个 profile。完成临时 profile 的正常登录，不读取或复制现有 auth 文件。若必须用户登录，准备到这一步再明确报告阻塞。
+
+本机预检发现 Codex 不允许在系统 TEMP 中创建 helper binaries，因此测试 home 改放 LOCALAPPDATA 下的独立目录。可运行 prepare.ps1 统一生成实际目录，启动命令以探针 README 为准。
 
 - [ ] **Step 2: 在 A/B 各调用一次 sesswire_identity。** 比较原始字段：两条 threadId 应不同；sessionId 单独保存，不用它代替精确线程身份。若字段缺失或 root/params 冲突，停止发送实验，记 identity-unproven。通过不代表 MCP 连接等于会话。
 
@@ -299,7 +305,7 @@ $queueFinished = Get-Date -Format o
 
 **Files:** cc-mod 的三个文件、tools/native-probe/README.md；临时证据。
 
-- [ ] **Step 1: 创建身份 mod。** manifest 内容：
+- [x] **Step 1: 创建身份 mod。** 已执行的 register.js 另声明 isDeferred=false、isReadOnly=true。manifest 内容：
 
 ~~~json
 {"name":"sesswire-probe","version":"0.1.0","description":"Disposable current-session identity probe"}
@@ -329,7 +335,7 @@ export function register(on) {
 
 逐调用执行 session.id，不缓存启动值，不接受模型填写 from/session_id。
 
-- [ ] **Step 2: 静态验证后建立临时 profile。** 先执行：
+- [ ] **Step 2: 静态验证后建立临时 profile。** 部分完成：静态校验通过，prepare.ps1 已建立隔离目录；独立登录与交互启动仍待执行。先执行：
 
 ~~~powershell
 claude plugin validate H:/work/plugins/sesswire/tools/native-probe/cc-mod
@@ -338,7 +344,7 @@ claude plugin validate H:/work/plugins/sesswire/tools/native-probe/cc-mod
 预期列出 session.start、tool.call 与相应 API，退出码 0。失败时停止 mod 分支。然后在新的 PowerShell 建立临时 profile、workspace 和 MCP config：
 
 ~~~powershell
-$probeRoot = Join-Path $env:TEMP ('sesswire-cc-' + [guid]::NewGuid().ToString('N'))
+$probeRoot = Join-Path $env:LOCALAPPDATA ('Sesswire/native-probe/sesswire-cc-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $probeRoot 'config'),(Join-Path $probeRoot 'workspace') | Out-Null
 $env:CLAUDE_CONFIG_DIR = Join-Path $probeRoot 'config'
 $probeConfig = Join-Path $probeRoot 'mcp-a.json'

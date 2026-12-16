@@ -1,0 +1,5 @@
+{
+  "name": "sesswire-probe",
+  "version": "0.1.0",
+  "description": "Disposable current-session identity probe"
+}
