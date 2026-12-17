@@ -1,2 +1,5 @@
 node_modules/
 tools/native-probe/cc-mod/.claude-plugin/types/
+tools/native-probe/cc-mod/tsconfig.json
+tools/native-probe/cc-poll-mod/.claude-plugin/types/
+tools/native-probe/cc-poll-mod/tsconfig.json

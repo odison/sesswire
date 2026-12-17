@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)][string]$ProbeRoot,
     [Parameter(Mandatory = $true)][ValidateSet('codex', 'claude')][string]$Product,
     [ValidateSet('a', 'b')][string]$Slot = 'a',
-    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')][string]$Resume
+    [ValidatePattern('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')][string]$Resume,
+    [ValidateSet('isolated', 'current')][string]$ProfileMode = 'isolated'
 )
 
 Set-StrictMode -Version Latest
@@ -29,6 +30,8 @@ if (-not [IO.Path]::IsPathRooted($nodePath) -or -not (Test-Path -LiteralPath $no
     throw 'Prepared Node executable is missing. Run prepare.ps1 again.'
 }
 $workspace = Join-Path $probeRootPath 'workspace'
+# Application lookup bypasses PowerShell functions and aliases. Current mode inherits
+# exported environment; it does not reproduce environment setup inside shell wrappers.
 $commandPath = (Get-Command $Product -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 
 if ($Product -eq 'codex') {
@@ -37,7 +40,7 @@ if ($Product -eq 'codex') {
     $commandConfig = 'mcp_servers.sesswire_probe.command=' + ($nodePath.Replace('\', '/') | ConvertTo-Json -Compress)
     $argumentConfig = 'mcp_servers.sesswire_probe.args=' + (
         @($codexProbe.Replace('\', '/'), (Join-Path $probeRootPath "codex-$Slot.jsonl").Replace('\', '/')) | ConvertTo-Json -Compress)
-    $nativeArguments = @('--no-daemon', '--no-alt-screen', '-C', $workspace, '-s', 'read-only', '-a', 'never',
+    $nativeArguments = @('--no-daemon', '--no-alt-screen', '-C', $workspace, '-s', 'read-only', '-a', 'on-request',
         '-c', $commandConfig, '-c', $argumentConfig, '-c', 'mcp_servers.sesswire_probe.required=true')
     if ($Resume) { $nativeArguments += @('resume', $Resume) }
     $profileName = 'CODEX_HOME'
@@ -82,11 +85,13 @@ $locationPushed = $false
 $nativeProcess = $null
 $nativeExitCode = 1
 try {
-    foreach ($name in $environmentNames) {
-        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    if ($ProfileMode -eq 'isolated') {
+        foreach ($name in $environmentNames) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable($profileName, $profilePath, 'Process')
     }
-    [Environment]::SetEnvironmentVariable($profileName, $profilePath, 'Process')
     Push-Location -LiteralPath $workspace
     $locationPushed = $true
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo

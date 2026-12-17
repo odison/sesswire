@@ -44,8 +44,9 @@ $marker = [ordered]@{
 
 Write-Output $probeRoot
 Write-Host 'Prepared workspace, codex-home, cc-config and separate A/B Channel configurations.'
-Write-Host 'In a NEW PowerShell, follow README.md to clear explicit auth variables and log in normally.'
-Write-Host ('Codex profile: ' + (Join-Path $probeRoot 'codex-home'))
-Write-Host ('Claude profile: ' + (Join-Path $probeRoot 'cc-config'))
-Write-Host ('Optional start: & "' + (Join-Path $probeDirectory 'start-session.ps1') + '" -ProbeRoot "' + $probeRoot + '" -Product codex -Slot a')
+Write-Host 'In a NEW PowerShell with your existing provider environment, follow README.md and use -ProfileMode current.'
+Write-Host 'Keep inherited profile/auth/provider settings in current mode. Isolated profile authentication is optional.'
+Write-Host ('Optional isolated Codex profile: ' + (Join-Path $probeRoot 'codex-home'))
+Write-Host ('Optional isolated Claude profile: ' + (Join-Path $probeRoot 'cc-config'))
+Write-Host ('Optional start: & "' + (Join-Path $probeDirectory 'start-session.ps1') + '" -ProbeRoot "' + $probeRoot + '" -Product codex -Slot a -ProfileMode current')
 Write-Host 'Use the same root and -Slot b in a second PowerShell. No windows or native sessions were opened.'
