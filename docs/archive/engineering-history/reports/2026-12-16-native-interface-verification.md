@@ -2,7 +2,7 @@
 
 - 日期：2026-12-16 至 2026-12-17；历史执行记录中的本地时间为 Asia/Shanghai，UTC+08:00；JSONL 中的 `Z` 表示 UTC。
 - 当前状态（2026-12-17 证据核对）：本地协议探针通过；沿用已有 provider 已证明 Codex A/B 真实逐调用身份、一次 A 空闲 queue 受理及终端/模型观察。CC polling 已证明真实身份、新鲜空闲会话入站、两个同时在线原生进程在同 cwd/独立探针端口下各目标的一次定向投递，以及同一 A 进程 /clear 后原生 UUID 变化和首次新身份投递/模型观察。
-- 当前边界：Codex A/B 投递隔离、有效忙时实验、离线 queue/resume，以及 CC 忙时、resume/reconnect 仍未完成；CC 的双进程结果只覆盖本次有界拓扑，不扩展为跨 namespace、错误配置或多运行时同 ID 的隔离证明。首次终端可见时间未捕获；CC A、B、A /clear 后的 ingress→observe 分别为 36.518 / 37.977 / 48.853 秒，不计 30 秒内观察通过或完整任务完成。CC Channel 仍 unavailable，部分 identity 后中转站 502 单独保留。官方账号登录不是当前 provider 路径的前置条件。
+- 当前边界：Codex 同目录双会话定向投递已补充于第 9 节；有效忙时实验、离线 queue/resume，以及 CC 忙时、resume/reconnect 仍未完成。两产品的双进程结果只覆盖各次有界拓扑，不扩展为跨 namespace、错误配置或多运行时同 ID 的隔离证明。首次终端可见时间未捕获；CC A、B、A /clear 后的 ingress→observe 分别为 36.518 / 37.977 / 48.853 秒，不计 30 秒内观察通过或完整任务完成。CC Channel 仍 unavailable，部分 identity 后中转站 502 单独保留。官方账号登录不是当前 provider 路径的前置条件。最小路由核心现已实现并进行本地验证；真实跨产品往返仍未验收。
 - 代码：`probe/native-interfaces`；基础探针提交 `f6bb9c2`。
 - 范围：第 1–4 节记录 12 月 16 日的本地检查；第 7–8 节补记沿用当前 provider 的原生交互与独立 polling 结果。
 
@@ -93,7 +93,7 @@ CC 静态校验识别 `session.start`、`tool.call{tool=mcp__sesswire-probe__ide
 
 ## 5. 继续执行
 
-继续按[探针说明](../../../tools/native-probe/README.md)使用现有中转站/provider 和 `-ProfileMode current`。该模式保留继承的 profile、认证和 provider 环境；不要设置空 profile 或清理认证变量。第 7–8 节已有真实 identity、Codex A 入站、CC polling 有界双进程定向投递和 /clear 后新身份入站证据，后续使用本轮准备的 workspace、一次性 MCP 参数和独立 A/B 证据路径补齐有效忙时实验、Codex 双会话投递隔离、离线恢复及 CC resume/reconnect；每个新增或恢复的测试会话仍需记录当次原生身份，不能借用旧会话身份。官方登录状态仅作诊断；目录信任及 Channel 确认仍需保留原生交互步骤。主动选择隔离认证时仍可使用 `isolated` 模式。
+继续按[探针说明](../../../../tools/probes/native/README.md)使用现有中转站/provider 和 `-ProfileMode current`。该模式保留继承的 profile、认证和 provider 环境；不要设置空 profile 或清理认证变量。第 7–8 节已有真实 identity、Codex A 入站、CC polling 有界双进程定向投递和 /clear 后新身份入站证据，后续使用本轮准备的 workspace、一次性 MCP 参数和独立 A/B 证据路径补齐有效忙时实验、Codex 双会话投递隔离、离线恢复及 CC resume/reconnect；每个新增或恢复的测试会话仍需记录当次原生身份，不能借用旧会话身份。官方登录状态仅作诊断；目录信任及 Channel 确认仍需保留原生交互步骤。主动选择隔离认证时仍可使用 `isolated` 模式。
 
 身份、原生入站及同目录双会话条件成立之后，再写最小单播往返实现计划。当前不选定正式路由核心的框架，不把实验启动辅助脚本当成用户必须使用的入口。
 
@@ -151,3 +151,13 @@ CC 静态校验识别 `session.start`、`tool.call{tool=mcp__sesswire-probe__ide
 原生实验收尾后，根代理再次运行三组 smoke，退出码均为 0：Codex 合成协议证据 `C:/Users/odison/AppData/Local/Temp/sesswire-codex-smoke-9HT7G2`；Channel transport 证据 `C:/Users/odison/AppData/Local/Temp/sesswire-channel-smoke-AEw5mB`；polling fake-host 证据 `C:/Users/odison/AppData/Local/Temp/sesswire-poll-smoke-wxtpeB`。PowerShell 7 与 Windows PowerShell 5 的脚本解析，以及最终新增 polling JavaScript 语法检查均通过。上述本地检查不扩大原生实验的结论。
 
 这里的两个目标分别接收外部测试请求，尚未让 A 向 B 发消息或让 B 回复 A；不能称为会话互通闭环。待完成：CC polling resume/reconnect、有效忙时及离线恢复，更广拓扑和错误配置下的隔离；Codex A/B 定向投递隔离、有效忙时实验、离线 queue 与精确 resume；两产品未配置会话热接入；最终跨产品往返。30 秒内观察和精确首次可见时间没有通过证据。正式路由核心尚未实现。
+
+## 9. 2026-12-17 Codex 双会话定向投递
+
+在同一准备 workspace、沿用现有 provider/profile 的两个新 Codex CLI 原生交互进程 C/D 中，分别通过本次 MCP identity 工具取得 threadId；两次均 `conflict=false`。会话 UUID 分别为 `01a2828e-2bba-77b1-bd42-12fe88c2563b` 与 `01a2828e-2ba8-7913-8e0f-2b97e1592760`。每个 UUID 只运行一次 `codex queue --thread <本次 threadId> --message <唯一 marker>`，未使用 `--resume`、`--last` 或重试；两次命令退出码均为 0，原生返回各自的 queued message ID。
+
+C 的 marker `sesswire-c-target-a52fc22de91148adaf09669085b5c7f6` 和 D 的 marker `sesswire-d-target-b2219c6480cf424499ce397038530a62` 均出现在各自终端；稍后的终端检查也分别看到了模型原样回显。两边捕获输出都没有出现对方 marker，因此本次有界同目录双进程测试支持按真实 thread UUID 定向投递。首次检查时两个模型仍在工作；后一次检查才观察到回显。检查间隔内没有连续采样，精确首次回显时间及 30 秒内是否观察到均未知。没有重新投递 marker。
+
+两会话分别在 06:01:44–06:01:47 UTC 通过 `/exit` 正常退出，退出码均为 0。06:04:08.0169371 UTC 清理核对确认两个 Codex PID、两个 MCP Node PID 均已消失，没有残留匹配进程。未向用户现有工作会话发送消息，也未改 provider、profile、认证或全局配置。原生 identity 和队列记录见准备目录 `codex-c.jsonl`、`codex-d.jsonl`、`codex-targeting-cd.jsonl`。
+
+本结果不证明忙时读取、离线恢复、resume、热接入或 Codex↔Claude Code 的消息往返；这些保持待验证。Codex 退出码 0 仍只表示原生队列接受，不等于模型已读或处理。

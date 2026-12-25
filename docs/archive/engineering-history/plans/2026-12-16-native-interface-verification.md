@@ -14,7 +14,7 @@
 
 本计划产物是可运行的实验探针与实测报告。Task 1 已完成本地协议自检；2026-12-17 沿用已有 provider 已取得 Codex A/B 的真实逐调用身份、一次 A 空闲 queue 受理及终端/模型观察。CC polling 已证明新鲜空闲会话入站、同 cwd/独立端口的两个同时在线原生进程各目标一次定向投递，以及原 A 进程 /clear 后实际原生 UUID 变化与首次新身份入站；两日志未见对方 marker。该结果只覆盖本次有界拓扑。精确首次可见延迟、有效忙时实验、Codex 投递隔离与离线 queue/resume、CC resume/reconnect 尚未完成；CC Channel 仍明确 unavailable。三次 polling ingress→observe 为 36.518 / 37.977 / 48.853 秒，不计 30 秒内观察通过，也不证明完整任务完成。详见[执行记录](../reports/2026-12-16-native-interface-verification.md)第 7–8 节。探针不直接修改用户现有产品配置、不向当前工作会话发测试消息、不读取现有 transcript。不读取或复制登录文件，不打印凭证。
 
-2026-12-17 修正后的执行入口以[探针说明](../../../tools/native-probe/README.md)为准：已有中转站用户显式使用 `-ProfileMode current`，保留 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、key、token、base URL 和其他 provider 环境，不设置空 profile、不清理认证变量。启动器的默认 `isolated` 保留原有 profile/认证环境处理，只供主动选择隔离认证的实验使用。原生独立启动也必须遵守所选模式。Codex 执行命令保留 read-only sandbox，并使用 `-a on-request`，按原生提示批准已知探针工具；`-a never` 会阻止需要审批的 MCP 调用。下方历史候选中的审批参数不作为当前执行命令。
+2026-12-17 修正后的执行入口以[探针说明](../../../../tools/probes/native/README.md)为准：已有中转站用户显式使用 `-ProfileMode current`，保留 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、key、token、base URL 和其他 provider 环境，不设置空 profile、不清理认证变量。启动器的默认 `isolated` 保留原有 profile/认证环境处理，只供主动选择隔离认证的实验使用。原生独立启动也必须遵守所选模式。Codex 执行命令保留 read-only sandbox，并使用 `-a on-request`，按原生提示批准已知探针工具；`-a never` 会阻止需要审批的 MCP 调用。下方历史候选中的审批参数不作为当前执行命令。
 
 官方 `login status` / `auth status` 只作诊断，不作为所有 provider 的统一门槛。已有 provider 是否可用，必须由新测试会话实际调用模型并成功执行本次 identity 工具来确定；本轮已取得 Codex A/B 与 CC A 的真实 identity，CC 在 identity 后的模型请求另出现中转站 502，不能将身份成功扩展为该路径持续可用。目录信任和 development Channel 确认由原生产品完成。只有实际启动报告具体认证或 provider 错误时，才记录该路径的阻塞，不预先要求完成官方账号登录。Claude Code 的 [Channels 官方说明](https://code.claude.com/docs/en/channels)要求 claude.ai 或 Console API key 认证，并列出不支持的云平台；任意中转站是否支持模型及 Channel 仍需分别取得真实证据。
 
@@ -26,28 +26,28 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| tools/native-probe/package.json | 独立探针依赖，不决定产品语言与框架 |
-| tools/native-probe/codex.mjs | 读取原始 MCP 请求，只保存允许的身份字段 |
-| tools/native-probe/channel.mjs | CC stdio Channel、本机 HTTP 入站、显式观察工具 |
-| tools/native-probe/smoke.mjs | Channel 初始化与 HTTP 写入的本地验证，不调用模型 |
-| tools/native-probe/codex-smoke.mjs | 原始协议、身份冲突、等待上限与自然退出的合成验证 |
-| tools/native-probe/cc-mod/.claude-plugin/plugin.json | 临时 mod manifest |
-| tools/native-probe/cc-mod/hooks/hooks.json | 注册 mod 模块 |
-| tools/native-probe/cc-mod/hooks/register.js | 每次工具调用读取当前 CC ID |
-| tools/native-probe/cc-poll.mjs | 独立 loopback 入站、逐 UUID 单次 polling handoff 与非敏感事件 |
-| tools/native-probe/cc-poll-mod/hooks/register.js | 公开 mod API 读取原生 UUID、默认 prompt.submit 与显式 observe |
-| tools/native-probe/cc-poll-smoke.mjs | fake-host、本机 HTTP、单次 handoff 与身份隔离的本地验证 |
-| tools/native-probe/README.md | 启动命令、实验提示、证据与退出步骤 |
-| tools/native-probe/prepare.ps1 | 创建独立测试目录与双会话 MCP 配置 |
-| tools/native-probe/start-session.ps1 | 可选的交互启动辅助脚本；不替代独立原生启动支持 |
+| tools/probes/native/package.json | 独立探针依赖，不决定产品语言与框架 |
+| tools/probes/native/codex.mjs | 读取原始 MCP 请求，只保存允许的身份字段 |
+| tools/probes/native/channel.mjs | CC stdio Channel、本机 HTTP 入站、显式观察工具 |
+| tools/probes/native/smoke.mjs | Channel 初始化与 HTTP 写入的本地验证，不调用模型 |
+| tools/probes/native/codex-smoke.mjs | 原始协议、身份冲突、等待上限与自然退出的合成验证 |
+| tools/probes/native/cc-mod/.claude-plugin/plugin.json | 临时 mod manifest |
+| tools/probes/native/cc-mod/hooks/hooks.json | 注册 mod 模块 |
+| tools/probes/native/cc-mod/hooks/register.js | 每次工具调用读取当前 CC ID |
+| tools/probes/native/cc-poll.mjs | 独立 loopback 入站、逐 UUID 单次 polling handoff 与非敏感事件 |
+| tools/probes/native/cc-poll-mod/hooks/register.js | 公开 mod API 读取原生 UUID、默认 prompt.submit 与显式 observe |
+| tools/probes/native/cc-poll-smoke.mjs | fake-host、本机 HTTP、单次 handoff 与身份隔离的本地验证 |
+| tools/probes/native/README.md | 启动命令、实验提示、证据与退出步骤 |
+| tools/probes/native/prepare.ps1 | 创建独立测试目录与双会话 MCP 配置 |
+| tools/probes/native/start-session.ps1 | 可选的交互启动辅助脚本；不替代独立原生启动支持 |
 | .gitignore | 忽略探针依赖与生成类型；不忽略需要提交的 lockfile |
-| docs/superpowers/reports/2026-12-16-native-interface-verification.md | 执行后才创建的实测报告 |
+| docs/archive/engineering-history/reports/2026-12-16-native-interface-verification.md | 执行后才创建的实测报告 |
 
 ### Task 1: 准备独立探针和本地检查
 
 **Files:** 上表中的 package、codex、channel、smoke 和 .gitignore。
 
-- [x] **Step 1: 建立独立依赖。** 创建 tools/native-probe/package.json：
+- [x] **Step 1: 建立独立依赖。** 创建 tools/probes/native/package.json：
 
 ~~~json
 {
@@ -63,10 +63,10 @@
 
 ~~~gitignore
 node_modules/
-tools/native-probe/cc-mod/.claude-plugin/types/
+tools/probes/native/cc-mod/.claude-plugin/types/
 ~~~
 
-- [x] **Step 2: 创建 Codex 原始协议探针。** 下方保留最初候选，已执行实现以 tools/native-probe/codex.mjs 为准。读取原始 JSON，避免协议 schema 丢弃 root._meta；root 与 params 同字段冲突时返回身份未证实，不选择其中一个。仅实现本实验需要的 MCP lifecycle、identity、bounded wait，不宣称是通用 MCP server。
+- [x] **Step 2: 创建 Codex 原始协议探针。** 下方保留最初候选，已执行实现以 tools/probes/native/codex.mjs 为准。读取原始 JSON，避免协议 schema 丢弃 root._meta；root 与 params 同字段冲突时返回身份未证实，不选择其中一个。仅实现本实验需要的 MCP lifecycle、identity、bounded wait，不宣称是通用 MCP server。
 
 ~~~javascript
 import { appendFileSync } from 'node:fs'
@@ -133,7 +133,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 日志只含四个原生字段、冲突标志、时间和固定事件名；不记录模型正文、环境或整条 JSON-RPC。当前版本若拒绝这个最小 MCP 握手，记录实际协议错误后修正探针；不能通过假报已调用来越过验证。
 
-- [x] **Step 3: 创建 Channel 探针。** 下方保留最初候选，已执行实现以 tools/native-probe/channel.mjs 为准：
+- [x] **Step 3: 创建 Channel 探针。** 下方保留最初候选，已执行实现以 tools/probes/native/channel.mjs 为准：
 
 ~~~javascript
 import { appendFileSync, writeFileSync } from 'node:fs'
@@ -215,7 +215,7 @@ process.on('SIGTERM', () => { void stop() })
 
 这是实验服务，HTTP 受理只代表探针收到了输入。写入 transport 后仍明确返回 native_receipt=unknown。不要额外声明 Channel permission-relay capability，不接管用户工具审批。
 
-- [x] **Step 4: 创建无需登录的 Channel smoke。** 已实现的 tools/native-probe/smoke.mjs 在下方候选基础上补充自然退出及 PID/端口关闭验证；另有 codex-smoke.mjs 验证原始身份协议：
+- [x] **Step 4: 创建无需登录的 Channel smoke。** 已实现的 tools/probes/native/smoke.mjs 在下方候选基础上补充自然退出及 PID/端口关闭验证；另有 codex-smoke.mjs 验证原始身份协议：
 
 ~~~javascript
 import assert from 'node:assert/strict'
@@ -258,18 +258,18 @@ try {
 - [x] **Step 5: 安装、静态检查并运行 smoke。** 使用以下独立命令，每条检查退出码：
 
 ~~~powershell
-npm --prefix H:/work/plugins/sesswire/tools/native-probe install --ignore-scripts --save-exact @modelcontextprotocol/sdk@1.32.2
-node --check H:/work/plugins/sesswire/tools/native-probe/codex.mjs
-node --check H:/work/plugins/sesswire/tools/native-probe/channel.mjs
-node H:/work/plugins/sesswire/tools/native-probe/smoke.mjs
-node H:/work/plugins/sesswire/tools/native-probe/codex-smoke.mjs
+npm --prefix H:/work/plugins/sesswire/tools/probes/native install --ignore-scripts --save-exact @modelcontextprotocol/sdk@1.32.2
+node --check H:/work/plugins/sesswire/tools/probes/native/codex.mjs
+node --check H:/work/plugins/sesswire/tools/probes/native/channel.mjs
+node H:/work/plugins/sesswire/tools/probes/native/smoke.mjs
+node H:/work/plugins/sesswire/tools/probes/native/codex-smoke.mjs
 ~~~
 
 预期 smoke 输出 PASS，包含证据目录，正常退出。只证明 MCP/HTTP 探针本身可用；未调用或验证 Claude Code。保存 package-lock.json；检查 npm ls 的直接依赖确为固定版本。
 
 ### Task 2: 原生 Codex 的身份与 queue
 
-**Files:** tools/native-probe/README.md；临时日志；实测后报告。
+**Files:** tools/probes/native/README.md；临时日志；实测后报告。
 
 - [x] **Step 1: 建立两个同目录的独立会话。** 2026-12-17 已在相同 workspace、现有 provider/profile 中建立 A/B 独立原生会话，分别写入 codex-a.jsonl / codex-b.jsonl；来源区分证据见报告第 7 节。复现实验时打开两个新的、已配置好现有 provider 环境的 PowerShell，按探针 README 使用同一个准备目录与 workspace、不同 JSONL 路径；当前路径保留相同的继承 profile 和认证环境，显式使用 `-ProfileMode current`。以下保留最初的隔离 profile 候选命令，仅用于主动选择 `isolated` 的实验，不能在 current 模式执行其中覆盖 CODEX_HOME 的步骤：
 
@@ -278,7 +278,7 @@ $probeRoot = Join-Path $env:LOCALAPPDATA ('Sesswire/native-probe/sesswire-codex-
 New-Item -ItemType Directory -Path (Join-Path $probeRoot 'home'),(Join-Path $probeRoot 'workspace') | Out-Null
 $env:CODEX_HOME = Join-Path $probeRoot 'home'
 $probeLog = (Join-Path $probeRoot 'codex-a.jsonl').Replace('\','/')
-$probeArgs = 'mcp_servers.sesswire_probe.args=["H:/work/plugins/sesswire/tools/native-probe/codex.mjs","' + $probeLog + '"]'
+$probeArgs = 'mcp_servers.sesswire_probe.args=["H:/work/plugins/sesswire/tools/probes/native/codex.mjs","' + $probeLog + '"]'
 codex --no-daemon --no-alt-screen -C (Join-Path $probeRoot 'workspace') -s read-only -a never -c 'mcp_servers.sesswire_probe.command="node"' -c $probeArgs -c 'mcp_servers.sesswire_probe.required=true'
 ~~~
 
@@ -310,7 +310,7 @@ $queueFinished = Get-Date -Format o
 
 ### Task 3: Claude Code 的当前身份与 Channel
 
-**Files:** cc-mod 的三个文件、tools/native-probe/README.md；临时证据。
+**Files:** cc-mod 的三个文件、tools/probes/native/README.md；临时证据。
 
 - [x] **Step 1: 创建身份 mod。** 已执行的 register.js 另声明 isDeferred=false、isReadOnly=true。manifest 内容：
 
@@ -345,7 +345,7 @@ export function register(on) {
 - [x] **Step 2: 静态验证后建立新测试会话。** 静态校验通过，prepare.ps1 已建立准备目录；2026-12-17 已沿用现有 provider 原生交互启动并实际执行 identity，返回 sessionId=`38ae224d-b5ab-46b6-b5df-3dfdcb630871`。之后模型请求出现中转站 502，Channel unavailable，分别记录为后续路径问题。复现实验时先执行：
 
 ~~~powershell
-claude plugin validate H:/work/plugins/sesswire/tools/native-probe/cc-mod
+claude plugin validate H:/work/plugins/sesswire/tools/probes/native/cc-mod
 ~~~
 
 预期列出 session.start、tool.call 与相应 API，退出码 0。失败时停止 mod 分支。当前路径在新的、已配置 provider 的 PowerShell 中按探针 README 使用准备目录，保留继承的 CLAUDE_CONFIG_DIR 和全部认证/provider 环境，显式使用 `-ProfileMode current`。以下保留最初的隔离 profile 候选，仅用于主动选择 `isolated` 的实验，不能在 current 模式执行其中覆盖 CLAUDE_CONFIG_DIR 的步骤：
@@ -355,10 +355,10 @@ $probeRoot = Join-Path $env:LOCALAPPDATA ('Sesswire/native-probe/sesswire-cc-' +
 New-Item -ItemType Directory -Path (Join-Path $probeRoot 'config'),(Join-Path $probeRoot 'workspace') | Out-Null
 $env:CLAUDE_CONFIG_DIR = Join-Path $probeRoot 'config'
 $probeConfig = Join-Path $probeRoot 'mcp-a.json'
-$server = @{ command='node'; args=@('H:/work/plugins/sesswire/tools/native-probe/channel.mjs',(Join-Path $probeRoot 'cc-a.jsonl'),(Join-Path $probeRoot 'ready-a.json')) }
+$server = @{ command='node'; args=@('H:/work/plugins/sesswire/tools/probes/native/channel.mjs',(Join-Path $probeRoot 'cc-a.jsonl'),(Join-Path $probeRoot 'ready-a.json')) }
 @{ mcpServers=@{ 'sesswire-probe-channel'=$server } } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $probeConfig -Encoding utf8
 Set-Location -LiteralPath (Join-Path $probeRoot 'workspace')
-claude --strict-mcp-config --mcp-config $probeConfig --plugin-dir H:/work/plugins/sesswire/tools/native-probe/cc-mod --dangerously-load-development-channels server:sesswire-probe-channel
+claude --strict-mcp-config --mcp-config $probeConfig --plugin-dir H:/work/plugins/sesswire/tools/probes/native/cc-mod --dangerously-load-development-channels server:sesswire-probe-channel
 ~~~
 
 保持 interactive，完成原生确认；不得使用 -p 代替交互验证。隔离模式如需认证，由产品正常完成；current 模式不以完成官方登录为前提。当前 help 未列出的 development flag 由官方 Channel 说明给出，实际参数被拒绝或 Channel 被 policy/provider 禁用时如实记阻塞，不能按版本号或模型调用成功断定 Channel 可用。
@@ -382,7 +382,7 @@ Invoke-WebRequest -Uri ('http://127.0.0.1:' + $ready.port + '/in') -Method Post 
 
 ### Task 3A: 不依赖 Channel 的实验性 polling 入站
 
-**Files:** tools/native-probe/cc-poll.mjs、cc-poll-mod、cc-poll-smoke.mjs、README；ProbeRoot 下 cc-poll-a.jsonl 与 native-experiments.jsonl。
+**Files:** tools/probes/native/cc-poll.mjs、cc-poll-mod、cc-poll-smoke.mjs、README；ProbeRoot 下 cc-poll-a.jsonl 与 native-experiments.jsonl。
 
 - [x] **Step 1: 本地边界、验证与审查。** 两轮 Node 语法检查和 fake-host smoke 通过，末次证据为 `C:/Users/odison/AppData/Local/Temp/sesswire-poll-smoke-WxuXjg`；plugin validate 为 success=true、退出 0，规格和质量审查批准。首轮原生提示 observe 不能声明 isReadOnly=false，已省略该 trait；identity 保持 true。
 - [x] **Step 2: 真实身份与一次新鲜空闲会话入站。** 修正后的 identity 实际返回 `pollActive=true`，后续 relay 502 单独保留。独立新会话 `a4e4d03f-dc0b-4a97-9969-e99e0928b160` 在首个用户 turn 前由实际 $.session.id 轮询注册；单次 marker 经 HTTP ingress、handoff、native accepted，最后由相同原生 UUID 的模型 observe 闭环确认。报告第 8 节列出 marker 和 UTC 时间。Stop 后另一 marker 的 dropped 不重投，原因仍未证实。
@@ -394,7 +394,7 @@ Invoke-WebRequest -Uri ('http://127.0.0.1:' + $ready.port + '/in') -Method Post 
 
 ### Task 4: 已打开会话接入与报告
 
-**Files:** tools/native-probe/README.md、docs/superpowers/reports/2026-12-16-native-interface-verification.md；根据实测修订 spec。
+**Files:** tools/probes/native/README.md、docs/archive/engineering-history/reports/2026-12-16-native-interface-verification.md；根据实测修订 spec。
 
 - [ ] **Step 1: 独立打开路径。** 在同一所选 profile/provider 环境和准备好的测试 workspace 原生启动 A/B，不通过未来 Sesswire launcher。current 模式保留认证与 provider 环境。产品提前配置探针后的原生启动，与完全未配置会话的热接入是两项能力，分别报告。
 
