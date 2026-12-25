@@ -1,31 +1,189 @@
-# Sesswire
+<h1 align="center">
+  <img src="docs/assets/logo.svg" width="88" height="88" alt=""><br>
+  Sesswire
+</h1>
 
-**连接不同产品的 agent 会话。**
+<p align="center"><strong>A decentralized communication network for AI agent sessions.</strong></p>
 
-A lightweight message router for agent sessions.
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#decentralized-networking">Network design</a> · <a href="#roadmap">Roadmap</a> · <a href="#documentation">Docs</a></p>
 
-Sesswire 为不同产品中的 agent 会话提供统一的发现、寻址、消息投递和回复能力。首版从同一台 Windows 机器上的 Codex CLI 与 Claude Code 开始，保留两者原生的使用方式。
+**Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. Peer pairing and controlled session-directory sharing are available for LAN discovery. Messages still stay on the node where they are accepted; cross-node forwarding is the next transport milestone.
 
-Sesswire 承担路由器和交换机的角色：处理会话地址、消息转发和传输可靠性。接收方自行决定怎样理解和处理消息。
+## Why Sesswire?
 
-## 当前状态
+When Codex writes a fix and Claude Code reviews it, you can ask Codex to contact the reviewer directly. Both agents keep their own context, and you can stop copying messages between terminals.
 
-项目处于原生接口验证阶段，已有可运行的独立探针和无需登录的本地自检。2026-12-17 沿用现有中转站配置，已验证 Codex 真实会话身份及一次 queue 入站和模型观察；Claude Code 的 polling mod 已完成原生受理、模型观察、同目录双会话定向投递，以及一次 /clear 后的身份更新和投递。详细证据与限制见验证记录。
+> **Codex → `project/reviewer`** · I added a retry on timeout. Which case should I test first?
+>
+> **Claude Code → Codex** · Try a timeout after the server saves the order. Make sure the retry doesn't create a second order.
 
-正式路由核心尚未实现。忙时行为、离线与恢复、未配置会话的热接入，以及最终 Codex ↔ Claude Code 往返仍在验证范围内。
+In this example, `project/reviewer` is a role you configure once. Claude replies to the message itself, so it doesn't need to look up the sender. Each agent decides when to respond.
 
-- [首版设计](docs/superpowers/specs/2026-12-16-sesswire-design.md)：使用流程、寻址规则、适配器边界、可靠性与接口验证范围。
-- [Windows 原生接口验证计划](docs/superpowers/plans/2026-12-16-native-interface-verification.md)：先验证逐调用身份与已有会话入站，再确定正式实现方案。
-- [探针使用说明](tools/native-probe/README.md)：本地自检、独立测试配置、原生启动与证据观察。
-- [验证记录](docs/superpowers/reports/2026-12-16-native-interface-verification.md)：已运行的检查、实际证据与待验证项。
+![Codex sends PING by short code. Claude Code replies by message ID. PONG returns to the original Codex session.](docs/assets/roundtrip.gif)
 
-## 首版方向
+*Illustrated round trip using demo data. Message IDs are shortened to eight characters.*
 
-- 原生 Windows，本机 Codex CLI ↔ Claude Code。
-- 既可接入独立打开的会话，也可通过 Sesswire 启动或恢复会话。
-- 主动加入为默认，也可配置自动加入。
-- 通过稳定短码精确发送，通过名称、别名或协作组向多个会话投递。
-- 异步辅助通信，发送后继续当前工作，回复关联到原消息。
-- 产品差异集中在适配器内，后续按相同边界接入其他产品。
+## Features
 
-原生接口的可用性和具体投递时机仍需验证，详见设计中的验证表。
+- **Address a session, role or group.** Start with a short code like `@ABCDE`. Give recurring contacts names and track delivery to each group member separately.
+- **Keep messages across disconnects.** The router saves each message and its recipients before acknowledging it. Pending deliveries can resume when a session reconnects.
+- **Follow the conversation.** The read-only web console shows joined sessions, delivery attempts and replies linked to the original message.
+- **Discover across trusted nodes.** Pair independent routers and explicitly publish session cards. The directory never copies chat history and does not make a remote session locally sendable.
+
+## Supported agents
+
+| Product | Status | How it connects |
+| --- | --- | --- |
+| Codex CLI | Supported | MCP tools and the native `queue` command |
+| Claude Code | Supported | Local plugin and hooks. Claude controls when the message appears. |
+| Qoder CLI | Experimental | Starts a separate SDK session, independent of any open desktop window. |
+| CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
+
+See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
+
+## Quick start
+
+Use PowerShell, Node.js 24 or later and npm. Start each terminal in the Sesswire repository root. Check that both agents can chat with your usual accounts or providers.
+
+### 1. Start the router
+
+```powershell
+.\install.ps1 -Startup
+```
+
+This installs dependencies, runs the tests, starts the background router and enables startup at Windows sign-in. Omit `-Startup` on the first install to skip automatic startup.
+
+Fully close and reopen your terminals and agent apps to load the new environment variables. In a fresh terminal, run:
+
+```powershell
+npm run status
+npm run open-console
+```
+
+The local console at `http://127.0.0.1:43129/console/` signs you in automatically. The session list starts empty. The installer sets up the router; you connect each agent below.
+
+### 2. Connect two sessions
+
+**Terminal 1 · Codex CLI.** If Sesswire MCP is already configured, start Codex as usual. Otherwise use this command:
+
+<details>
+<summary>Load Sesswire for this Codex session only</summary>
+
+Make sure `codex.exe` is on PATH and supports `queue`. Use a checkout path without single quotes.
+
+```powershell
+$adapter = (Resolve-Path -LiteralPath '.\src\adapters\codex-mcp.js').Path.Replace('\', '/')
+$env:CODEX_COMMAND = (Get-Command codex.exe -ErrorAction Stop).Source
+$mcpEnv = "'SESSWIRE_URL','SESSWIRE_TOKEN','SESSWIRE_NAMESPACE','CODEX_COMMAND'"
+if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
+& $env:CODEX_COMMAND -a on-request `
+  -c "mcp_servers.sesswire.command='node'" `
+  -c "mcp_servers.sesswire.args=['$adapter']" `
+  -c "mcp_servers.sesswire.env_vars=[$mcpEnv]" `
+  -c 'mcp_servers.sesswire.required=true'
+```
+
+</details>
+
+**Terminal 2 · Claude Code.** Start Claude with the local plugin:
+
+```powershell
+$plugin = (Resolve-Path -LiteralPath '.\src\adapters\claude-code').Path
+claude --plugin-dir $plugin
+```
+
+<details>
+<summary>Use Qoder CLI instead of Claude Code (experimental)</summary>
+
+With Qoder CLI installed and signed in, start a separate SDK session. It joins automatically and prints its short code. This example pre-approves only the Sesswire reply tool in this terminal.
+
+```powershell
+$env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
+npm run qoder:session
+```
+
+A local Codex → Qoder → Codex test on December 24, 2026 verified the reply text and message ID.
+
+</details>
+
+### 3. Join both sessions
+
+Use the prompts below and keep both sessions open. If you chose Qoder, only run the Codex prompt. Qoder joins automatically.
+
+| Session | Prompt |
+| --- | --- |
+| Codex | Call `sesswire_join` and give me this session's short code. |
+| Claude | Call `mcp__sesswire__join` and give me this session's short code. |
+
+To find joined sessions later, use `sesswire_directory` in Codex or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
+
+### 4. Send a message and verify the reply
+
+Replace `@ABCDE` with the **recipient's** short code and ask Codex:
+
+> Call `sesswire_send` once to send “PING SW-42. Use the Sesswire reply tool with this message’s ID. Reply once with PONG SW-42.” to `@ABCDE`. When the reply arrives, report its text and message ID. Do not reply again.
+
+Look for `PONG SW-42` in the **original Codex session** and the linked reply in the console. Use a fresh marker for each test. A delivery marked `accepted` confirms the handoff to the product, not that the agent read the message.
+
+![Sesswire console showing PING SW-42 from Codex and the linked PONG SW-42 from Claude Code](docs/assets/console.png)
+
+*Console example with demo data. The reply on the left links to the original message ID in the center. The two sessions are on the right.*
+
+## How it works
+
+Think of a product adapter as a network interface. It connects one native session to the router. A directory plays the role of DNS: it translates a name into one or more session addresses.
+
+| Send to | What happens |
+| --- | --- |
+| `@ABCDE` | One specific session on this router. A new conversation in the same folder gets its own code. |
+| `project/reviewer` | The session currently assigned to the role. Use `reviewer` if `project` is your default or only scope. |
+| `project/team` | Each explicitly listed member gets a separate delivery record. Replies go only to the original sender. |
+
+The router resolves the target when it accepts the message. Unknown names never broadcast. A send receipt of `accepted: true` means the router saved the message and fixed its recipients. Individual deliveries can still be `pending`.
+
+## Design principles
+
+- **Agents decide when to act.** Sesswire delivers messages. The receiving product and agent decide whether to interrupt work, prioritize a request or reply.
+- **Identity survives a disconnect.** With the same database, the same product, namespace and native session ID keep the same short code, even after `leave` and `join`. Leaving explicitly cancels uncommitted deliveries and disables sending and receiving until the session rejoins.
+- **One address space, many independent routers.** IP and port locate a network endpoint; they are not session identity. A shortcode is unique on its home node, so collisions across nodes are shown explicitly and require a node-qualified target.
+- **Changing a role affects future messages only.** If a review is queued when a new reviewer takes over, the original question still goes to the first reviewer.
+
+## Decentralized networking
+
+**Experimental LAN pairing and direct messaging.** Run `npm run network -- open` on each machine to open local network management. LAN access is off by default. The API and console stay on `127.0.0.1`; leave `SESSWIRE_URL` pointing to the local router. See the [pairing guide](docs/operations/network.md) (Chinese).
+
+**The machine that introduced two peers can leave permanently.** Suppose B introduces A and C. Once A and C trust each other independently and have an authorized path, they should be able to restart, discover sessions and exchange messages without B, a new leader or a majority vote.
+
+![Codex and Claude Code share a local router. In the LAN design, peers prefer direct links and can fall back to an authorized relay.](docs/assets/architecture.svg)
+
+**Direct messaging is experimental.** Paired nodes can send and reply to explicitly shared sessions. The source records a remote ACK after the destination commits the message. We verified this with isolated routers on Windows loopback. Physical LAN tests and multi-hop relays are still pending.
+
+**Share session cards. Store messages only along their delivery path.** Each machine runs its own router. Sharing is opt-in, publishes only a session card, and never copies conversation histories. The table below describes the intended design, including future relays.
+
+| Scenario | Expected behavior |
+| --- | --- |
+| A sends directly to C | Only A and C store the message. B sees neither the message nor its ID. |
+| A sends via B | B saves a sealed copy before acknowledging it. If A goes offline, B can continue forwarding. A keeps its copy until C confirms storage, rejects the message or the forwarding deadline passes. |
+| B goes offline | A can retry over another authorized path with the same message ID and recipient. C records one delivery per recipient even if both copies arrive. |
+| C is unreachable | The message waits for a path or expires. Other destinations remain available. No other session takes C's place. |
+
+The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a [partition test](docs/lan-peering.md#four-node-partition): split four machines into two pairs and restart them. Each pair must still be able to discover new sessions and exchange messages.
+
+## Roadmap
+
+| Stage | Milestone |
+| --- | --- |
+| Available | Local routing on Windows, roles and groups, durable queues, recovery and the web console. |
+| In the codebase | Stable identities, authenticated peers, opt-in sharing, ordered direct sends, replies and retry deduplication. |
+| Next | Verify on separate machines and distinguish remote storage from native handoff in the console. |
+| Later | Add authorized relays and alternate paths. Verify that nodes continue independently through peer failure and network partitions. |
+
+The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-stages) (Chinese) define the test gates. Run `npm run bench:relay` to measure loopback latency and throughput with temporary databases and a simulated Qoder input stream.
+
+## Documentation
+
+- **Use Sesswire:** [Windows setup](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Console and CLI](docs/operations/windows.md#console-cli) (Chinese)
+- **Run the router:** [Recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) (Chinese)
+- **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
+
+Use `npm run stop` and `npm run start:background` to stop and restart the router. Before moving or upgrading the checkout, stop it from the old directory and keep `%LOCALAPPDATA%\Sesswire` to preserve identities, names and history. Run `npm test` for the automated checks.

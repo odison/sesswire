@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">Sesswire</title>
+  <desc id="desc">Two session endpoints connected by a single S-shaped wire.</desc>
+  <defs>
+    <linearGradient id="wire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".12" stop-color="#68efbe"/>
+      <stop offset=".45" stop-color="#5de5dc"/>
+      <stop offset=".88" stop-color="#6dafff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".75" y=".75" width="126.5" height="126.5" rx="30" fill="#0c1923" stroke="#274555" stroke-width="1.5"/>
+  <path d="M96 33H60Q53 33 47 39L32 54Q22 64 39 64H89Q106 64 96 74L81 89Q75 95 68 95H32" fill="none" stroke="url(#wire)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="96" cy="33" r="13.5" fill="#68efbe"/>
+  <circle cx="96" cy="33" r="5.9" fill="#0c1923"/>
+  <circle cx="32" cy="95" r="13.5" fill="#6dafff"/>
+  <circle cx="32" cy="95" r="5.9" fill="#0c1923"/>
+</svg>

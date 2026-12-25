@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" xmlns:xlink="http://www.w3.org/1999/xlink" role="img" aria-labelledby="title desc">
+  <title id="title">Sesswire：单机路由与局域网互联设计</title>
+  <desc id="desc">当前 Codex 与 Claude 共用本机路由器。规划中每台机器运行独立路由器，A 优先直发 C，直连不可用时可经授权的 B 中继。</desc>
+  <defs>
+    <linearGradient id="wire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".12" stop-color="#68efbe"/>
+      <stop offset=".45" stop-color="#5de5dc"/>
+      <stop offset=".88" stop-color="#6dafff"/>
+    </linearGradient>
+    <g id="logo">
+  <rect x=".75" y=".75" width="126.5" height="126.5" rx="30" fill="#0c1923" stroke="#274555" stroke-width="1.5"/>
+  <path d="M96 33H60Q53 33 47 39L32 54Q22 64 39 64H89Q106 64 96 74L81 89Q75 95 68 95H32" fill="none" stroke="url(#wire)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="96" cy="33" r="13.5" fill="#68efbe"/>
+  <circle cx="96" cy="33" r="5.9" fill="#0c1923"/>
+  <circle cx="32" cy="95" r="13.5" fill="#6dafff"/>
+  <circle cx="32" cy="95" r="5.9" fill="#0c1923"/>
+    </g>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1.1" fill="#1b3243"/></pattern>
+  </defs>
+  <rect width="1200" height="680" rx="24" fill="#0b141e"/>
+  <rect x="16" y="84" width="1168" height="168" fill="url(#dots)"/>
+  <rect x="16" y="410" width="1168" height="242" fill="url(#dots)"/>
+  <g font-family="Segoe UI, Arial, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+    <g><text x="44" y="60" fill="#68efbe" font-size="24" font-weight="700" text-anchor="start">01</text><text x="96" y="60" fill="#eff7ff" font-size="31" font-weight="700" text-anchor="start">本机会话共用一个路由器</text><circle cx="934" cy="52" r="6" fill="#68efbe"/><text x="955" y="60" fill="#68efbe" font-size="21" font-weight="650" text-anchor="start">Windows · 当前可用</text></g>
+    <g><rect x="42" y="103" width="298" height="124" rx="18" stroke="#2c465a" stroke-width="2" fill="#112230"/><path d="M78 139 l8 8 -8 8 m14 0 h13" stroke="#68efbe" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="121" y="156" fill="#eff7ff" font-size="27" font-weight="700" text-anchor="start">Codex CLI</text><text x="191" y="196" fill="#aac0d2" font-size="21" font-weight="500" text-anchor="middle">MCP + 原生队列</text></g>
+    <g><rect x="860" y="103" width="298" height="124" rx="18" stroke="#2c465a" stroke-width="2" fill="#112230"/><path d="M896 139 l8 8 -8 8 m14 0 h13" stroke="#7bb9ff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="939" y="156" fill="#eff7ff" font-size="27" font-weight="700" text-anchor="start">Claude Code</text><text x="1009" y="196" fill="#aac0d2" font-size="21" font-weight="500" text-anchor="middle">本地插件 + Hook</text></g>
+    <path d="M340 149 H424" stroke="#68efbe" stroke-width="3"/><path d="M414 141 L424 149 l-10 8" fill="none" stroke="#68efbe" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M424 183 H340" stroke="#7bb9ff" stroke-width="3"/><path d="M350 175 L340 183 l10 8" fill="none" stroke="#7bb9ff" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M772 149 H856" stroke="#68efbe" stroke-width="3"/><path d="M846 141 L856 149 l-10 8" fill="none" stroke="#68efbe" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M856 183 H772" stroke="#7bb9ff" stroke-width="3"/><path d="M782 175 L772 183 l10 8" fill="none" stroke="#7bb9ff" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="428" y="95" width="344" height="140" rx="18" stroke="#397064" stroke-width="2" fill="#122c35"/><use xlink:href="#logo" transform="translate(460 131) scale(0.53125)"/>
+    <text x="551" y="156" fill="#eff7ff" font-size="29" font-weight="700" text-anchor="start">Sesswire</text><text x="551" y="190" fill="#68efbe" font-size="21" font-weight="550" text-anchor="start">名称表 + 投递队列</text>
+    <text x="600" y="280" fill="#aac0d2" font-size="23" font-weight="500" text-anchor="middle">适配器连接原生会话，路由器解析目标、保存消息并投递。</text>
+    <path d="M42 317H1158" stroke="#294252" stroke-width="2"/>
+    <g><text x="44" y="380" fill="#7bb9ff" font-size="24" font-weight="700" text-anchor="start">02</text><text x="96" y="380" fill="#eff7ff" font-size="31" font-weight="700" text-anchor="start">每台机器都有自己的路由器</text><circle cx="934" cy="372" r="6" fill="#7bb9ff"/><text x="955" y="380" fill="#7bb9ff" font-size="21" font-weight="650" text-anchor="start">局域网 · 设计中</text></g>
+    <g><rect x="42" y="432" width="320" height="110" rx="18" stroke="#2d615a" stroke-width="2" fill="#112230"/><use xlink:href="#logo" transform="translate(65 456) scale(0.484375)"/><text x="146" y="479" fill="#eff7ff" font-size="25" font-weight="660" text-anchor="start">A  /  desk</text><text x="146" y="512" fill="#68efbe" font-size="21" font-weight="550" text-anchor="start">Codex CLI</text></g>
+    <g><rect x="838" y="432" width="320" height="110" rx="18" stroke="#2d615a" stroke-width="2" fill="#112230"/><use xlink:href="#logo" transform="translate(861 456) scale(0.484375)"/><text x="942" y="479" fill="#eff7ff" font-size="25" font-weight="660" text-anchor="start">C  /  lab</text><text x="942" y="512" fill="#68efbe" font-size="21" font-weight="550" text-anchor="start">Qoder SDK</text></g>
+    <text x="600" y="455" fill="#68efbe" font-size="24" font-weight="600" text-anchor="middle">优先直连</text>
+    <path d="M362 483 H834" stroke="#68efbe" stroke-width="3"/><path d="M824 475 L834 483 l-10 8" fill="none" stroke="#68efbe" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M202 542V574Q202 607 235 607H426 M770 607H965Q998 607 998 574V547" stroke="#7bb9ff" stroke-width="3" stroke-dasharray="8 9" stroke-linecap="round" fill="none"/>
+    <path d="M416 599L426 607L416 615 M990 557L998 547L1006 557" stroke="#7bb9ff" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    <g><rect x="430" y="552" width="340" height="110" rx="18" stroke="#355676" stroke-width="2" fill="#112230"/><use xlink:href="#logo" transform="translate(453 576) scale(0.484375)"/><text x="534" y="599" fill="#eff7ff" font-size="25" font-weight="660" text-anchor="start">B  /  dev</text><text x="534" y="632" fill="#7bb9ff" font-size="21" font-weight="550" text-anchor="start">获准的备用中继</text></g>
+    <text x="600" y="529" fill="#7bb9ff" font-size="21" font-weight="500" text-anchor="middle">直连不可用时</text>
+  </g>
+</svg>

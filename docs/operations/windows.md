@@ -1,0 +1,179 @@
+# Windows 本机运维与演示
+
+首次安装、接入 Codex CLI、Claude Code 或 Qoder，并用短码验证消息往返，见 [Windows 安装与启用](../getting-started/install.md)。下列 PowerShell 命令从 Sesswire 仓库根目录运行，需要 Node.js 24 或更高版本。跨机器连接尚未实现。
+
+<a id="console-cli"></a>
+
+## 本机控制台与 CLI
+
+`install.ps1` 已启动后台守护进程。若曾手动停止服务，可用 `npm run start:background` 恢复。服务运行时直接查询：
+
+```powershell
+npm run status
+node .\src\cli\index.js sessions
+node .\src\cli\index.js messages --limit 20
+npm run open-console
+```
+
+网页显示会话短码、产品、加入状态、心跳在线状态、消息原文、显式回复关系、固定接收方和投递尝试。新的数据目录尚无会话和消息；已有目录会保留历史记录，即使当前没有适配器在线。可用 `node .\src\cli\index.js message '<消息UUID>'` 查看某条记录，查询命令支持 `--json`。
+
+默认数据目录是 `%LOCALAPPDATA%\Sesswire`。控制台默认地址为 `http://127.0.0.1:43129/console/`，自定义端口时替换 `43129`。浏览器在这个地址会自动获得有效期 30 分钟的只读 Cookie；会话过期可刷新网页。若浏览器限制 Cookie，可在页面提示时输入该目录中的 `console.token`。必须使用准确的 `127.0.0.1` 和端口，其他主机名或来源可能被拒绝（`403 local-origin-required`）。
+
+`pending` 表示等待投递，`accepted` 表示原生入口已受理，`failed` 表示投递失败，`unknown` 表示结果未知。accepted 不代表模型已读或已完成；显式回复是另一条关联消息。在线只表示适配器心跳租约有效，不代表 agent 忙闲。
+
+<a id="roles-groups"></a>
+
+## 逻辑名称、角色和组
+
+管理员用本机 CLI 建立协作 scope 和名称表。首次启动会在 `%LOCALAPPDATA%\Sesswire\admin.token` 保存独立管理凭据；CLI 从同一目录读取它。适配器凭据与只读控制台凭据都不能更改名称或成员。网页控制台仍用于查看消息和状态，名称管理使用下面的 CLI。
+
+先查看已经加入的会话，记下要作为 scope 成员的短码：
+
+```powershell
+node .\src\cli\index.js sessions
+```
+
+将示例短码换成实际值。为 Codex（`@9M955`）和 Claude（`@VX7C4`）建立 `project` 作用域。最后一个参数将 `project` 设为 Codex 的默认作用域，与谁担任负责人无关：
+
+```powershell
+node .\src\cli\index.js scope set project 0 '@9M955,@VX7C4' '@9M955'
+```
+
+初次建立 scope 时 expectedVersion 为 `0`。随后将 `总负责人` 指向 Claude 会话：
+
+```powershell
+node .\src\cli\index.js name set project 总负责人 0 unicast '@VX7C4'
+node .\src\cli\index.js scope show project
+```
+
+协作组使用明确的去重短码列表：
+
+```powershell
+node .\src\cli\index.js name set project 开发组 0 group '@9M955,@VX7C4'
+```
+
+Codex 使用 `sesswire_send`，Claude 使用 `mcp__sesswire__send`，两者的参数都是 `target` 和 `body`。`target` 可以直接填 `总负责人` 或 `开发组`，无需先查询目录。发送方只有一个作用域时会自动使用它；加入多个作用域时，最多可以指定一个默认值，没有默认值就要写全名，例如 `project/总负责人`。未知或未授权的名称统一返回 `target-not-found`，消息不会广播。
+
+换负责人时先从 `scope show` 读取 `总负责人` 当前 version，再将该 version 填入 set 命令。例如当前为 version 1：
+
+```powershell
+node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
+```
+
+版本是比较后写入：过期 version 会返回 `version-conflict`，重新查看后再提交。删除也要指定当前 version，删除会留下墓碑，重建 version 不会归零。历史消息和状态记录原来的 scope、version 与固定接收地址，换人不会把旧消息改投给新负责人。
+
+发送回执中的 `recipientCount`、`queuedCount`、`failedCount` 和 `deliveries` 说明受理时的逐目标结果。组内已经 leave 的成员以 `recipient-left` 计为失败，其余有效成员仍会排队；如果无人 joined 则返回 `empty-group`。在线状态不影响是否排队。显式 leave 会撤销收发资格并取消未交给原生入口的工作；已开始提交的结果保持 unknown/accepted/failed 的真实证据。重加后只接收新消息，旧的 leave 失败不会恢复。断线而没有显式 leave 则保留队列。
+
+<a id="node-identity-upgrades"></a>
+
+## 节点身份与数据库升级
+
+路由器将本机身份同时保存在数据目录里的 `node.id` 和 v5 数据库中。可以用 `npm run status` 或只读控制台核对节点 ID。节点 ID 与 IP、机器名、登录账号无关。独立机器各自初始化，不要把同一份数据目录当作多台机器的安装模板。
+
+- **正常升级**：先按[安装指南](../getting-started/install.md)停止旧实例并保留完整数据目录。首次打开 v1–v4 库时，新版先在原目录生成包含已提交 WAL 数据的 SQLite 快照（例如 `router.sqlite.v4.bak`）。已有同名快照时另加随机后缀。预留备份和迁移所需磁盘空间。新库或再次启动 v5 不重复备份。
+- **身份文件缺失**：v5 启动时从数据库恢复 `node.id`。旧库本身没有记录节点 ID，若原文件已丢失，应先从同一实例的备份找回；否则升级时会分配新的节点 ID。
+- **启动提示身份不匹配**：先停止守护进程，核对是否混用了不同节点的数据目录。恢复与数据库配套的原始 `node.id`，再启动。程序不会自动覆盖已有的错误文件。
+- **升级失败**：备份失败时不会开始改表，事务内的迁移失败会回滚。请先解决磁盘空间、权限或数据完整性问题。旧版程序无法直接打开 v5。需要回退时，停止服务并保留现有完整目录，在独立目录中用升级前的快照与配套身份恢复，避免混用不同时间点的 WAL。升级后的新消息不在旧快照内。
+
+<a id="automatic-recovery"></a>
+
+## 本机自动恢复
+
+安装脚本启动的后台服务已使用守护进程。`npm run stop` 停止它和路由子进程，`npm run start:background` 重新启动。日志在 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。移动或升级仓库前，先在旧目录停止服务；在新目录按原端口和命名空间重跑安装，原来启用了自启时带上 `-Startup`，并更新适配器绝对路径。详见[安装指南](../getting-started/install.md)。
+
+需要在前台观察恢复过程时，先停止后台服务或在原窗口按 Ctrl+C 结束前台进程。默认端口为 `43129`。如需临时改用 `43130`，在启动服务、查询和接入产品的各终端都先运行：
+
+```powershell
+$env:SESSWIRE_PORT = '43130'
+$env:SESSWIRE_URL = 'http://127.0.0.1:43130'
+```
+
+前台 `main.js` 和 `supervisor.js` 读取 `SESSWIRE_PORT`；CLI 和后台启动脚本优先读取 `SESSWIRE_URL`，适配器也使用这个 URL。守护模式需要固定的非零端口，服务会拒绝 Fetch 客户端无法使用的端口。
+
+在一个终端运行以下命令并保持窗口打开，另一个终端用上面的 CLI 检查结果：
+
+```powershell
+node .\src\runtime\supervisor.js
+```
+
+路由启动成功后，守护终端显示 `Sesswire router healthy at ...`。只有自己创建的子进程明确确认监听成功，守护进程才向该端口发认证探测。路由退出会触发退避重启；默认每 2 秒探测一次，单次超时 1 秒，连续失败 3 次触发重启。启动宽限为 10 秒，优雅停止期限为 5 秒，重启间隔从 1 秒递增到最多 30 秒。连续不稳定期间最多重启 10 次，连续健康 60 秒后恢复重启额度。中转站或模型报错本身不会触发路由重启。
+
+按 Ctrl+C 会停止守护进程和它拥有的路由子进程，不再重启。系统会自动释放崩溃进程的目录锁；无需删除 `router.lock.sqlite` 或 `supervisor.lock.sqlite`。同一数据目录不能同时启动第二个正式路由，即使改成另一个端口也不行。若启动失败，先检查终端输出、端口占用和是否已有该目录的实例；连续启动失败达到限额后，处理原因再重新运行命令。
+
+恢复后可用以下命令查看持久化结果，把 `<消息UUID>` 替换为实际消息 ID：
+
+```powershell
+node .\src\cli\index.js status
+node .\src\cli\index.js sessions
+node .\src\cli\index.js messages --limit 20
+node .\src\cli\index.js message '<消息UUID>'
+```
+
+路由在同一事务提交消息及固定接收方后才确认受理。SQLite 使用 WAL 和显式 FULL 同步；这是本机存储的持久化设置，仍依赖文件系统和磁盘正常工作。短码和加入/退出选择持久保存。两个正式适配器在进程仍存活时会恢复已证实的原生身份，不会替未加入的身份自动加入，也不会抢占另一有效运行实例。
+
+`unknown` 不是重发指令。详情中的 `handoff-prepared` 表示尚未获准调用原生入口，绑定取消或替换时可以安全回收；`native-dispatch-started` 表示已经持久记录开始许可，未获得确切结果时不会自动重放。已上报的 accepted、failed 或 unknown 只接受完全相同的结果重试。适配器存活时会保留待确认结果并补报；适配器本身在原生调用后崩溃时，结果可能一直停留在 unknown。没有原生幂等或结果查询接口时，无法保证这一窗口内的恰好一次投递。若决定人工重发，应先核对接收方会话，避免重复动作。
+
+本阶段覆盖单机路由子进程的故障恢复。守护程序自己退出、Windows 重启、机器断网或磁盘失效不在自动接管范围；未安装 Windows 服务/计划任务，也未实现跨机器复制。自动化演练使用临时数据目录、真实路由子进程及模拟产品入口，不代表真实 Codex/Claude 已通过崩溃重连和完整往返验收。具体证据见[恢复验证记录](../archive/engineering-history/reports/2026-12-20-local-recovery-verification.md)。
+
+## 一次性 Codex → Claude Code 演示
+
+本段使用另一个临时数据库、随机端口和新建会话。先确保 `codex.exe`、`claude.exe` 能从终端直接启动，并使用平时已配置好 provider 的终端环境。启动器继承产品 profile，不要求切换到官方登录，也不修改现有 provider。
+
+先准备一次性目录：
+
+```powershell
+node .\tools\probes\native\formal-demo.mjs prepare
+```
+
+将打印的 `root` 完整路径填入各演示终端的变量，每次复演重新 prepare。终端一启动临时路由器：
+
+```powershell
+$runRoot = '<本次 root 完整路径>'
+node .\tools\probes\native\formal-demo.mjs serve $runRoot
+```
+
+另开两个终端，各设置同一个 `$runRoot` 后分别运行：
+
+```powershell
+node .\tools\probes\native\formal-demo.mjs launch $runRoot codex
+```
+
+```powershell
+node .\tools\probes\native\formal-demo.mjs launch $runRoot claude
+```
+
+原生产品若提示信任本次一次性目录或允许 Sesswire 工具，核对目录与工具后通过产品自身界面确认。每个产品 slot 只允许启动一次，启动失败或结束后复演应重新 prepare。
+
+### 发送并核对回复
+
+1. 在 Codex 中说：“调用 sesswire_identity，再调用 sesswire_join，报告短码。仅使用 Sesswire 工具。”
+2. 在 Claude Code 中说：“调用 mcp__sesswire__join，报告短码。仅使用 Sesswire 工具。收到 Sesswire 消息后，用 mcp__sesswire__reply 显式回复，replyTo 填收到的消息 ID，body 填 ACK 加上收到的测试标记。只回复一次。”
+3. 把本次 Claude 短码交给 Codex：“调用 sesswire_send 一次，target 为这个短码，body 为一条带随机标记的测试消息，请对方显式回复。报告消息 ID 后继续等待。”
+4. 检查 Claude 原生消息、显式 reply 工具调用，以及 Codex 收到的同标记回复。只有这一组证据齐备才算完整往返。
+
+检查本次持久化记录：
+
+```powershell
+node .\tools\probes\native\formal-demo.mjs status $runRoot
+```
+
+该命令可在路由器退出后运行，并保存本次 `route-evidence.json`。消息必须只有预期接收方；reply_to 应指向原消息，尝试次数与 evidence 应能解释结果。这里的 session.online 是数据库原始标记，有效在线状态以观察接口的租约计算为准。
+
+在浏览器中打开 `serve` 输出的 `endpoint` 加 `/console/`，同样会自动建立只读会话。只有浏览器限制 Cookie 且页面提示认证时，才使用本次 `$runRoot\console.token`，不要使用默认服务的凭据。默认 CLI 读取常规安装目录，查询这组隔离证据请使用上面的 `status` 命令和临时服务网页。
+
+结束时先在两个产品内 `/exit`，再在临时路由终端 Ctrl+C。保留本次目录用于核对结果；启动器不会把旧会话作为新的演示目标。
+
+2026-12-18 已验证真实发送及 Claude 原生受理，显式回复受当次中转服务 502/503 阻塞；完整证据与限制见[演示记录](../archive/engineering-history/reports/2026-12-18-local-observation-verification.md)。
+
+### 路由器退出后的本次演示恢复
+
+如果临时路由器进程异常退出，但 Codex 和 Claude Code 会话仍开着，不要退出或重新启动这两个产品，也不要再次执行 `launch`。在新的 PowerShell 窗口中，用同一个 `$runRoot` 恢复原数据库、凭据、命名空间和固定端口：
+
+```powershell
+$runRoot = '<本次 root 完整路径>'
+node ./tools/probes/native/formal-demo.mjs serve $runRoot --resume
+```
+
+看到输出中的 `"resumed": true` 且 `endpoint` 与原输出相同后，回到原有 Codex/Claude 会话继续操作。正式适配器会在路由不可用期间保留会话身份并重试；路由恢复后重新确认身份。路由器恢复测试已覆盖同端口、同 SQLite 和锁冲突；真实产品会话在路由故障后的持续收发仍需单独验收。若故障期间的发送工具调用返回错误或结果不确定，先检查 `status` 和消息记录，再决定是否重发，避免重复投递。
+
+恢复命令遇到数据目录锁被占用或原端口被占用时会拒绝启动，不会换端口或终止其他进程。路由实例锁是运行状态的权威判断；manifest 中的 PID 仅供追溯，操作系统可能复用 PID。先确认原路由器确已退出，并只在确认占用者是本次演示路由器后处理它；不要因占用报错直接结束未知进程。若无法恢复原端口，应保留本次目录和证据，重新 prepare 会创建一组全新的演示身份。
