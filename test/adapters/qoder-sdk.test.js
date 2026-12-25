@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createRouterServer } from '../../src/transport/server.js'
+import { Router } from '../../src/core/router.js'
+import { Store } from '../../src/core/store.js'
+import { createQoderSdkSession } from '../../src/adapters/qoder-sdk.js'
+
+const token = 'qoder-adapter-test-token-with-more-than-32-bytes'
+const envFor = url => ({ SESSWIRE_URL: url, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'qoder-test-profile' })
+
+async function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'sesswire-qoder-adapter-'))
+  const store = new Store(join(dir, 'router.db'))
+  const router = new Router(store)
+  const service = createRouterServer({ router, store, token })
+  const address = await service.listen(0)
+  t.after(async () => {
+    await service.close()
+    store.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+  return { store, router, url: `http://127.0.0.1:${address.port}/` }
+}
+
+function createSdkHarness(sessionId, waitForFirstInput = false, afterInput) {
+  const received = []
+  const toolDefinitions = new Map()
+  let endOutput
+  let inputTask
+  let queryOptions
+  const sdk = {
+    qodercliAuth: () => ({ type: 'qodercli' }),
+    createSdkMcpServer: server => server,
+    tool: (name, description, schema, handler) => {
+      const definition = { name, description, schema, handler }
+      toolDefinitions.set(name, definition)
+      return definition
+    },
+    query({ prompt, options }) {
+      queryOptions = options
+      assert.equal(options.auth.type, 'qodercli')
+      assert.equal(options.mcpServers.sesswire.name, 'sesswire')
+      let finishOutput
+      const outputFinished = new Promise(resolve => { finishOutput = resolve })
+      endOutput = finishOutput
+      inputTask = (async () => {
+        for await (const message of prompt) {
+          received.push(message)
+          await afterInput?.(message)
+        }
+      })()
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (waitForFirstInput) await waitFor(() => received.length, 'no startup input before init')
+          yield { type: 'system', subtype: 'init', session_id: sessionId }
+          await outputFinished
+        },
+        async close() {
+          finishOutput()
+          await inputTask
+        }
+      }
+    },
+    shutdownDaemon: async () => {}
+  }
+  return { sdk, received, toolDefinitions, get queryOptions() { return queryOptions } }
+}
+
+async function waitFor(check, message) {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return
+    await delay(10)
+  }
+  assert.fail(message)
+}
+
+test('Qoder SDK session receives a routed message through its live input stream', async t => {
+  const f = await fixture(t)
+  const nativeId = '8b9c1d5e-a0bb-41ac-a7c0-440bdd69096a'
+  const harness = createSdkHarness(nativeId, true)
+  const session = createQoderSdkSession({
+    env: envFor(f.url),
+    sdk: harness.sdk,
+    autoJoin: true,
+    pollIntervalMs: 10,
+    heartbeatIntervalMs: 50
+  })
+  t.after(() => session.close())
+
+  session.submit('startup probe')
+  const completion = session.run()
+  const ready = await session.ready
+  assert.equal(ready.product, 'qoder')
+  assert.equal(ready.nativeId, nativeId)
+  assert.equal(ready.joined, true)
+
+  const sender = f.router.observe({ product: 'codex', namespace: 'source-profile', nativeId: 'codex-source', runtimeId: 'codex-runtime' })
+  f.router.join(sender.address)
+  const message = f.router.send({ senderAddress: sender.address, target: ready.shortcode, body: 'SDK ingress smoke body' })
+
+  await waitFor(() => harness.received.some(input => input.message.content[0].text.includes('SDK ingress smoke body')), 'Qoder SDK input stream did not receive the routed message')
+  const input = harness.received.find(value => value.message.content[0].text.includes('SDK ingress smoke body'))
+  assert.match(input.message.content[0].text, new RegExp(message.id))
+  assert.match(input.message.content[0].text, new RegExp('from ' + sender.shortcode + ']'))
+  const recipient = f.store.getSessionByNative('qoder', 'qoder-test-profile', nativeId)
+  await waitFor(() => f.store.getDelivery(message.id, recipient.address).delivery.state === 'accepted', 'router did not record SDK input acceptance')
+
+  await session.close()
+  await completion
+  assert.equal(f.store.getSessionByNative('qoder', 'qoder-test-profile', nativeId).online, false)
+})
+
+test('Qoder drains queued inputs in order, respecting SDK backpressure and lost result acknowledgements', async t => {
+  const f = await fixture(t)
+  const gate = Promise.withResolvers()
+  const harness = createSdkHarness('burst-session', false, () => gate.promise)
+  const reports = []
+  let claims = 0
+  const session = createQoderSdkSession({
+    env: envFor(f.url), sdk: harness.sdk, autoJoin: true,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/claim')) claims++
+      const response = await fetch(url, options)
+      if (url.endsWith('/result')) {
+        if (!reports.length) {
+          await response.text()
+          reports.push(JSON.parse(options.body))
+          throw new Error('Lost result acknowledgement')
+        }
+        reports.push(JSON.parse(options.body))
+      }
+      return response
+    }
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const completion = session.run()
+  try {
+    const ready = await session.ready
+    const sender = f.router.observe({ product: 'codex', namespace: 'local', nativeId: 'source', runtimeId: 'runtime' })
+    f.router.join(sender.address)
+    const ids = ['first', 'second', 'third'].map(body => f.router.send({ senderAddress: sender.address, target: ready.shortcode, body }).id)
+    const recipient = f.store.getSessionByShortcode(ready.shortcode)
+    const deliveries = () => ids.map(id => f.store.getDelivery(id, recipient.address).delivery)
+    t.mock.timers.tick(1000)
+    await waitFor(() => harness.received.length === 1, 'missing first input')
+    t.mock.timers.tick(1000)
+    assert.deepEqual(deliveries().map(item => item.state), ['unknown', 'pending', 'pending'])
+    assert.equal(claims, 1)
+    gate.resolve()
+    await waitFor(() => reports.length === 1, 'missing SDK result')
+    t.mock.timers.tick(500)
+    assert.equal(claims, 1)
+    assert.equal(reports.length, 1)
+    t.mock.timers.tick(500)
+    await waitFor(() => {
+      t.mock.timers.tick(1)
+      return claims === ids.length + 1 && deliveries().every(item => item.state === 'accepted')
+    }, 'backlog stalled for another idle poll after the first result was acknowledged')
+    assert.deepEqual(reports[0], reports[1])
+    assert.deepEqual(harness.received.map(item => item.uuid), ids)
+    assert.ok(deliveries().every(item => item.attemptCount === 1))
+  } finally {
+    t.mock.timers.reset()
+    gate.resolve()
+    await session.close()
+    await completion
+  }
+})
+
+test('Qoder in-process Sesswire tools preserve the session identity for send and reply', async t => {
+  const f = await fixture(t)
+  const nativeId = '99f22c52-a6af-4cb8-a9a1-7304a6ff100d'
+  const harness = createSdkHarness(nativeId)
+  const session = createQoderSdkSession({ env: envFor(f.url), sdk: harness.sdk, autoJoin: true, pollIntervalMs: 10 })
+  t.after(() => session.close())
+  const completion = session.run()
+  const ready = await session.ready
+  const peer = f.router.observe({ product: 'claude', namespace: 'cc-profile', nativeId: 'claude-peer', runtimeId: 'claude-runtime' })
+  f.router.join(peer.address)
+
+  const sendTool = harness.toolDefinitions.get('sesswire_send')
+  const sent = await sendTool.handler({ target: peer.shortcode, body: 'from Qoder SDK' }, {})
+  const sentValue = JSON.parse(sent.content[0].text)
+  assert.equal(sentValue.accepted, true)
+  assert.equal(f.store.getDelivery(sentValue.messageId, peer.address).delivery.state, 'pending')
+  f.store.setScope({ scope: 'project', expectedVersion: 0, members: [ready.shortcode, peer.shortcode], defaults: [ready.shortcode] })
+  f.store.setName({ scope: 'project', name: 'owner', expectedVersion: 0, mode: 'unicast', targets: [peer.shortcode] })
+  const logical = await sendTool.handler({ target: 'project/owner', body: 'logical target from Qoder SDK' }, {})
+  const logicalValue = JSON.parse(logical.content[0].text)
+  assert.equal(logicalValue.accepted, true)
+  assert.equal(logicalValue.queuedCount, 1)
+  assert.equal(logicalValue.resolution.name, 'owner')
+  assert.equal(f.store.getDelivery(logicalValue.messageId, peer.address).delivery.state, 'pending')
+
+  const inbound = f.router.send({ senderAddress: peer.address, target: ready.shortcode, body: 'please reply' })
+  const replyTool = harness.toolDefinitions.get('sesswire_reply')
+  const replied = await replyTool.handler({ message_id: inbound.id, body: 'reply from Qoder SDK' }, {})
+  const replyValue = JSON.parse(replied.content[0].text)
+  assert.equal(replyValue.accepted, true)
+  assert.equal(replyValue.replyTo, inbound.id)
+  assert.equal(f.store.getDelivery(replyValue.messageId, peer.address).delivery.state, 'pending')
+
+  await session.close()
+  await completion
+})
+
+
+test('Qoder SDK session forwards an explicit MCP tool allow list', async t => {
+  const f = await fixture(t)
+  const harness = createSdkHarness('qoder-allowed-tool-session')
+  const allowedTools = ['mcp__sesswire__sesswire_reply']
+  const session = createQoderSdkSession({
+    env: envFor(f.url), sdk: harness.sdk, allowedTools
+  })
+  t.after(() => session.close())
+  const completion = session.run()
+  await session.ready
+
+  assert.deepEqual(harness.queryOptions.allowedTools, allowedTools)
+
+  await session.close()
+  await completion
+})
+
+
+test('Qoder preserves prior membership and reobserves after a stale heartbeat', async t => {
+  const f = await fixture(t)
+  const nativeId = 'persisted-qoder-session'
+  const identity = { product: 'qoder', namespace: 'qoder-test-profile', nativeId, runtimeId: 'previous' }
+  const prior = f.router.observe(identity)
+  f.router.join(prior.address)
+  f.store.setOffline(prior.address, prior.bindingId, prior.generation)
+  const harness = createSdkHarness(nativeId)
+  let observations = 0
+  let stale = true
+  const session = createQoderSdkSession({
+    env: envFor(f.url), sdk: harness.sdk, heartbeatIntervalMs: 10,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/observe')) observations++
+      if (stale && url.endsWith('/heartbeat')) {
+        stale = false
+        return Response.json({ error: 'stale-runtime-binding' }, { status: 409 })
+      }
+      return fetch(url, options)
+    }
+  })
+  t.after(() => session.close())
+  const completion = session.run()
+  assert.equal((await session.ready).joined, true)
+  await waitFor(() => observations >= 2, 'adapter did not reobserve')
+  await session.close()
+  await completion
+})

@@ -1,0 +1,491 @@
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SHORTCODE = /^@[A-HJ-NP-Z2-9]{5}$/i
+const BODY_LIMIT = 16_384
+
+function newId() {
+  if (!globalThis.crypto?.getRandomValues) throw new Error('secure-random-unavailable')
+  const bytes = new Uint8Array(16)
+  globalThis.crypto.getRandomValues(bytes)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map(value => value.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+const byteLength = value => encodeURIComponent(value).replace(/%[0-9A-F]{2}|./g, 'x').length
+const validText = value => typeof value === 'string' && byteLength(value) <= BODY_LIMIT
+const validBase = value => {
+  if (typeof value !== 'string') return false
+  const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(value)
+  return Boolean(match && Number(match[1]) <= 65535)
+}
+const validUuid = value => typeof value === 'string' && UUID.test(value)
+
+async function request($, state, path, value, { retrySameRequest = false, timeoutMs = 2000 } = {}) {
+  if (!state.base || !state.token) throw new Error('router-not-configured')
+  const body = JSON.stringify(value)
+  const send = async () => {
+    const response = await $.http.fetch(state.base + path, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + state.token, 'content-type': 'application/json' },
+      body, timeoutMs, redirect: 'manual'
+    })
+    if (typeof response.text !== 'string' || response.text.length > 32768) throw new Error('invalid-router-response')
+    let parsed
+    try { parsed = JSON.parse(response.text) } catch { throw new Error('invalid-router-response') }
+    if (!response.ok) {
+      const error = new Error(typeof parsed?.error === 'string' ? parsed.error : 'router-request-failed')
+      error.status = response.status
+      throw error
+    }
+    return parsed
+  }
+  try { return await send() }
+  catch (error) {
+    if (!retrySameRequest || error?.status) throw error
+    // The same request ID/body is used, so a lost local response cannot create a second message.
+    return send()
+  }
+}
+
+function identity(namespace, runtimeId, nativeId) {
+  if (!validUuid(nativeId)) throw new Error('native-identity-unavailable')
+  return { product: 'claude', namespace, nativeId, runtimeId }
+}
+
+function sameIdentity(session, caller) {
+  return session?.product === caller.product && session.namespace === caller.namespace &&
+    session.nativeId === caller.nativeId && session.runtimeId === caller.runtimeId
+}
+
+function sameBinding(session, caller, binding) {
+  return sameIdentity(session, caller) && session.address === binding.address &&
+    session.bindingId === binding.bindingId && session.generation === binding.generation && session.online === true
+}
+
+async function observe($, state, nativeId, generation = state.generation) {
+  if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+  const caller = identity(state.namespace, state.runtimeId, nativeId)
+  state.seen.add(nativeId)
+  state.activeNativeId = nativeId
+  const result = await request($, state, '/v1/session/observe', {
+    ...caller, displayName: null, projectPath: null
+  })
+  if (!sameIdentity(result?.session, caller)) {
+    if (live(state, nativeId, generation)) state.invalid.add(nativeId)
+    throw new Error('router-identity-mismatch')
+  }
+  let currentId
+  try {
+    currentId = await $.session.id()
+  } catch (error) {
+    try { await releaseBinding($, state, caller, result.session, 400) } catch {}
+    throw error
+  }
+  if (!live(state, nativeId, generation) || currentId !== nativeId) {
+    // The server may have received observe after the end hook released its
+    // earlier binding. Release this exact late generation instead of caching it.
+    try { await releaseBinding($, state, caller, result.session, 400) } catch {}
+    throw new Error('native-session-ended')
+  }
+  state.bindings.set(nativeId, result.session)
+  state.lost.delete(nativeId)
+  state.invalid.delete(nativeId)
+  return { caller, session: result.session }
+}
+
+function loseBinding(state, nativeId, binding) {
+  const current = state.bindings.get(nativeId)
+  if (current && (current.bindingId !== binding.bindingId || current.generation !== binding.generation || current.runtimeId !== binding.runtimeId)) return
+  state.bindings.delete(nativeId)
+  state.lost.add(nativeId)
+}
+
+async function renewBinding($, state, caller, binding, generation) {
+  try {
+    const result = await request($, state, '/v1/session/heartbeat', {
+      ...caller, bindingId: binding.bindingId, generation: binding.generation
+    }, { timeoutMs: 1000 })
+    if (!sameBinding(result?.session, caller, binding)) {
+      loseBinding(state, caller.nativeId, binding)
+      state.invalid.add(caller.nativeId)
+      throw new Error('router-binding-mismatch')
+    }
+    if (!live(state, caller.nativeId, generation) || !sameBinding(state.bindings.get(caller.nativeId), caller, binding)) {
+      throw new Error('native-binding-changed')
+    }
+    state.bindings.set(caller.nativeId, result.session)
+    return result.session
+  } catch (error) {
+    if (error?.status === 409) loseBinding(state, caller.nativeId, binding)
+    throw error
+  }
+}
+
+async function backgroundBinding($, state, nativeId, generation) {
+  if (!live(state, nativeId, generation) || state.invalid.has(nativeId)) return null
+  const caller = identity(state.namespace, state.runtimeId, nativeId)
+  state.activeNativeId = nativeId
+  const cached = state.bindings.get(nativeId)
+  if (cached) return { caller, session: await renewBinding($, state, caller, cached, generation) }
+  // The host has just proved this native identity is still current. Observe
+  // may recover an expired lease, while the router fences a competing runtime.
+  return observe($, state, nativeId, generation)
+}
+
+function live(state, nativeId, generation = state.generation) {
+  return !state.closed && generation === state.generation && !state.ending.has(nativeId)
+}
+
+async function releaseBinding($, state, caller, session, timeoutMs = 500) {
+  if (!session?.bindingId || !Number.isSafeInteger(session.generation)) return false
+  await request($, state, '/v1/session/offline', {
+    ...caller,
+    bindingId: session.bindingId, generation: session.generation
+  }, { timeoutMs })
+  return true
+}
+
+const obj = (properties = {}) => ({ type: 'object', properties, additionalProperties: false })
+const tool = (name, description, inputSchema, isReadOnly = false) => ({
+  name, description, inputSchema, isDeferred: false, ...(isReadOnly ? { isReadOnly: true } : {})
+})
+
+async function registerTool($, on, state, name, path, schema, { method, readOnly = false, validate, description } = {}) {
+  const fullName = 'mcp__sesswire__' + name
+  await $.tool.register(tool(name, description ?? 'Route an explicit Sesswire request using the current Claude Code session identity.', schema, readOnly))
+  on('tool.call', { tool: fullName }, async ($call, event) => {
+    const generation = state.generation
+    try {
+      if (!state.base || !state.token || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
+      const nativeId = await $call.session.id()
+      if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+      const { caller, session } = await observe($call, state, nativeId, generation)
+      if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+      // Native ToolCallInput spreads schema arguments beside these host fields.
+      // The engine preserves argument collisions under $shadowed; none of this
+      // adapter's schemas use reserved names, so reject those collisions.
+      const { tool: eventTool, tool_use_id, agentId, requestMeta, consent, $shadowed, ...args } = event ?? {}
+      if ($shadowed !== undefined || (eventTool !== undefined && eventTool !== fullName)) return { deny: 'Invalid Sesswire tool envelope' }
+      const invalid = validate?.(args)
+      if (invalid) return { deny: invalid }
+      if (method === 'session') {
+        const result = await request($call, state, path, caller)
+        if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+        if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
+        state.bindings.set(nativeId, result.session)
+        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, online: result.session.online }) }
+      }
+      if (method === 'message') {
+        const requestId = newId()
+        const payload = name === 'send'
+          ? { ...caller, requestId, target: args.target, body: args.body }
+          : { ...caller, requestId, replyTo: args.replyTo, body: args.body }
+        const result = await request($call, state, path, payload, { retrySameRequest: true })
+        if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+        return { result: JSON.stringify(result) }
+      }
+      if (method === 'status') {
+        const result = await request($call, state, path, { ...caller, messageId: args.messageId })
+        if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+        return { result: JSON.stringify(result) }
+      }
+      if (method === 'lookup') {
+        const result = await request($call, state, path, { ...caller, shortcode: args.shortcode ?? null })
+        if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+        return { result: JSON.stringify(result) }
+      }
+      const result = await request($call, state, path, caller)
+      if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+      if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
+      state.bindings.set(nativeId, result.session)
+      return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined }) }
+    } catch (error) {
+      const status = Number(error?.status)
+      const code = typeof error?.message === 'string' ? error.message : ''
+      if (status === 404) return { deny: 'Sesswire target or message was not found' }
+      if (status === 409 && code === 'session-not-joined') return { deny: 'Join this native session before sending messages' }
+      if (status === 409 && code === 'recipient-left') return { deny: 'Sesswire target has left; ask the local owner to update its logical mapping' }
+      if (status === 409 && code === 'empty-group') return { deny: 'Sesswire group has no joined recipients' }
+      if (status === 409 && code === 'reply-not-authorized') return { deny: 'This session cannot reply to that message' }
+      if (status === 409 && code === 'request-id-conflict') return { deny: 'Sesswire request ID conflicts with a prior message' }
+      return { deny: status ? 'Sesswire request failed (' + status + ')' : 'Sesswire request outcome is unknown' }
+    }
+  })
+}
+
+async function heartbeat($, state, generation) {
+  if (state.heartbeatFlight || state.closed || generation !== state.generation || !state.base || !state.token || !state.namespace || !state.runtimeId) return
+  const flight = {}
+  state.heartbeatFlight = flight
+  try {
+    const nativeId = await $.session.id()
+    flight.nativeId = nativeId
+    const cached = state.bindings.get(nativeId)
+    if (!cached || !live(state, nativeId, generation)) return
+    const caller = identity(state.namespace, state.runtimeId, nativeId)
+    await renewBinding($, state, caller, cached, generation)
+  } catch {} finally { if (state.heartbeatFlight === flight) state.heartbeatFlight = undefined }
+}
+
+async function tick($, state, generation) {
+  if (state.pollFlight || !state.base || !state.token) return
+  const flight = {}
+  state.pollFlight = flight
+  try {
+    // Reporting does not revive a native identity and remains safe after end.
+    for (const handoff of state.handoffs.values()) {
+      if (handoff.result) { try { await report($, state, handoff) } catch {} }
+    }
+    if (state.closed || generation !== state.generation) return
+    const nativeId = await $.session.id()
+    flight.nativeId = nativeId
+    let handoff = state.handoffs.get(nativeId)
+    if (handoff?.phase === 'submitting' || handoff?.result) return
+    const observed = await backgroundBinding($, state, nativeId, generation)
+    if (!observed) return
+    const caller = observed.caller
+    if (!live(state, nativeId, generation) || !observed.session.joined) return
+    if (handoff?.attempt && !sameBinding(observed.session, handoff.caller, handoff.session)) {
+      if (handoff.started) {
+        cacheResult($, state, handoff, 'unknown', 'binding-changed-before-submit')
+        await report($, state, handoff)
+        return
+      }
+      // Reclaim with the same ID so the router can cancel the exact old
+      // prepared handoff before a new request is allowed to take its place.
+      handoff.attempt = undefined
+      handoff.message = undefined
+      handoff.phase = 'claim'
+    }
+    if (!handoff) {
+      handoff = { caller, requestId: newId(), phase: 'claim', session: observed.session }
+      state.handoffs.set(nativeId, handoff)
+    }
+    if (!handoff.attempt) {
+      let result
+      handoff.session = observed.session
+      try {
+        result = await request($, state, '/v1/adapter/claim', {
+          ...handoff.caller, requestId: handoff.requestId,
+          bindingId: observed.session.bindingId, generation: observed.session.generation
+        }, { retrySameRequest: true })
+      } catch (error) {
+        if (error?.status === 409) {
+          if (error.message === 'claim-no-longer-active') {
+            if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+          }
+          else loseBinding(state, nativeId, observed.session)
+        }
+        throw error
+      }
+      if (result?.message === null) { state.handoffs.delete(nativeId); return }
+      const attempt = result?.attempt
+      const message = result?.message
+      if (!attempt || !validUuid(attempt.id) || !validUuid(attempt.bindingId) || !Number.isSafeInteger(attempt.generation) ||
+          attempt.requiresStart !== true || attempt.bindingId !== observed.session.bindingId || attempt.generation !== observed.session.generation ||
+          !message || !validUuid(message.id) || message.recipientAddress !== observed.session.address || !validText(message.body)) {
+        state.handoffs.delete(nativeId)
+        state.invalid.add(nativeId)
+        return
+      }
+      handoff.attempt = attempt
+      handoff.message = message
+      handoff.session = observed.session
+      handoff.phase = 'prepared'
+    }
+    const stopBeforeSubmit = async evidence => {
+      if (handoff.started) {
+        cacheResult($, state, handoff, 'unknown', evidence)
+        await report($, state, handoff)
+      } else if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+    }
+    if (await $.session.id() !== nativeId || !live(state, nativeId, generation)) {
+      await stopBeforeSubmit('native-identity-changed-before-submit')
+      return
+    }
+    let renewed = await renewBinding($, state, caller, handoff.session, generation)
+    if (!renewed.joined) {
+      await stopBeforeSubmit('binding-changed-before-submit')
+      return
+    }
+    if (await $.session.id() !== nativeId || !live(state, nativeId, generation)) {
+      await stopBeforeSubmit('native-identity-changed-before-submit')
+      return
+    }
+    if (!handoff.started) {
+      handoff.phase = 'start'
+      let started
+      try {
+        started = await request($, state, '/v1/adapter/start', {
+          ...handoff.caller, attemptId: handoff.attempt.id, bindingId: handoff.attempt.bindingId, generation: handoff.attempt.generation
+        }, { retrySameRequest: true })
+      } catch (error) {
+        if (error?.status === 409) {
+          if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+          if (error.message === 'stale-runtime-binding' || error.message === 'session-not-observed') loseBinding(state, nativeId, handoff.session)
+        }
+        throw error
+      }
+      if (started?.started !== true) throw new Error('invalid-start-response')
+      handoff.started = true
+      handoff.phase = 'started'
+    }
+    if (!live(state, nativeId, generation)) {
+      await stopBeforeSubmit('native-identity-changed-before-submit')
+      return
+    }
+    renewed = await renewBinding($, state, caller, handoff.session, generation)
+    if (!renewed.joined || await $.session.id() !== nativeId || !live(state, nativeId, generation)) {
+      await stopBeforeSubmit('native-identity-changed-before-submit')
+      return
+    }
+    const message = handoff.message
+    const source = typeof message.senderShortcode === 'string' ? message.senderShortcode : 'unknown'
+    const replyHint = message.id
+    let outcome = 'unknown'
+    let evidence = 'native-submit-result-unknown'
+    // This transition precedes the native call and is never reset by retries.
+    handoff.phase = 'submitting'
+    try {
+      const submitted = await $.prompt.submit({ text: `[Sesswire ${replyHint} from ${source}]\n${message.body}` })
+      if (submitted && typeof submitted === 'object' && typeof submitted.drop === 'string') {
+        outcome = 'failed'
+        evidence = 'native-submit-dropped'
+      } else if (submitted && typeof submitted === 'object' && typeof submitted.text === 'string' && submitted.drop === undefined) {
+        outcome = 'accepted'
+        evidence = 'native-submit-accepted'
+      }
+    } catch {
+      outcome = 'unknown'
+      evidence = 'native-submit-outcome-unknown'
+    }
+    cacheResult($, state, handoff, outcome, evidence)
+    await report($, state, handoff)
+  } catch {
+    // Exact claim/start/result state survives transport failures. A native
+    // submission is only invoked by the transition into submitting above.
+  } finally {
+    if (state.pollFlight === flight) state.pollFlight = undefined
+    if (state.closed && ![...state.handoffs.values()].some(item => item.phase === 'submitting' || item.result)) {
+      state.timer?.cancel()
+      state.timer = undefined
+    }
+  }
+}
+
+function resultPayload(handoff, outcome, evidence) {
+  return { ...handoff.caller, attemptId: handoff.attempt.id, bindingId: handoff.attempt.bindingId,
+    generation: handoff.attempt.generation, outcome, evidence }
+}
+
+function cacheResult($, state, handoff, outcome, evidence) {
+  // This cache lasts for the adapter process. A process crash after native
+  // invocation still leaves the durable started attempt unknown, never replayed.
+  handoff.result ??= resultPayload(handoff, outcome, evidence)
+  handoff.phase = 'result'
+  state.handoffs.set(handoff.caller.nativeId, handoff)
+  // End may have cancelled the normal timer while start acknowledgement was
+  // in flight. Arm draining only once a concrete result exists.
+  if (!state.timer) {
+    const generation = state.generation
+    state.timer = $.clock.every(1000, () => { void tick($, state, generation) })
+  }
+}
+
+async function report($, state, handoff) {
+  if (handoff.reporting) return handoff.reporting
+  handoff.reporting = (async () => {
+    const result = await request($, state, '/v1/adapter/result', handoff.result, { retrySameRequest: true })
+    if (result?.recorded !== true) throw new Error('invalid-result-response')
+    if (state.handoffs.get(handoff.caller.nativeId) === handoff) state.handoffs.delete(handoff.caller.nativeId)
+  })()
+  try { await handoff.reporting } finally { handoff.reporting = undefined }
+}
+
+export function register(on) {
+  const state = { base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
+    timer: undefined, heartbeatTimer: undefined, pollFlight: undefined, heartbeatFlight: undefined,
+    closed: false, activeNativeId: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
+    generation: 0, bindings: new Map(), handoffs: new Map() }
+
+  on('session.end', async ($, event, next) => {
+    const nativeId = event?.sessionId
+    const alreadyEnding = state.ending.has(nativeId)
+    const endsActive = !state.activeNativeId || state.activeNativeId === nativeId
+    const binding = state.bindings.get(nativeId)
+    // These guards must change before the first await: in-flight operations
+    // cannot republish or use the ending identity while cleanup is pending.
+    state.ending.add(nativeId)
+    state.bindings.delete(nativeId)
+    const handoff = state.handoffs.get(nativeId)
+    if (handoff && !['start', 'started', 'submitting'].includes(handoff.phase) && !handoff.result) state.handoffs.delete(nativeId)
+    if (state.pollFlight?.nativeId === nativeId) state.pollFlight = undefined
+    if (state.heartbeatFlight?.nativeId === nativeId) state.heartbeatFlight = undefined
+    if (!alreadyEnding && endsActive && event?.reason !== 'clear' && event?.reason !== 'resume') {
+      state.closed = true
+      state.generation++
+      if (![...state.handoffs.values()].some(item => item.phase === 'submitting' || item.result)) {
+        state.timer?.cancel()
+        state.timer = undefined
+      }
+      state.heartbeatTimer?.cancel()
+      state.heartbeatTimer = undefined
+    }
+    try {
+      const remainingMs = Number(next?.budget?.remainingMs)
+      const timeoutMs = Number.isFinite(remainingMs)
+        ? (remainingMs >= 100 ? Math.min(500, Math.floor(remainingMs - 50)) : 0)
+        : 500
+      if (timeoutMs > 0 && typeof nativeId === 'string' && binding && state.base && state.token && state.namespace && state.runtimeId) {
+        await releaseBinding($, state, identity(state.namespace, state.runtimeId, nativeId), binding, timeoutMs)
+      }
+    } catch {}
+    return next(event)
+  })
+
+  on('session.start', async ($, event, next) => {
+    try {
+      state.closed = false
+      const [base, token, namespace] = await Promise.all([
+        $.env.get('SESSWIRE_URL'), $.env.get('SESSWIRE_TOKEN'), $.env.get('SESSWIRE_NAMESPACE')
+      ])
+      state.base = validBase(base) ? base : undefined
+      state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
+      state.namespace = typeof namespace === 'string' && namespace.length > 0 && namespace.length <= 128 ? namespace : undefined
+      state.runtimeId = 'claude-' + newId()
+
+      await registerTool($, on, state, 'join', '/v1/session/join', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Join takes no arguments' : null })
+      await registerTool($, on, state, 'leave', '/v1/session/leave', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Leave takes no arguments' : null })
+      await registerTool($, on, state, 'sessions', '/v1/sessions/list', obj({ shortcode: { type: 'string', pattern: '^@[A-HJ-NP-Z2-9]{5}$', maxLength: 6 } }), {
+        method: 'lookup', readOnly: true, validate: args => Object.keys(args).some(key => key !== 'shortcode') || (args.shortcode !== undefined && !SHORTCODE.test(args.shortcode)) ? 'Provide an exact shortcode or no argument' : null
+      })
+      await registerTool($, on, state, 'send', '/v1/message/send', obj({ target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string', maxLength: BODY_LIMIT } }), {
+        method: 'message', description: 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names; a bare name uses this session’s configured default scope. No directory lookup is needed.',
+        validate: args => Object.keys(args).length !== 2 || typeof args.target !== 'string' || !args.target.length || args.target.length > 256 || !validText(args.body) ? 'Send requires a shortcode or logical target and a bounded text body' : null
+      })
+      await registerTool($, on, state, 'reply', '/v1/message/reply', obj({ replyTo: { type: 'string', format: 'uuid' }, body: { type: 'string', maxLength: BODY_LIMIT } }), {
+        method: 'message', validate: args => Object.keys(args).length !== 2 || !validUuid(args.replyTo) || !validText(args.body) ? 'Reply requires a message ID and a bounded text body' : null
+      })
+      await registerTool($, on, state, 'status', '/v1/message/status', obj({ messageId: { type: 'string', format: 'uuid' } }), {
+        method: 'status', readOnly: true, validate: args => Object.keys(args).length !== 1 || !validUuid(args.messageId) ? 'Status requires one message ID' : null
+      })
+
+      if (state.timer) state.timer.cancel()
+      if (state.heartbeatTimer) state.heartbeatTimer.cancel()
+      const started = ++state.generation
+      if (state.base && state.token && state.namespace) {
+        state.timer = $.clock.every(1000, () => { void tick($, state, started) })
+        state.heartbeatTimer = $.clock.every(5000, () => { void heartbeat($, state, started) })
+      }
+    } catch {
+      // Registration errors are surfaced by the host. Do not start a partially configured poller.
+      if (state.timer) state.timer.cancel()
+      if (state.heartbeatTimer) state.heartbeatTimer.cancel()
+      state.timer = undefined
+      state.heartbeatTimer = undefined
+      state.base = state.token = state.namespace = undefined
+    }
+    return next(event)
+  })
+}

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <meta name="referrer" content="no-referrer">
+    <title>Sesswire · 本机观测</title>
+    <link rel="stylesheet" href="/console/style.css">
+    <script src="/console/app.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">SESSWIRE / LOCAL OBSERVATION</p>
+          <h1>本机观测</h1>
+          <p class="intro">查看会话、消息和原生投递记录。此页面只读。 <a href="/console/network" class="console-link">网络管理 →</a></p>
+        </div>
+        <div class="header-tools">
+          <div class="connection" role="status" aria-live="polite">
+            <span id="connection-indicator" class="connection-dot" data-state="idle"></span>
+            <div><strong id="connection-state">等待连接</strong><span id="last-refresh">尚未刷新</span></div>
+          </div>
+          <div id="connection-controls" class="summary-actions" hidden><button id="refresh-button" class="secondary" type="button">立即刷新</button><button id="logout-button" class="secondary" type="button">断开</button></div>
+        </div>
+      </header>
+
+      <section id="auth-panel" class="panel auth-panel" aria-labelledby="auth-heading">
+        <div><h2 id="auth-heading">连接本机路由器</h2><p>从本机地址打开时会自动连接。只有浏览器禁用了本机会话 cookie，或你从受限环境访问时，才需要输入只读控制台 token。</p></div>
+        <form id="auth-form">
+          <label for="console-token">只读控制台 token</label>
+          <div class="auth-controls"><input id="console-token" name="console-token" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit">连接</button></div>
+        </form>
+      </section>
+
+      <p id="connection-error" class="error-banner" role="alert" hidden></p>
+
+      <main id="observation" hidden>
+        <section class="summary-bar" aria-label="本机概要">
+          <div class="node-summary"><span class="metric-label">本节点</span><code id="node-id">—</code></div>
+          <div><span class="metric-label">会话总数</span><strong id="session-count">—</strong></div>
+          <div><span class="metric-label">已加入</span><strong id="joined-count">—</strong></div>
+          <div><span class="metric-label">心跳在线</span><strong id="online-count">—</strong></div>
+          <div><span class="metric-label">消息总数</span><strong id="message-count">—</strong></div>
+        </section>
+        <div id="delivery-counts" class="delivery-counts" aria-label="投递状态总数"></div>
+
+        <aside class="semantics" aria-label="状态说明">
+          <p><strong>在线</strong>仅表示适配器心跳租约有效，不代表 agent 忙闲。</p>
+          <p><strong>原生入口已受理</strong>不代表模型已读或完成；显式回复会作为独立消息显示。</p>
+          <p><strong>结果未知</strong>请查看投递详情。尚未开始的交接可在取消后恢复；已开始的原生提交不会自动重发。</p>
+        </aside>
+
+        <div class="overview-grid">
+          <div class="message-workspace">
+            <section class="panel message-panel" aria-labelledby="messages-heading">
+              <div class="section-header"><h2 id="messages-heading">消息日志</h2><span id="message-window" class="muted"></span></div>
+              <p id="messages-truncated" class="notice" hidden></p>
+              <div class="message-filters">
+                <label class="filter-field" for="message-search"><span>搜索已载入消息</span><input id="message-search" type="search" placeholder="内容、短码、收件人或消息 ID" autocomplete="off"></label>
+                <label class="filter-field" for="message-session-filter"><span>会话</span><select id="message-session-filter"><option value="">全部会话</option></select></label>
+                <label class="filter-field" for="message-state-filter"><span>投递状态</span><select id="message-state-filter">
+                  <option value="">全部状态</option>
+                  <option value="pending">等待投递</option>
+                  <option value="accepted">原生入口已受理</option>
+                  <option value="failed">投递失败</option>
+                  <option value="unknown">结果未知</option>
+                </select></label>
+                <span id="message-filter-count" class="muted" aria-live="polite"></span>
+              </div>
+              <div id="message-list" class="message-list"></div>
+              <div class="history-actions"><button id="load-older-messages" class="secondary" type="button" hidden>加载更早消息</button></div>
+            </section>
+            <section id="message-detail" class="panel detail-panel" aria-labelledby="detail-heading" tabindex="-1" hidden>
+              <div class="section-header"><div><p class="eyebrow">MESSAGE DETAIL</p><h2 id="detail-heading">消息详情</h2></div><button id="close-detail" class="secondary" type="button">收起详情</button></div>
+              <p id="detail-status" class="muted" role="status"></p>
+              <div id="detail-content"></div>
+            </section>
+          </div>
+          <aside class="panel session-panel" aria-labelledby="sessions-heading">
+            <div class="section-header"><h2 id="sessions-heading">会话</h2><span id="session-window" class="muted"></span></div>
+            <p id="sessions-truncated" class="notice" hidden></p>
+            <div id="session-list" class="session-list"></div>
+          </aside>
+        </div>
+      </main>
+      <footer>本机只读接口 · 每 3 秒自动刷新 · 短码仅在当前节点有效</footer>
+    </div>
+  </body>
+</html>

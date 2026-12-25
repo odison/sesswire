@@ -1,0 +1,347 @@
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { networkAccess } from './network-access.js'
+import { Dispatcher } from './dispatcher.js'
+import { isRouterPort } from '../runtime/port.js'
+import { isKnownProduct } from '../core/products.js'
+import { normalizeNodeId, UUID } from '../core/identity.js'
+import { validText } from '../core/text.js'
+
+const MAX_BODY = 20_000
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const exactKeys = (value, keys) => isObject(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+const identityKeys = ['product', 'namespace', 'nativeId', 'runtimeId']
+const validIdentity = value => isObject(value) && isKnownProduct(value.product) &&
+  validText(value.namespace) && value.namespace.length > 0 && value.namespace.length <= 128 &&
+  validText(value.nativeId) && value.nativeId.length > 0 && value.nativeId.length <= 256 &&
+  validText(value.runtimeId) && value.runtimeId.length > 0 && value.runtimeId.length <= 128
+
+class HttpError extends Error {
+  constructor(status, code) { super(code); this.status = status; this.code = code }
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let tooLarge = false
+    req.on('data', chunk => {
+      size += chunk.length
+      if (size > MAX_BODY) {
+        tooLarge = true
+        chunks.length = 0
+      } else if (!tooLarge) chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (tooLarge) return reject(new HttpError(413, 'request-too-large'))
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))) }
+      catch { reject(new HttpError(400, 'invalid-json')) }
+    })
+    req.on('error', () => reject(new HttpError(400, 'request-interrupted')))
+    req.on('aborted', () => reject(new HttpError(400, 'request-interrupted')))
+  })
+}
+
+function authMatches(header, token) {
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false
+  const supplied = Buffer.from(header.slice(7))
+  const expected = Buffer.from(token)
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
+const consoleAssets = new Map([
+  ['/console', ['index.html', 'text/html; charset=utf-8']],
+  ['/console/', ['index.html', 'text/html; charset=utf-8']],
+  ['/console/network', ['network.html', 'text/html; charset=utf-8']],
+  ['/console/network.js', ['network.js', 'text/javascript; charset=utf-8']],
+  ['/console/network.css', ['network.css', 'text/css; charset=utf-8']],
+  ['/console/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/console/style.css', ['style.css', 'text/css; charset=utf-8']]
+])
+const browserHeaders = {
+  'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'x-frame-options': 'DENY'
+}
+
+export function createRouterServer({ router, store, token, observerToken, adminToken, nodeId, network }) {
+  if (!router || !store || typeof token !== 'string' || token.length < 32) throw new TypeError('Router, store, and a 32-character local token are required')
+  if (observerToken !== undefined && (typeof observerToken !== 'string' || observerToken.length < 32 || observerToken === token)) throw new TypeError('Observation token must be distinct from the adapter token and at least 32 characters')
+  if (adminToken !== undefined && (typeof adminToken !== 'string' || adminToken.length < 32 || adminToken === token || adminToken === observerToken)) throw new TypeError('Administration token must be distinct from other credentials and at least 32 characters')
+  if (router.store && router.store.nodeId !== store.nodeId) throw new TypeError('Router node ID does not match database node ID')
+  if (nodeId !== undefined && normalizeNodeId(nodeId) !== store.nodeId) throw new TypeError('Server node ID does not match database node ID')
+  if (observerToken !== undefined && !UUID.test(store.nodeId ?? '')) throw new TypeError('A node ID is required for observation')
+  const access = network && adminToken && networkAccess(network)
+  const dispatcher = new Dispatcher({ store })
+  // A browser that opens the loopback console receives a short-lived,
+  // HttpOnly session cookie. This keeps the console convenient without
+  // putting the bearer token in the address bar or asking the user to paste it.
+  const consoleSessions = new Map()
+  const consoleSessionTtlMs = 30 * 60 * 1000
+  const pruneConsoleSessions = () => {
+    const now = Date.now()
+    for (const [session, expiresAt] of consoleSessions) if (expiresAt <= now) consoleSessions.delete(session)
+    while (consoleSessions.size > 128) consoleSessions.delete(consoleSessions.keys().next().value)
+  }
+  const issueConsoleSession = () => {
+    pruneConsoleSessions()
+    const session = randomUUID()
+    consoleSessions.set(session, Date.now() + consoleSessionTtlMs)
+    return session
+  }
+  const consoleSessionMatches = header => {
+    pruneConsoleSessions()
+    if (typeof header !== 'string') return false
+    const match = /(?:^|;\s*)sesswire_console=([^;]+)/.exec(header)
+    if (!match) return false
+    const expiresAt = consoleSessions.get(match[1])
+    return Number.isSafeInteger(expiresAt) && expiresAt > Date.now()
+  }
+  let stopping = false
+  const server = createServer({ maxHeaderSize: 4096 }, (req, res) => {
+    const finish = (status, body) => {
+      if (res.destroyed || res.writableEnded) return
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+      res.end(JSON.stringify(body))
+    }
+
+    const handle = async () => {
+      if (stopping) throw new HttpError(503, 'router-stopping')
+      const expectedHost = `127.0.0.1:${server.address()?.port}`
+      const hostHeaders = req.rawHeaders.filter((_, index) => index % 2 === 0 && req.rawHeaders[index].toLowerCase() === 'host')
+      if (req.headers.host !== expectedHost || hostHeaders.length !== 1) throw new HttpError(403, 'local-origin-required')
+      const isObserver = req.url === '/v1/observe' && observerToken !== undefined
+      const isAdmin = req.url?.startsWith('/v1/admin/') && adminToken !== undefined
+      const isNetwork = access && req.url.startsWith('/v1/network/')
+      const asset = observerToken === undefined ? undefined : consoleAssets.get(req.url)
+      const browserConsoleSession = isObserver && consoleSessionMatches(req.headers.cookie)
+      const sameOrigin = 'http://' + expectedHost
+      if (isNetwork ? req.headers.origin !== sameOrigin :
+          req.headers.origin !== undefined && ((!isObserver && !asset) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
+      if (asset && req.method === 'GET') {
+        const [filename, contentType] = asset
+        const data = await readFile(new URL('../console/' + filename, import.meta.url))
+        if (res.destroyed || res.writableEnded) return
+        const headers = { ...browserHeaders, 'content-type': contentType }
+        if (filename === 'index.html') headers['set-cookie'] = `sesswire_console=${issueConsoleSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`
+        res.writeHead(200, headers)
+        return res.end(data)
+      }
+      if (!isNetwork && !browserConsoleSession && !authMatches(req.headers.authorization, isObserver ? observerToken : isAdmin ? adminToken : token)) throw new HttpError(401, 'unauthorized')
+      if (req.method !== 'POST') throw new HttpError(404, 'not-found')
+      if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new HttpError(415, 'json-required')
+      const body = await readJson(req)
+      if (!isObject(body)) throw new HttpError(400, 'object-required')
+      if (isNetwork) return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
+      if (isAdmin) {
+        if (access && req.url.startsWith('/v1/admin/network/')) {
+          return finish(200, await access.admin(req.url.slice('/v1/admin/network/'.length), body))
+        }
+        if (req.url === '/v1/admin/scope/set') {
+          if (!exactKeys(body, ['scope', 'expectedVersion', 'members', 'defaults'])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, store.setScope(body))
+        }
+        if (req.url === '/v1/admin/scope/show') {
+          if (!exactKeys(body, ['scope'])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, store.showScope(body))
+        }
+        if (req.url === '/v1/admin/name/set') {
+          if (!exactKeys(body, ['scope', 'name', 'expectedVersion', 'mode', 'targets'])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, store.setName(body))
+        }
+        if (req.url === '/v1/admin/name/delete') {
+          if (!exactKeys(body, ['scope', 'name', 'expectedVersion'])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, store.deleteName(body))
+        }
+        throw new HttpError(404, 'not-found')
+      }
+      if (req.url === '/v1/health') {
+        if (!exactKeys(body, [])) throw new HttpError(400, 'invalid-fields')
+        if (!store.health()) throw new HttpError(503, 'storage-unavailable')
+        return finish(200, { ready: true })
+      }
+      if (isObserver) {
+        const legacyFields = ['sessionLimit', 'messageLimit', 'messageId']
+        const cursorFields = [...legacyFields, 'beforeMessageId']
+        const validMessageId = value => value === null || (typeof value === 'string' && UUID.test(value))
+        if ((!exactKeys(body, legacyFields) && !exactKeys(body, cursorFields)) ||
+            !Number.isInteger(body.sessionLimit) || body.sessionLimit < 1 || body.sessionLimit > 500 ||
+            !Number.isInteger(body.messageLimit) || body.messageLimit < 1 || body.messageLimit > 100 ||
+            !validMessageId(body.messageId) || !validMessageId(body.beforeMessageId ?? null)) throw new HttpError(400, 'invalid-observation-options')
+        return finish(200, { node: { id: store.nodeId }, ...store.observe({ ...body, beforeMessageId: body.beforeMessageId ?? null }) })
+      }
+      const identity = {}
+      for (const key of identityKeys) identity[key] = body[key]
+      const checkIdentity = () => { if (!validIdentity(identity)) throw new HttpError(400, 'invalid-identity') }
+      const resolveCurrent = () => {
+        checkIdentity()
+        const session = store.getSessionByNative(identity.product, identity.namespace, identity.nativeId)
+        if (!session) throw new HttpError(409, 'session-not-observed')
+        if (session.runtimeId !== identity.runtimeId || !session.online) throw new HttpError(409, 'stale-runtime-binding')
+        return session
+      }
+      const requireKeys = keys => { if (!exactKeys(body, keys)) throw new HttpError(400, 'invalid-fields') }
+      const path = req.url
+
+      if (path === '/v1/session/observe') {
+        requireKeys([...identityKeys, 'displayName', 'projectPath'])
+        checkIdentity()
+        if (!(body.displayName === null || validText(body.displayName, 256)) || !(body.projectPath === null || validText(body.projectPath, 1024))) throw new HttpError(400, 'invalid-session-metadata')
+        const session = router.observe({ ...identity, displayName: body.displayName, projectPath: body.projectPath })
+        return finish(200, { session })
+      }
+
+      if (path === '/v1/session/join' || path === '/v1/session/leave') {
+        requireKeys(identityKeys)
+        const caller = resolveCurrent()
+        const session = path.endsWith('/join') ? router.join(caller.address) : router.leave(caller.address)
+        return finish(200, { session })
+      }
+
+      if (path === '/v1/session/offline') {
+        requireKeys([...identityKeys, 'bindingId', 'generation'])
+        checkIdentity()
+        if (!UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-binding')
+        const session = store.getSessionByNative(identity.product, identity.namespace, identity.nativeId)
+        if (!session || session.runtimeId !== identity.runtimeId || session.bindingId !== body.bindingId || session.generation !== body.generation ||
+            !store.setOffline(session.address, body.bindingId, body.generation)) throw new HttpError(409, 'stale-runtime-binding')
+        return finish(200, { offline: true })
+      }
+
+      if (path === '/v1/session/heartbeat') {
+        requireKeys([...identityKeys, 'bindingId', 'generation'])
+        checkIdentity()
+        if (!UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-binding')
+        const session = store.heartbeatSession({ ...identity, bindingId: body.bindingId, generation: body.generation })
+        if (!session) throw new HttpError(409, 'stale-runtime-binding')
+        return finish(200, { session })
+      }
+
+      if (path === '/v1/sessions/list') {
+        requireKeys([...identityKeys, 'shortcode'])
+        const caller = resolveCurrent()
+        if (!(body.shortcode === null || (typeof body.shortcode === 'string' && /^@[A-HJ-NP-Z2-9]{5}$/i.test(body.shortcode)))) throw new HttpError(400, 'invalid-shortcode-filter')
+        return finish(200, { sessions: router.listSessions(caller.address, body.shortcode) })
+      }
+
+      if (path === '/v1/message/send') {
+        requireKeys([...identityKeys, 'requestId', 'target', 'body'])
+        const caller = resolveCurrent()
+        if (!UUID.test(body.requestId) || typeof body.target !== 'string' || body.target.length > 256 || !validText(body.body)) throw new HttpError(400, 'invalid-message')
+        const message = router.send({ senderAddress: caller.address, target: body.target, body: body.body, requestId: body.requestId })
+        const { accepted, messageId, recipientCount, queuedCount, failedCount, deliveries, resolution, delivery } = message
+        if (queuedCount) network?.wakeDeliveries()
+        return finish(202, { accepted, messageId, recipientCount, queuedCount, failedCount, deliveries, resolution, ...(delivery ? { delivery } : {}) })
+      }
+
+      if (path === '/v1/message/reply') {
+        requireKeys([...identityKeys, 'requestId', 'replyTo', 'body'])
+        const caller = resolveCurrent()
+        if (!UUID.test(body.requestId) || !UUID.test(body.replyTo) || !validText(body.body)) throw new HttpError(400, 'invalid-message')
+        const message = router.reply({ senderAddress: caller.address, replyTo: body.replyTo, body: body.body, requestId: body.requestId })
+        const { accepted, messageId, recipientCount, queuedCount, failedCount, deliveries, resolution, delivery } = message
+        if (queuedCount) network?.wakeDeliveries()
+        return finish(202, { accepted, messageId, replyTo: message.replyTo, recipientCount, queuedCount, failedCount, deliveries, resolution, ...(delivery ? { delivery } : {}) })
+      }
+
+      if (path === '/v1/message/status') {
+        requireKeys([...identityKeys, 'messageId'])
+        const caller = resolveCurrent()
+        if (!UUID.test(body.messageId)) throw new HttpError(400, 'invalid-message-id')
+        const status = router.status({ senderAddress: caller.address, messageId: body.messageId })
+        if (!status) throw new HttpError(404, 'message-not-found')
+        return finish(200, status)
+      }
+
+      if (path === '/v1/adapter/poll') {
+        requireKeys(identityKeys)
+        const caller = resolveCurrent()
+        const result = dispatcher.pollOne(caller)
+        return finish(200, result ?? { message: null })
+      }
+
+      if (path === '/v1/adapter/claim') {
+        requireKeys([...identityKeys, 'requestId', 'bindingId', 'generation'])
+        const caller = resolveCurrent()
+        if (!UUID.test(body.requestId) || !UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-claim')
+        const result = store.claimDelivery({ recipientAddress: caller.address, runtimeId: caller.runtimeId,
+          bindingId: body.bindingId, generation: body.generation, requestId: body.requestId })
+        return finish(200, result ?? { message: null })
+      }
+
+      if (path === '/v1/adapter/start') {
+        requireKeys([...identityKeys, 'attemptId', 'bindingId', 'generation'])
+        const caller = resolveCurrent()
+        if (!UUID.test(body.attemptId) || !UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-start')
+        if (!store.startClaim({ attemptId: body.attemptId, recipientAddress: caller.address, runtimeId: caller.runtimeId, bindingId: body.bindingId, generation: body.generation })) throw new HttpError(409, 'attempt-binding-mismatch')
+        return finish(200, { started: true })
+      }
+
+      if (path === '/v1/adapter/result') {
+        requireKeys([...identityKeys, 'attemptId', 'bindingId', 'generation', 'outcome', 'evidence'])
+        checkIdentity()
+        const session = store.getSessionByNative(identity.product, identity.namespace, identity.nativeId)
+        if (!session) throw new HttpError(409, 'session-not-observed')
+        if (!UUID.test(body.attemptId) || !UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation) ||
+            !['accepted', 'failed', 'unknown'].includes(body.outcome) || !validText(body.evidence, 160)) throw new HttpError(400, 'invalid-result')
+        const recorded = dispatcher.recordResult({ attemptId: body.attemptId, recipientAddress: session.address, runtimeId: identity.runtimeId, bindingId: body.bindingId, generation: body.generation, outcome: body.outcome, evidence: body.evidence })
+        if (!recorded) throw new HttpError(409, 'attempt-binding-mismatch')
+        return finish(200, { recorded: true })
+      }
+
+      throw new HttpError(404, 'not-found')
+    }
+
+    void handle().catch(error => {
+      if (Number.isInteger(error?.errcode) || error?.code?.startsWith('SQLITE_') ||
+          error?.code?.startsWith('ERR_SQLITE_') || error?.code === 'ERR_INVALID_STATE') return finish(503, { error: 'storage-unavailable' })
+      if (/Claim no longer active/.test(error?.message ?? '')) return finish(409, { error: 'claim-no-longer-active' })
+      if (/Stale runtime binding/.test(error?.message ?? '')) return finish(409, { error: 'stale-runtime-binding' })
+      if (Number.isInteger(error?.status) && typeof error?.code === 'string') return finish(error.status, { error: error.code })
+      const status = error instanceof HttpError ? error.status :
+        /not joined|was not a recipient|conflicts with|recipient mismatch|active runtime binding/.test(error?.message ?? '') ? 409 :
+          /Unknown exact shortcode/.test(error?.message ?? '') ? 404 : 400
+      const code = error instanceof HttpError ? error.code :
+        /not joined/.test(error?.message ?? '') ? 'session-not-joined' :
+          /was not a recipient/.test(error?.message ?? '') ? 'reply-not-authorized' :
+            /conflicts with/.test(error?.message ?? '') ? 'request-id-conflict' :
+              /active runtime binding/.test(error?.message ?? '') ? 'active-runtime-binding' :
+              /Unknown exact shortcode/.test(error?.message ?? '') ? 'target-not-found' : 'invalid-request'
+      if (req.readable && !req.readableEnded) req.resume()
+      finish(status, { error: code })
+    })
+  })
+
+  server.requestTimeout = 5000
+  server.headersTimeout = 5000
+  server.timeout = 5000
+  server.keepAliveTimeout = 1000
+  // Leave room for simultaneous adapter polls, console requests and health checks.
+  server.maxConnections = 128
+  server.maxRequestsPerSocket = 16
+  return {
+    async listen(port = 0) {
+      if (port !== 0 && !isRouterPort(port)) throw new TypeError('SESSWIRE_PORT must be a usable local HTTP port')
+      for (let attempt = 0; attempt < 16; attempt++) {
+        await new Promise((resolve, reject) => {
+          const fail = error => { server.off('listening', ready); reject(error) }
+          const ready = () => { server.off('error', fail); resolve() }
+          server.once('error', fail)
+          server.once('listening', ready)
+          server.listen(port, '127.0.0.1')
+        })
+        if (isRouterPort(server.address().port)) return server.address()
+        await new Promise(resolve => server.close(resolve))
+      }
+      throw new Error('No usable local HTTP port assigned; set SESSWIRE_PORT')
+    },
+    address() { return server.address() },
+    async close() {
+      if (!server.listening) return
+      stopping = true
+      server.closeAllConnections()
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    }
+  }
+}

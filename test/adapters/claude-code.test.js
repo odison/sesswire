@@ -1,0 +1,911 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { register } from '../../src/adapters/claude-code/hooks/register.js'
+
+const ids = {
+  a: '11111111-1111-4111-8111-111111111111',
+  b: '22222222-2222-4222-8222-222222222222'
+}
+const target = '@ABC23'
+const other = '@DEF45'
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function waitFor(check, message) {
+  for (let index = 0; index < 100; index++) {
+    if (await check()) return
+    await sleep(10)
+  }
+  assert.fail(message)
+}
+
+function host() {
+  const hooks = new Map()
+  const registered = []
+  const sessions = new Map()
+  const calls = []
+  const barriers = []
+  const pollQueue = []
+  const claims = new Map()
+  const starts = new Set()
+  const cancelled = new Set()
+  const results = []
+  let unavailable = false
+  let currentId = ids.a
+  let pollCount = 0
+  const timers = new Map()
+  let submitAnswer = { text: 'accepted' }
+  let holdSubmit = false
+  let releaseSubmit
+  const base = 'http://127.0.0.1:14567'
+  register((name, matcher, handler) => {
+    if (name === 'tool.call') hooks.set(matcher.tool, handler)
+    else hooks.set(name, matcher)
+  })
+  const $ = {
+    session: { id: async () => currentId },
+    env: { get: async name => ({ SESSWIRE_URL: base, SESSWIRE_TOKEN: 'x'.repeat(40), SESSWIRE_NAMESPACE: 'claude-main' })[name] },
+    tool: { register: async item => { registered.push(item) } },
+    clock: { every: (ms, fn) => { assert.ok([1000, 5000].includes(ms)); timers.set(ms, fn); if (ms === 1000) host.tick = fn; if (ms === 5000) host.heartbeat = fn; return { cancel() { timers.delete(ms) } } } },
+    http: { fetch: async (url, init) => {
+      assert.ok(init.timeoutMs > 0 && init.timeoutMs <= 2000)
+      assert.equal(init.redirect, 'manual')
+      assert.equal(init.headers.authorization, 'Bearer ' + 'x'.repeat(40))
+      const path = url.slice(base.length)
+      const payload = JSON.parse(init.body)
+      calls.push({ path, payload })
+      if (unavailable) throw new Error('router-unavailable')
+      const barrier = barriers.find(item => !item.used && item.path === path)
+      if (barrier) { barrier.used = true; barrier.arrive(); await barrier.wait }
+      if (path === '/v1/session/observe') {
+        const key = payload.nativeId
+        let session = sessions.get(key)
+        if (!session) {
+          session = { address: 'address-' + key, product: payload.product, namespace: payload.namespace, nativeId: key, runtimeId: payload.runtimeId, shortcode: key === ids.a ? target : other, joined: false, online: true, bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 }
+          sessions.set(key, session)
+        }
+        if (session.online && session.runtimeId !== payload.runtimeId) return fail(409, 'active-runtime-binding')
+        if (!session.online) { session.online = true; session.runtimeId = payload.runtimeId; session.generation++; session.bindingId = '99999999-9999-4999-8999-999999999999' }
+        return ok({ session })
+      }
+      const session = sessions.get(payload.nativeId)
+      if (path === '/v1/session/heartbeat') {
+        if (!session?.online || session.bindingId !== payload.bindingId || session.generation !== payload.generation || session.runtimeId !== payload.runtimeId) return fail(409, 'stale-runtime-binding')
+        return ok({ session })
+      }
+      if (path === '/v1/session/offline') {
+        if (session.bindingId !== payload.bindingId || session.generation !== payload.generation || session.runtimeId !== payload.runtimeId) return fail(409, 'stale-runtime-binding')
+        session.online = false
+        return ok({ offline: true })
+      }
+      if (path === '/v1/session/join') { session.joined = true; return ok({ session }) }
+      if (path === '/v1/session/leave') {
+        session.joined = false
+        for (const claimed of claims.values()) {
+          if (claimed.message.recipientAddress === session.address && !starts.has(claimed.attempt.id)) cancelled.add(claimed.attempt.id)
+        }
+        return ok({ session })
+      }
+      if (path === '/v1/sessions/list') return ok({ sessions: [...sessions.values()].filter(value => value.joined && (payload.shortcode === null || value.shortcode.toLowerCase() === payload.shortcode.toLowerCase())) })
+      if (path === '/v1/message/send') {
+        if (!session.joined) return fail(409, 'session-not-joined')
+        return ok({ accepted: true, messageId: payload.requestId, recipientCount: 1 })
+      }
+      if (path === '/v1/message/reply') {
+        if (!session.joined) return fail(409, 'session-not-joined')
+        return ok({ accepted: true, messageId: payload.requestId, replyTo: payload.replyTo, recipientCount: 1 })
+      }
+      if (path === '/v1/message/status') return ok({ id: payload.messageId, deliveries: [] })
+      if (path === '/v1/adapter/claim') {
+        pollCount++
+        if (!session?.online || session.runtimeId !== payload.runtimeId || session.bindingId !== payload.bindingId || session.generation !== payload.generation) return fail(409, 'stale-runtime-binding')
+        let claimed = claims.get(payload.requestId)
+        if (claimed && (cancelled.has(claimed.attempt.id) || claimed.attempt.bindingId !== session.bindingId || claimed.attempt.generation !== session.generation)) return fail(409, 'claim-no-longer-active')
+        if (!claimed) {
+          claimed = pollQueue.shift() ?? { message: null }
+          if (claimed.message) { claimed.attempt.requiresStart = true; claims.set(payload.requestId, claimed) }
+        }
+        return ok(claimed)
+      }
+      if (path === '/v1/adapter/start') {
+        if (!session?.online || !session.joined || session.bindingId !== payload.bindingId || session.generation !== payload.generation || session.runtimeId !== payload.runtimeId) return fail(409, 'stale-runtime-binding')
+        const claimed = [...claims.values()].find(value => value.attempt.id === payload.attemptId)
+        if (!claimed || cancelled.has(payload.attemptId) || claimed.attempt.bindingId !== payload.bindingId || claimed.attempt.generation !== payload.generation) return fail(409, 'attempt-binding-mismatch')
+        starts.add(payload.attemptId)
+        return ok({ started: true })
+      }
+      if (path === '/v1/adapter/result') {
+        if (!starts.has(payload.attemptId)) return fail(409, 'attempt-binding-mismatch')
+        if (!results.some(value => value.attemptId === payload.attemptId)) results.push(payload)
+        return ok({ recorded: true })
+      }
+      throw new Error('Unexpected path ' + path)
+    } },
+    prompt: { submit: async value => {
+      calls.push({ path: 'prompt.submit', payload: value })
+      if (holdSubmit) await new Promise(resolve => { releaseSubmit = resolve })
+      if (submitAnswer instanceof Error) throw submitAnswer
+      return submitAnswer
+    } }
+  }
+  host.setId = value => { currentId = value }
+  host.push = value => pollQueue.push(value)
+  host.results = results
+  host.calls = calls
+  host.registered = registered
+  host.sessions = sessions
+  host.setSubmitAnswer = value => { submitAnswer = value }
+  host.hold = () => { holdSubmit = true }
+  host.release = () => { holdSubmit = false; releaseSubmit?.() }
+  host.pollCount = () => pollCount
+  host.setUnavailable = value => { unavailable = value }
+  host.dropResponses = (path, count = 1) => {
+    const fetch = $.http.fetch
+    $.http.fetch = async (url, init) => {
+      const response = await fetch(url, init)
+      if (url === base + path && count-- > 0) throw new Error('response-lost')
+      return response
+    }
+  }
+  host.barrier = path => {
+    let arrive
+    let release
+    const arrived = new Promise(resolve => { arrive = resolve })
+    const wait = new Promise(resolve => { release = resolve })
+    barriers.push({ path, arrive, wait, used: false })
+    return { arrived, release }
+  }
+  host.responseBarrier = path => {
+    const fetch = $.http.fetch
+    let arrive
+    let release
+    let used = false
+    const arrived = new Promise(resolve => { arrive = resolve })
+    const wait = new Promise(resolve => { release = resolve })
+    $.http.fetch = async (url, init) => {
+      const response = await fetch(url, init)
+      if (!used && url === base + path) { used = true; arrive(); await wait }
+      return response
+    }
+    return { arrived, release }
+  }
+  host.hasTimer = ms => timers.has(ms)
+  host.$ = $
+  host.call = async (name, args = {}) => hooks.get('mcp__sesswire__' + name)($, args)
+  host.start = async () => hooks.get('session.start')($, {}, async value => value)
+  host.end = async (sessionId = ids.a, reason = 'exit') => hooks.get('session.end')($, { sessionId, reason }, async value => value)
+  function ok(value) { return { ok: true, status: 200, text: JSON.stringify(value) } }
+  function fail(status, error) { return { ok: false, status, text: JSON.stringify({ error }) } }
+  return host
+}
+
+test('tools derive sender from current native identity and keep /clear identity unjoined', async t => {
+  const fake = host()
+  await fake.start()
+  assert.deepEqual(fake.registered.map(item => item.name), ['join', 'leave', 'sessions', 'send', 'reply', 'status'])
+  for (const item of fake.registered) assert.equal(Object.hasOwn(item.inputSchema.properties, 'from'), false)
+
+  const joined = await fake.call('join')
+  assert.match(joined.result, /"joined":true/)
+  const send = await fake.call('send', { target, body: 'hello' })
+  assert.equal(JSON.parse(send.result).accepted, true)
+  const sendPayload = fake.calls.find(call => call.path === '/v1/message/send').payload
+  assert.equal(sendPayload.nativeId, ids.a)
+  assert.equal(sendPayload.product, 'claude')
+  assert.equal(sendPayload.namespace, 'claude-main')
+  assert.equal(sendPayload.target, target)
+  assert.equal(Object.hasOwn(sendPayload, 'from'), false)
+  const directory = await fake.call('sessions')
+  assert.equal(fake.calls.find(call => call.path === '/v1/sessions/list').payload.shortcode, null)
+  assert.deepEqual(JSON.parse(directory.result).sessions.map(value => value.shortcode), [target])
+  const exact = await fake.call('sessions', { shortcode: target.toLowerCase() })
+  assert.equal(fake.calls.filter(call => call.path === '/v1/sessions/list').at(-1).payload.shortcode, target.toLowerCase())
+  assert.deepEqual(JSON.parse(exact.result).sessions.map(value => value.shortcode), [target])
+
+  fake.setId(ids.b)
+  const rejected = await fake.call('send', { target, body: 'new identity must join first' })
+  assert.match(rejected.deny, /Join this native session/)
+  const newObserved = fake.calls.filter(call => call.path === '/v1/session/observe').at(-1)
+  assert.equal(newObserved.payload.nativeId, ids.b)
+  assert.equal(newObserved.payload.namespace, 'claude-main')
+  assert.equal(fake.calls.some(call => call.path === '/v1/session/join' && call.payload.nativeId === ids.b), false)
+
+  await fake.call('join')
+  const replied = await fake.call('reply', { replyTo: '33333333-3333-4333-8333-333333333333', body: 'answer' })
+  assert.equal(JSON.parse(replied.result).replyTo, '33333333-3333-4333-8333-333333333333')
+  const replyPayload = fake.calls.find(call => call.path === '/v1/message/reply').payload
+  assert.equal(replyPayload.nativeId, ids.b)
+  assert.equal(replyPayload.replyTo, '33333333-3333-4333-8333-333333333333')
+})
+
+test('Claude send accepts a logical address and advertises direct routing without a directory lookup', async t => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const send = await fake.call('send', { target: 'project/总负责人', body: 'send directly by logical name' })
+  assert.equal(JSON.parse(send.result).accepted, true)
+  const payload = fake.calls.find(call => call.path === '/v1/message/send').payload
+  assert.equal(payload.target, 'project/总负责人')
+  const registered = fake.registered.find(item => item.name === 'send')
+  assert.equal(registered.inputSchema.properties.target.maxLength, 256)
+  assert.match(registered.description, /logical name/)
+})
+
+test('native tool envelopes keep host metadata separate from schema arguments', async () => {
+  const fake = host()
+  await fake.start()
+  const envelope = name => ({ tool: 'mcp__sesswire__' + name, tool_use_id: 'native-call-123',
+    agentId: 'native-agent-loop', requestMeta: { 'anthropic/sources': 'native-source' }, consent: 'native-gesture' })
+  const joined = await fake.call('join', envelope('join'))
+  assert.ok(joined.result, joined.deny)
+  assert.equal(JSON.parse(joined.result).joined, true)
+  const sent = await fake.call('send', { ...envelope('send'), target, body: 'native-envelope-message' })
+  assert.ok(sent.result, sent.deny)
+  const payload = fake.calls.find(call => call.path === '/v1/message/send').payload
+  assert.equal(payload.nativeId, ids.a)
+  assert.equal(payload.body, 'native-envelope-message')
+  for (const key of ['tool', 'tool_use_id', 'agentId', 'requestMeta', 'consent']) assert.equal(Object.hasOwn(payload, key), false)
+  const replyTo = '33333333-3333-4333-8333-333333333333'
+  const replied = await fake.call('reply', { ...envelope('reply'), replyTo, body: 'native-envelope-reply' })
+  assert.ok(replied.result, replied.deny)
+  assert.equal(JSON.parse(replied.result).replyTo, replyTo)
+})
+
+test('native envelope filtering still rejects unexpected arguments and supplied sender identity', async () => {
+  const fake = host()
+  await fake.start()
+  const envelope = { tool: 'mcp__sesswire__send', tool_use_id: 'native-call-123' }
+  await fake.call('join')
+  for (const extra of [{ unexpected: true }, { nativeId: ids.b }, { from: other }, { runtimeId: 'forged-runtime' }]) {
+    const sent = await fake.call('send', { ...envelope, target, body: 'reject unknown arguments', ...extra })
+    assert.ok(sent.deny, 'unexpected actual arguments must be rejected')
+  }
+  for (const collision of [{ tool: 'forged' }, { tool_use_id: 'forged' }, { agentId: ids.b }, { requestMeta: {} }, { consent: 'forged' }, { $shadowed: {} }]) {
+    const sent = await fake.call('send', { ...envelope, target, body: 'reject reserved argument collisions', $shadowed: collision })
+    assert.ok(sent.deny, 'native-preserved argument collisions must be rejected')
+  }
+  assert.ok((await fake.call('send', { ...envelope, tool: 'mcp__other__send', target, body: 'wrong envelope' })).deny)
+  assert.equal(fake.calls.some(call => call.path === '/v1/message/send'), false)
+})
+
+test('poll submits one native prompt and reports one result; ambiguous outcomes do not repeat', async t => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const attempt = { id: '44444444-4444-4444-8444-444444444444', bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 }
+  fake.push({
+    attempt,
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target,
+      senderAddress: 'sender-address', recipientAddress: 'address-' + ids.a, body: 'routed text', replyTo: null }
+  })
+  fake.hold()
+  fake.tick()
+  await waitFor(() => fake.calls.some(call => call.path === 'prompt.submit'), 'prompt submit was not called')
+  const pollsDuringSubmit = fake.pollCount()
+  fake.tick()
+  await sleep(30)
+  assert.equal(fake.pollCount(), pollsDuringSubmit, 'single-flight timer must not issue another poll during submission')
+  fake.release()
+  await waitFor(() => fake.results.length === 1, 'native result was not reported')
+  assert.equal(fake.results[0].outcome, 'accepted')
+  assert.equal(fake.results[0].attemptId, attempt.id)
+  assert.equal(fake.results[0].bindingId, attempt.bindingId)
+  assert.equal(fake.results[0].generation, attempt.generation)
+  const start = fake.calls.findIndex(call => call.path === '/v1/adapter/start')
+  const submit = fake.calls.findIndex(call => call.path === 'prompt.submit')
+  assert.ok(start >= 0 && start < submit, 'durable start must precede the native submission')
+  const prompt = fake.calls.find(call => call.path === 'prompt.submit').payload
+  assert.deepEqual(Object.keys(prompt), ['text'])
+  assert.match(prompt.text, /from @ABC23/)
+  assert.match(prompt.text, /routed text/)
+  fake.tick()
+  await sleep(30)
+  assert.equal(fake.results.length, 1, 'completed handoff cannot be resent')
+})
+
+test('lost claim and start responses retry exact requests without a second native submit', async t => {
+  for (const path of ['/v1/adapter/claim', '/v1/adapter/start']) {
+    await t.test(path, async () => {
+      const fake = host()
+      await fake.start()
+      await fake.call('join')
+      const binding = fake.sessions.get(ids.a)
+      fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+        message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'recover lost response', replyTo: null } })
+      fake.dropResponses(path, 2)
+      fake.tick()
+      await waitFor(() => fake.calls.some(call => call.path === path), 'request was not sent')
+      await sleep(20)
+      assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false, 'ambiguous handoff cannot submit before confirmation')
+      fake.tick()
+      await waitFor(() => fake.results.length === 1, 'retry did not complete handoff')
+      const requests = fake.calls.filter(call => call.path === path).map(call => call.payload)
+      assert.ok(requests.length >= 3)
+      for (const payload of requests) assert.deepEqual(payload, requests[0], 'transport retries must preserve the exact request')
+      fake.tick()
+      await sleep(20)
+      assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+    })
+  }
+})
+
+test('a lost result is retained and retried after router recovery without native resubmission', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'retain native result', replyTo: null } })
+  fake.hold()
+  fake.tick()
+  await waitFor(() => fake.calls.some(call => call.path === 'prompt.submit'), 'native submit was not started')
+  fake.setUnavailable(true)
+  fake.release()
+  await waitFor(() => fake.calls.some(call => call.path === '/v1/adapter/result'), 'initial result was not attempted')
+  await sleep(20)
+  fake.tick()
+  await sleep(20)
+  assert.equal(fake.results.length, 0)
+  fake.setUnavailable(false)
+  binding.online = false
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'pending result was not recovered')
+  assert.equal(fake.results[0].outcome, 'accepted')
+  const reports = fake.calls.filter(call => call.path === '/v1/adapter/result').map(call => call.payload)
+  for (const payload of reports) assert.deepEqual(payload, reports[0])
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('an accepted result with lost replies is retried unchanged without a second native submission', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'accepted result reply was lost', replyTo: null } })
+  fake.dropResponses('/v1/adapter/result', 2)
+  fake.tick()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/adapter/result').length === 2, 'lost result replies were not retried')
+  await sleep(20)
+  assert.equal(fake.results[0].outcome, 'accepted', 'the router may have stored accepted before its reply was lost')
+  fake.tick()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/adapter/result').length === 3, 'pending accepted result was not retried on the next tick')
+  await sleep(20)
+  const reports = fake.calls.filter(call => call.path === '/v1/adapter/result').map(call => call.payload)
+  for (const payload of reports) assert.deepEqual(payload, reports[0])
+  assert.equal(fake.results.length, 1)
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('late start acknowledgement after end drains its result without reviving or submitting the native identity', async t => {
+  for (const reason of ['clear', 'prompt_input_exit']) {
+    await t.test(reason, async () => {
+      const fake = host()
+      await fake.start()
+      await fake.call('join')
+      const binding = fake.sessions.get(ids.a)
+      fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+        message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'end raced with start acknowledgement', replyTo: null } })
+      const blocked = fake.responseBarrier('/v1/adapter/start')
+      fake.tick()
+      await blocked.arrived
+      await fake.end(ids.a, reason)
+      const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+      fake.setUnavailable(true)
+      blocked.release()
+      await waitFor(() => fake.calls.some(call => call.path === '/v1/adapter/result'), 'late start was not closed as unknown')
+      await sleep(20)
+      assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+      fake.setUnavailable(false)
+      fake.tick()
+      await waitFor(() => fake.results.length === 1, 'late start result was not retained across the reporting outage')
+      await sleep(20)
+      assert.equal(fake.results[0].outcome, 'unknown')
+      assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations)
+      assert.equal(fake.sessions.get(ids.a).online, false)
+      if (reason !== 'clear') assert.equal(fake.hasTimer(1000), false, 'the drain timer should stop once the exact result is acknowledged')
+    })
+  }
+})
+
+test('native completion after end retains its exact accepted result across router outage', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'native completion after end', replyTo: null } })
+  fake.hold()
+  fake.tick()
+  await waitFor(() => fake.calls.some(call => call.path === 'prompt.submit'), 'native submission did not start')
+  await fake.end(ids.a, 'prompt_input_exit')
+  const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+  fake.setUnavailable(true)
+  fake.release()
+  await waitFor(() => fake.calls.some(call => call.path === '/v1/adapter/result'), 'late native result was not attempted')
+  await sleep(20)
+  assert.equal(fake.hasTimer(1000), true, 'the result needs a drain timer while the router is unavailable')
+  assert.equal(fake.hasTimer(5000), false, 'ending must stop native binding renewal')
+  fake.tick()
+  await sleep(20)
+  fake.setUnavailable(false)
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'late native result was not retried')
+  await sleep(20)
+  assert.equal(fake.results[0].outcome, 'accepted')
+  const reports = fake.calls.filter(call => call.path === '/v1/adapter/result').map(call => call.payload)
+  for (const payload of reports) assert.deepEqual(payload, reports[0])
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations)
+  assert.equal(fake.sessions.get(ids.a).online, false)
+  assert.equal(fake.hasTimer(1000), false, 'draining stops once the result is acknowledged')
+})
+
+test('end during an unacknowledged start keeps timers stopped and never invokes native submit', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'lost start response after end', replyTo: null } })
+  const blocked = fake.responseBarrier('/v1/adapter/start')
+  fake.dropResponses('/v1/adapter/start', 2)
+  fake.tick()
+  await blocked.arrived
+  await fake.end(ids.a, 'prompt_input_exit')
+  blocked.release()
+  await sleep(30)
+  fake.tick()
+  await sleep(20)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  assert.equal(fake.results.length, 0)
+  assert.equal(fake.hasTimer(1000), false, 'uncertain start without a native result must not keep draining')
+  assert.equal(fake.hasTimer(5000), false)
+})
+
+test('leave and rejoin discard a rejected prepared start and claim a fresh attempt', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  const message = { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'recovered after leave and rejoin', replyTo: null }
+  const attempt = { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation }
+  fake.push({ attempt, message })
+  const blocked = fake.barrier('/v1/adapter/start')
+  fake.tick()
+  await blocked.arrived
+  assert.ok((await fake.call('leave')).result)
+  assert.ok((await fake.call('join')).result)
+  fake.push({ attempt: { ...attempt, id: '77777777-7777-4777-8777-777777777777' }, message })
+  blocked.release()
+  await sleep(20)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'cancelled prepared attempt prevented a fresh claim')
+  assert.equal(fake.results[0].attemptId, '77777777-7777-4777-8777-777777777777')
+  assert.equal(fake.results[0].outcome, 'accepted')
+  const claims = fake.calls.filter(call => call.path === '/v1/adapter/claim')
+  assert.equal(claims.length, 2)
+  assert.notEqual(claims[0].payload.requestId, claims[1].payload.requestId)
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('router outage beyond the lease reconnects the live native identity and preserves membership', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const original = { ...fake.sessions.get(ids.a) }
+  fake.setUnavailable(true)
+  fake.tick()
+  await sleep(20)
+  fake.sessions.get(ids.a).online = false
+  fake.setUnavailable(false)
+  fake.tick()
+  await sleep(20)
+  fake.tick()
+  await waitFor(() => fake.pollCount() > 0, 'live native identity did not resume claims')
+  const recovered = fake.sessions.get(ids.a)
+  assert.equal(recovered.runtimeId, original.runtimeId)
+  assert.equal(recovered.shortcode, original.shortcode)
+  assert.equal(recovered.joined, true)
+  assert.equal(recovered.generation, original.generation + 1)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/join').length, 1, 'recovery must preserve the server membership choice')
+})
+
+test('a delayed claim is fenced after the same runtime reobserves a newer binding and can recover', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const oldBinding = { ...fake.sessions.get(ids.a) }
+  const blocked = fake.barrier('/v1/adapter/claim')
+  fake.tick()
+  await blocked.arrived
+  fake.sessions.get(ids.a).online = false
+  assert.ok((await fake.call('join')).result, 'the native tool call must observe the replacement binding')
+  const current = fake.sessions.get(ids.a)
+  assert.notEqual(current.generation, oldBinding.generation)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: current.bindingId, generation: current.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: current.address, body: 'claim only with the current exact binding', replyTo: null } })
+  blocked.release()
+  await sleep(20)
+  assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false, 'the delayed old claim must be rejected before preparing the current delivery')
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'a stale claim must not permanently invalidate a recovered binding')
+  const claims = fake.calls.filter(call => call.path === '/v1/adapter/claim')
+  assert.equal(claims.length, 2)
+  assert.equal(claims[0].payload.bindingId, oldBinding.bindingId)
+  assert.equal(claims[0].payload.generation, oldBinding.generation)
+  assert.equal(claims[1].payload.bindingId, current.bindingId)
+  assert.equal(claims[1].payload.generation, current.generation)
+  assert.equal(claims[0].payload.requestId, claims[1].payload.requestId, 'binding recovery retains a claim ID until its old claim is cancelled')
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('a prepared claim keeps its ID through binding replacement until the router cancels it', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const original = { ...fake.sessions.get(ids.a) }
+  const message = { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: original.address, body: 'recover only after cancelling the prepared handoff', replyTo: null }
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: original.bindingId, generation: original.generation }, message })
+  const blocked = fake.responseBarrier('/v1/adapter/claim')
+  fake.tick()
+  await blocked.arrived
+  fake.setUnavailable(true)
+  blocked.release()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/session/heartbeat').length === 2, 'the prepared handoff did not reach its binding check')
+  await sleep(20)
+  fake.setUnavailable(false)
+  fake.sessions.get(ids.a).online = false
+  assert.ok((await fake.call('join')).result)
+  const current = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '77777777-7777-4777-8777-777777777777', bindingId: current.bindingId, generation: current.generation }, message })
+  fake.tick()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/adapter/claim').length === 2, 'the old prepared request was not checked against its new binding')
+  await sleep(20)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'the cancelled prepared claim prevented recovery')
+  const claims = fake.calls.filter(call => call.path === '/v1/adapter/claim')
+  assert.equal(claims.length, 3)
+  assert.equal(claims[0].payload.requestId, claims[1].payload.requestId)
+  assert.notEqual(claims[1].payload.requestId, claims[2].payload.requestId)
+  assert.equal(claims[1].payload.bindingId, current.bindingId)
+  assert.equal(claims[1].payload.generation, current.generation)
+  assert.equal(fake.results[0].attemptId, '77777777-7777-4777-8777-777777777777')
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('clear during the final observation identity read releases the binding before join', async t => {
+  for (const thrown of [false, true]) {
+    await t.test(thrown ? 'identity read throws' : 'identity read returns the ended ID', async () => {
+      const fake = host()
+      await fake.start()
+      let arrived
+      let release
+      const blocked = new Promise(resolve => { arrived = resolve })
+      const wait = new Promise(resolve => { release = resolve })
+      let reads = 0
+      fake.$.session.id = async () => {
+        if (++reads === 2) {
+          arrived()
+          await wait
+          if (thrown) throw new Error('native-session-unavailable')
+        }
+        return ids.a
+      }
+      const joining = fake.call('join')
+      await blocked
+      await fake.end(ids.a, 'clear')
+      release()
+      const result = await joining
+      assert.ok(result.deny, 'a stale observation must deny the tool call')
+      assert.equal(fake.calls.some(call => call.path === '/v1/session/join'), false)
+      assert.equal(fake.calls.filter(call => call.path === '/v1/session/offline').length, 1)
+      assert.equal(fake.sessions.get(ids.a).online, false)
+      assert.equal(fake.sessions.get(ids.a).joined, false)
+    })
+  }
+})
+
+test('drop and thrown native submission are reported once as failed and unknown', async t => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const baseAttempt = { bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 }
+  fake.setSubmitAnswer({ drop: 'dropped' })
+  fake.push({ attempt: { ...baseAttempt, id: '44444444-4444-4444-8444-444444444444' },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: 'address-' + ids.a, body: 'drop', replyTo: null } })
+  fake.tick()
+  await waitFor(() => fake.results.length === 1, 'drop result missing')
+  assert.equal(fake.results[0].outcome, 'failed')
+  fake.setSubmitAnswer(new Error('provider failure'))
+  fake.push({ attempt: { ...baseAttempt, id: '77777777-7777-4777-8777-777777777777' },
+    message: { id: '88888888-8888-4888-8888-888888888888', senderShortcode: other, recipientAddress: 'address-' + ids.a, body: 'uncertain', replyTo: null } })
+  fake.tick()
+  await waitFor(() => fake.results.length === 2, 'unknown result missing')
+  assert.equal(fake.results[1].outcome, 'unknown')
+  const pollCount = fake.pollCount()
+  fake.tick()
+  await sleep(30)
+  assert.equal(fake.results.length, 2)
+  assert.equal(fake.pollCount(), pollCount + 1)
+})
+
+test('native identity is rechecked after handoff and before prompt submission', async t => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  let reads = 0
+  const originalId = fake.$.session.id
+  fake.$.session.id = async () => {
+    reads++
+    if (reads >= 2) return ids.b
+    return ids.a
+  }
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: 'address-' + ids.a, body: 'stale target', replyTo: null } })
+  fake.tick()
+  await waitFor(() => fake.pollCount() === 1, 'claim was not requested')
+  await sleep(20)
+  assert.equal(fake.results.length, 0, 'an unstarted prepared handoff has no native result')
+  assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  fake.$.session.id = originalId
+})
+
+test('tool calls reject a router observation from another product or namespace', async t => {
+  for (const mismatch of [{ product: 'codex' }, { namespace: 'another-profile' }]) {
+    await t.test(Object.keys(mismatch)[0], async () => {
+      const fake = host()
+      await fake.start()
+      await fake.call('join')
+      Object.assign(fake.sessions.get(ids.a), mismatch)
+      const sent = await fake.call('send', { target, body: 'must not use a mismatched identity' })
+      assert.ok(sent.deny, 'a different native identity must fail closed')
+      assert.equal(fake.calls.some(call => call.path === '/v1/message/send'), false)
+    })
+  }
+})
+
+test('background renewal rejects a heartbeat response from another native identity', async t => {
+  for (const mismatch of [{ product: 'codex' }, { namespace: 'another-profile' }, { nativeId: ids.b }]) {
+    await t.test(Object.keys(mismatch)[0], async () => {
+      const fake = host()
+      await fake.start()
+      await fake.call('join')
+      const binding = fake.sessions.get(ids.a)
+      Object.assign(binding, mismatch)
+      const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+      fake.tick()
+      await waitFor(() => fake.calls.some(call => call.path === '/v1/session/heartbeat'), 'background binding was not renewed')
+      await sleep(10)
+      assert.equal(fake.pollCount(), 0, 'a mismatched heartbeat identity must not poll')
+      const requests = fake.calls.length
+      fake.tick()
+      fake.heartbeat()
+      await sleep(20)
+      assert.equal(fake.calls.length, requests, 'a rejected binding must remain lost in the background')
+      assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations)
+      assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+    })
+  }
+})
+
+test('claim rejects a handoff from a different binding or generation', async t => {
+  for (const mismatch of [{ bindingId: '99999999-9999-4999-8999-999999999999' }, { generation: 2 }]) {
+    await t.test(Object.keys(mismatch)[0], async () => {
+      const fake = host()
+      await fake.start()
+      await fake.call('join')
+      const binding = fake.sessions.get(ids.a)
+      fake.push({
+        attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation, ...mismatch },
+        message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'stale handoff', replyTo: null }
+      })
+      fake.tick()
+      await waitFor(() => fake.pollCount() === 1, 'claim was not requested')
+      await sleep(20)
+      assert.equal(fake.results.length, 0, 'an invalid prepared handoff cannot report a native result')
+      assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false)
+      assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+    })
+  }
+})
+
+test('an expired binding replaced during claim cannot submit or steal the active replacement', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = { ...fake.sessions.get(ids.a) }
+  fake.push({
+    attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'lease expired while polling', replyTo: null }
+  })
+  const blocked = fake.barrier('/v1/adapter/claim')
+  fake.tick()
+  await blocked.arrived
+  fake.sessions.set(ids.a, { ...binding, runtimeId: 'replacement-runtime', bindingId: '99999999-9999-4999-8999-999999999999', generation: binding.generation + 1 })
+  const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+  blocked.release()
+  await sleep(20)
+  assert.equal(fake.results.length, 0, 'an unstarted handoff has no native result')
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations, 'the current handoff must stop on lost ownership')
+  const heartbeat = fake.calls.find(call => call.path === '/v1/session/heartbeat')
+  assert.ok(heartbeat, 'submission must renew the exact handoff binding')
+  assert.equal(heartbeat.payload.bindingId, binding.bindingId)
+  assert.equal(heartbeat.payload.generation, binding.generation)
+  assert.equal(heartbeat.payload.runtimeId, binding.runtimeId)
+  fake.tick()
+  await sleep(20)
+  assert.equal(fake.sessions.get(ids.a).runtimeId, 'replacement-runtime', 'recovery must not replace a live competing runtime')
+  assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false)
+})
+
+test('a live native identity waits for an active replacement and reconnects after its lease is free', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  fake.tick()
+  await waitFor(() => fake.pollCount() === 1, 'the original binding did not poll')
+  await sleep(10)
+  const original = { ...fake.sessions.get(ids.a) }
+  const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+  const replacement = { ...original, runtimeId: 'replacement-runtime', bindingId: '99999999-9999-4999-8999-999999999999', generation: original.generation + 1 }
+  fake.sessions.set(ids.a, replacement)
+  const heartbeats = fake.calls.filter(call => call.path === '/v1/session/heartbeat').length
+  fake.tick()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/session/heartbeat').length > heartbeats ||
+    fake.calls.filter(call => call.path === '/v1/session/observe').length > observations, 'the old runtime did not check its binding')
+  await sleep(10)
+  const polls = fake.pollCount()
+  fake.tick()
+  await sleep(20)
+  assert.equal(fake.sessions.get(ids.a).runtimeId, replacement.runtimeId)
+  assert.equal(fake.pollCount(), polls, 'recovery must wait while another runtime owns the native binding')
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  replacement.online = false
+  fake.push({
+    attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: replacement.bindingId, generation: replacement.generation + 1 },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: original.address, body: 'recover the current native session', replyTo: null }
+  })
+  fake.tick()
+  fake.heartbeat()
+  await waitFor(() => fake.results.length === 1, 'background reconnection did not deliver')
+  assert.equal(fake.sessions.get(ids.a).online, true)
+  assert.equal(fake.sessions.get(ids.a).joined, true)
+  assert.equal(fake.sessions.get(ids.a).runtimeId, original.runtimeId)
+  assert.equal(fake.sessions.get(ids.a).generation, original.generation + 2)
+  assert.ok(fake.calls.filter(call => call.path === '/v1/session/observe').length >= observations + 2)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/join').length, 1, 'reconnection must not issue another join')
+})
+
+test('native identity is checked again after the submission heartbeat returns', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const binding = fake.sessions.get(ids.a)
+  fake.push({
+    attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: binding.bindingId, generation: binding.generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: binding.address, body: 'identity changed during heartbeat', replyTo: null }
+  })
+  const pollBlocked = fake.barrier('/v1/adapter/claim')
+  fake.tick()
+  await pollBlocked.arrived
+  const blocked = fake.barrier('/v1/session/heartbeat')
+  pollBlocked.release()
+  await blocked.arrived
+  fake.setId(ids.b)
+  blocked.release()
+  await sleep(20)
+  assert.equal(fake.results.length, 0)
+  assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+})
+
+test('Claude session end releases its exact binding and /clear leaves the next identity unjoined', async t => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const oldSession = fake.calls.find(call => call.path === '/v1/session/observe').payload
+
+  await fake.end(ids.a, 'clear')
+
+  const offline = fake.calls.find(call => call.path === '/v1/session/offline')
+  assert.equal(offline.payload.nativeId, ids.a)
+  assert.equal(offline.payload.runtimeId, oldSession.runtimeId)
+  assert.ok(offline.payload.bindingId)
+  assert.ok(Number.isSafeInteger(offline.payload.generation))
+  fake.setId(ids.b)
+  const send = await fake.call('send', { target, body: 'new session stays unjoined' })
+  assert.match(send.deny, /Join this native session/)
+  const newSession = fake.sessions.get(ids.b)
+  assert.equal(newSession.joined, false)
+})
+
+test('normal end closes timers and rejects later ticks for the ended native identity', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const poll = fake.tick
+  const beat = fake.heartbeat
+  await fake.end(ids.a, 'prompt_input_exit')
+  assert.equal(fake.hasTimer(1000), false)
+  assert.equal(fake.hasTimer(5000), false)
+  const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+  poll()
+  beat()
+  await sleep(20)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations)
+  assert.equal(fake.sessions.get(ids.a).online, false)
+})
+
+test('clear tombstone prevents a late observe response from reviving the ended identity', async () => {
+  const fake = host()
+  await fake.start()
+  const blocked = fake.barrier('/v1/session/observe')
+  fake.tick()
+  await blocked.arrived
+  await fake.end(ids.a, 'clear')
+  blocked.release()
+  await waitFor(() => fake.calls.some(call => call.path === '/v1/session/offline'), 'late observation was not released')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+  assert.equal(fake.pollCount(), 0)
+  assert.equal(fake.hasTimer(1000), true)
+  fake.setId(ids.b)
+  fake.tick()
+  await waitFor(() => fake.sessions.has(ids.b), 'new identity was not observed')
+  assert.equal(fake.sessions.get(ids.b).joined, false)
+  assert.equal(fake.pollCount(), 0, 'new identity has not joined')
+})
+
+test('session end during claim prevents native submission and an old late end preserves newer timers', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: 'address-' + ids.a, body: 'late poll', replyTo: null } })
+  const blocked = fake.barrier('/v1/adapter/claim')
+  fake.tick()
+  await blocked.arrived
+  await fake.end(ids.a, 'clear')
+  blocked.release()
+  await sleep(20)
+  assert.equal(fake.results.length, 0)
+  assert.equal(fake.calls.some(call => call.path === '/v1/adapter/start'), false)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  fake.setId(ids.b)
+  await fake.call('join')
+  await fake.end(ids.a, 'prompt_input_exit')
+  assert.equal(fake.hasTimer(1000), true, 'old end must not stop the current identity poller')
+  assert.equal(fake.hasTimer(5000), true, 'old end must not stop the current identity heartbeat')
+  assert.equal(fake.sessions.get(ids.b).online, true)
+})
+
+test('heartbeat is independent of a pending prompt and cannot reacquire after end', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: 'address-' + ids.a, body: 'pending prompt', replyTo: null } })
+  fake.hold()
+  fake.tick()
+  await waitFor(() => fake.calls.some(call => call.path === 'prompt.submit'), 'prompt submit did not start')
+  const observations = fake.calls.filter(call => call.path === '/v1/session/observe').length
+  const heartbeats = fake.calls.filter(call => call.path === '/v1/session/heartbeat').length
+  fake.heartbeat()
+  await waitFor(() => fake.calls.filter(call => call.path === '/v1/session/heartbeat').length > heartbeats, 'heartbeat did not run while prompt was pending')
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations, 'heartbeat must not observe or reacquire')
+  const blocked = fake.barrier('/v1/session/heartbeat')
+  fake.heartbeat()
+  await blocked.arrived
+  await fake.end(ids.a, 'clear')
+  blocked.release()
+  fake.release()
+  await sleep(30)
+  const oldObserveCount = fake.calls.filter(call => call.path === '/v1/session/observe' && call.payload.nativeId === ids.a).length
+  fake.tick()
+  fake.heartbeat()
+  await sleep(30)
+  assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe' && call.payload.nativeId === ids.a).length, oldObserveCount)
+  assert.equal(fake.sessions.get(ids.a).online, false)
+})
