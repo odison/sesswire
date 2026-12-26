@@ -33,6 +33,14 @@ An adapter or management client needs these logical operations:
 
 The reference HTTP implementation exposes these routes under `/v1/session/*`, `/v1/sessions/list`, and `/v1/message/*`. The adapter-specific handoff routes are described in [adapter-contract.md](adapter-contract.md).
 
+## Message size
+
+The body of a send or reply may contain at most **16,384 UTF-8 bytes** before JSON escaping. Count the exact text, including whitespace and line breaks. For example, 5,461 copies of `中` plus one ASCII character fill the limit. NUL and unpaired surrogates are invalid even if the text also exceeds the size limit.
+
+The local HTTP router allows up to 128 KiB of JSON on `/v1/message/send` and `/v1/message/reply`. This accommodates the six-byte JSON escape for a one-byte control character and the routing fields. The router rejects an oversized HTTP body with `413 request-too-large`. Within that envelope it rejects malformed message text with `400 invalid-message` and excess UTF-8 bytes with `413 message-too-large`. These checks precede acceptance and create no delivery records.
+
+Each scope and explicit group can contain up to 256 members. The [reference adapters](adapter-contract.md#message-and-response-limits) support a directory of 500 local sessions with maximum metadata and accept responses of up to 8 MiB of UTF-8 JSON.
+
 ## Target syntax
 
 - `@ABCDE` is an exact shortcode.

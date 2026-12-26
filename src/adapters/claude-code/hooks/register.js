@@ -1,6 +1,9 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHORTCODE = /^@[A-HJ-NP-Z2-9]{5}$/i
 const BODY_LIMIT = 16_384
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+const BODY_HINT = 'The body limit is ' + BODY_LIMIT + ' UTF-8 bytes.'
+const TOO_LARGE = 'message-too-large. ' + BODY_HINT
 
 function newId() {
   if (!globalThis.crypto?.getRandomValues) throw new Error('secure-random-unavailable')
@@ -12,8 +15,25 @@ function newId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-const byteLength = value => encodeURIComponent(value).replace(/%[0-9A-F]{2}|./g, 'x').length
-const validText = value => typeof value === 'string' && byteLength(value) <= BODY_LIMIT
+// The standalone hook cannot rely on Node's Buffer or a host-provided TextEncoder.
+function fitsUtf8(value, limit) {
+  if (value.length > limit) return false
+  if (value.length * 3 <= limit) return true
+  let bytes = 0
+  for (const char of value) {
+    const code = char.codePointAt(0)
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    if (bytes > limit) return false
+  }
+  return true
+}
+
+function messageBodyError(value) {
+  // In Unicode mode a valid surrogate pair matches a single non-surrogate code point.
+  if (typeof value !== 'string' || /[\0\uD800-\uDFFF]/u.test(value)) return 'invalid-message'
+  return fitsUtf8(value, BODY_LIMIT) ? null : TOO_LARGE
+}
+
 const validBase = value => {
   if (typeof value !== 'string') return false
   const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(value)
@@ -30,7 +50,7 @@ async function request($, state, path, value, { retrySameRequest = false, timeou
       headers: { authorization: 'Bearer ' + state.token, 'content-type': 'application/json' },
       body, timeoutMs, redirect: 'manual'
     })
-    if (typeof response.text !== 'string' || response.text.length > 32768) throw new Error('invalid-router-response')
+    if (typeof response.text !== 'string' || !fitsUtf8(response.text, MAX_RESPONSE_BYTES)) throw new Error('invalid-router-response')
     let parsed
     try { parsed = JSON.parse(response.text) } catch { throw new Error('invalid-router-response') }
     if (!response.ok) {
@@ -203,6 +223,8 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
     } catch (error) {
       const status = Number(error?.status)
       const code = typeof error?.message === 'string' ? error.message : ''
+      if (status === 413 && code === 'message-too-large') return { deny: TOO_LARGE }
+      if (status === 400 && code === 'invalid-message') return { deny: code }
       if (status === 404) return { deny: 'Sesswire target or message was not found' }
       if (status === 409 && code === 'session-not-joined') return { deny: 'Join this native session before sending messages' }
       if (status === 409 && code === 'recipient-left') return { deny: 'Sesswire target has left; ask the local owner to update its logical mapping' }
@@ -284,7 +306,7 @@ async function tick($, state, generation) {
       const message = result?.message
       if (!attempt || !validUuid(attempt.id) || !validUuid(attempt.bindingId) || !Number.isSafeInteger(attempt.generation) ||
           attempt.requiresStart !== true || attempt.bindingId !== observed.session.bindingId || attempt.generation !== observed.session.generation ||
-          !message || !validUuid(message.id) || message.recipientAddress !== observed.session.address || !validText(message.body)) {
+          !message || !validUuid(message.id) || message.recipientAddress !== observed.session.address || messageBodyError(message.body)) {
         state.handoffs.delete(nativeId)
         state.invalid.add(nativeId)
         return
@@ -460,12 +482,13 @@ export function register(on) {
       await registerTool($, on, state, 'sessions', '/v1/sessions/list', obj({ shortcode: { type: 'string', pattern: '^@[A-HJ-NP-Z2-9]{5}$', maxLength: 6 } }), {
         method: 'lookup', readOnly: true, validate: args => Object.keys(args).some(key => key !== 'shortcode') || (args.shortcode !== undefined && !SHORTCODE.test(args.shortcode)) ? 'Provide an exact shortcode or no argument' : null
       })
-      await registerTool($, on, state, 'send', '/v1/message/send', obj({ target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string', maxLength: BODY_LIMIT } }), {
-        method: 'message', description: 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names; a bare name uses this session’s configured default scope. No directory lookup is needed.',
-        validate: args => Object.keys(args).length !== 2 || typeof args.target !== 'string' || !args.target.length || args.target.length > 256 || !validText(args.body) ? 'Send requires a shortcode or logical target and a bounded text body' : null
+      await registerTool($, on, state, 'send', '/v1/message/send', obj({ target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string' } }), {
+        method: 'message', description: 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names. A bare name uses this session’s configured default scope. No directory lookup is needed. ' + BODY_HINT,
+        validate: args => Object.keys(args).length !== 2 || typeof args.target !== 'string' || !args.target.length || args.target.length > 256 ? 'Send requires a shortcode or logical target and a text body' : messageBodyError(args.body)
       })
-      await registerTool($, on, state, 'reply', '/v1/message/reply', obj({ replyTo: { type: 'string', format: 'uuid' }, body: { type: 'string', maxLength: BODY_LIMIT } }), {
-        method: 'message', validate: args => Object.keys(args).length !== 2 || !validUuid(args.replyTo) || !validText(args.body) ? 'Reply requires a message ID and a bounded text body' : null
+      await registerTool($, on, state, 'reply', '/v1/message/reply', obj({ replyTo: { type: 'string', format: 'uuid' }, body: { type: 'string' } }), {
+        method: 'message', description: 'Reply to the original sender of a message you received. ' + BODY_HINT,
+        validate: args => Object.keys(args).length !== 2 || !validUuid(args.replyTo) ? 'Reply requires a message ID and a text body' : messageBodyError(args.body)
       })
       await registerTool($, on, state, 'status', '/v1/message/status', obj({ messageId: { type: 'string', format: 'uuid' } }), {
         method: 'status', readOnly: true, validate: args => Object.keys(args).length !== 1 || !validUuid(args.messageId) ? 'Status requires one message ID' : null

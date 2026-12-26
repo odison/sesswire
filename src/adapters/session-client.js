@@ -1,4 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { MAX_MESSAGE_BYTES, messageBodyError } from '../core/text.js'
+
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+const BODY_HINT = 'The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'
+const TOO_LARGE = 'message-too-large. ' + BODY_HINT
+export const SEND_DESCRIPTION = 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names. A bare name uses this session’s configured default scope. No directory lookup is needed. Returns routing acceptance without waiting for a reply. ' + BODY_HINT
+export const REPLY_DESCRIPTION = 'Reply to the original sender of a message you received. ' + BODY_HINT
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -16,16 +23,35 @@ export const sessionTools = [
   tool('sesswire_directory', 'List joined Sesswire sessions, optionally looking up one exact shortcode.', {
     shortcode: { type: 'string', minLength: 2, maxLength: 16 }
   }),
-  tool('sesswire_send', 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names; a bare name uses this session’s configured default scope. No directory lookup is needed. Returns routing acceptance without waiting for a reply.', {
-    target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string', maxLength: 16384 }
+  tool('sesswire_send', SEND_DESCRIPTION, {
+    target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string' }
   }, ['target', 'body']),
-  tool('sesswire_reply', 'Reply to a message you received; the router sends it to that message’s original sender.', {
-    message_id: { type: 'string', format: 'uuid' }, body: { type: 'string', maxLength: 16384 }
+  tool('sesswire_reply', REPLY_DESCRIPTION, {
+    message_id: { type: 'string', format: 'uuid' }, body: { type: 'string' }
   }, ['message_id', 'body']),
   tool('sesswire_status', 'Read the delivery status of a message in which this session participates.', {
     message_id: { type: 'string', format: 'uuid' }
   }, ['message_id'])
 ]
+
+export function assertMessageBody(body) {
+  const code = messageBodyError(body)
+  if (code) throw new Error(code === 'message-too-large' ? TOO_LARGE : code)
+}
+
+export async function readRouterResponse(response) {
+  const text = await response.text()
+  if (Buffer.byteLength(text, 'utf8') > MAX_RESPONSE_BYTES) throw new Error('Router response exceeded limit')
+  let value
+  try { value = JSON.parse(text) } catch { throw new Error('Router returned invalid JSON') }
+  if (!response.ok) {
+    const code = value?.error
+    const error = new Error(response.status === 413 && code === 'message-too-large' ? TOO_LARGE : code || 'Router request failed')
+    error.status = response.status
+    throw error
+  }
+  return value
+}
 
 function normalizeBaseUrl(value) {
   let url
@@ -75,16 +101,7 @@ export function createSessionClient({
           headers,
           body: JSON.stringify(body)
         })
-        const text = await response.text()
-        if (text.length > 32_768) throw new Error('Router response exceeded limit')
-        let value
-        try { value = JSON.parse(text) } catch { throw new Error('Router returned invalid JSON') }
-        if (!response.ok) {
-          const error = new Error(value?.error || 'Router request failed')
-          error.status = response.status
-          throw error
-        }
-        return value
+        return await readRouterResponse(response)
       } catch (error) {
         lastError = error
         // Only a message request with the exact same request ID can be retried safely.
@@ -332,8 +349,9 @@ export function createSessionClient({
     const required = name === 'sesswire_send' ? ['target', 'body'] :
       name === 'sesswire_reply' ? ['message_id', 'body'] : name === 'sesswire_status' ? ['message_id'] : []
     if (required.some(key => !Object.hasOwn(args, key))) throw new Error('Missing required tool argument')
-    if (name === 'sesswire_send' && (typeof args.target !== 'string' || args.target.length < 1 || args.target.length > 256 || typeof args.body !== 'string')) throw new Error('Invalid message')
-    if (name === 'sesswire_reply' && (typeof args.message_id !== 'string' || !UUID.test(args.message_id) || typeof args.body !== 'string')) throw new Error('Invalid reply')
+    if (name === 'sesswire_send' && (typeof args.target !== 'string' || args.target.length < 1 || args.target.length > 256)) throw new Error('Invalid message')
+    if (name === 'sesswire_reply' && (typeof args.message_id !== 'string' || !UUID.test(args.message_id))) throw new Error('Invalid reply')
+    if (name === 'sesswire_send' || name === 'sesswire_reply') assertMessageBody(args.body)
     if (name === 'sesswire_status' && (typeof args.message_id !== 'string' || !UUID.test(args.message_id))) throw new Error('Invalid message ID')
 
     const session = await observe(nativeId)

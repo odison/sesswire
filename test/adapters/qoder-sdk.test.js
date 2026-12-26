@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,10 +101,12 @@ test('Qoder SDK session receives a routed message through its live input stream'
 
   const sender = f.router.observe({ product: 'codex', namespace: 'source-profile', nativeId: 'codex-source', runtimeId: 'codex-runtime' })
   f.router.join(sender.address)
-  const message = f.router.send({ senderAddress: sender.address, target: ready.shortcode, body: 'SDK ingress smoke body' })
+  const body = '\u0001'.repeat(16_384)
+  const message = f.router.send({ senderAddress: sender.address, target: ready.shortcode, body })
 
-  await waitFor(() => harness.received.some(input => input.message.content[0].text.includes('SDK ingress smoke body')), 'Qoder SDK input stream did not receive the routed message')
-  const input = harness.received.find(value => value.message.content[0].text.includes('SDK ingress smoke body'))
+  await waitFor(() => harness.received.some(input => input.uuid === message.id), 'Qoder SDK input stream did not receive the routed message')
+  const input = harness.received.find(value => value.uuid === message.id)
+  assert.ok(input.message.content[0].text.includes(body))
   assert.match(input.message.content[0].text, new RegExp(message.id))
   assert.match(input.message.content[0].text, new RegExp('from ' + sender.shortcode + ']'))
   const recipient = f.store.getSessionByNative('qoder', 'qoder-test-profile', nativeId)
@@ -208,6 +211,36 @@ test('Qoder in-process Sesswire tools preserve the session identity for send and
   await completion
 })
 
+
+test('Qoder bounds group receipts and explains UTF-8 message limits', async t => {
+  const f = await fixture(t)
+  const harness = createSdkHarness('qoder-limits')
+  const targets = Array.from({ length: 256 }, () => randomUUID())
+  const receipt = { resolution: { mode: 'group', targets },
+    deliveries: targets.map(recipientAddress => ({ recipientAddress, state: 'pending', attemptCount: 0, attemptId: null, detail: null })) }
+  const session = createQoderSdkSession({
+    env: envFor(f.url), sdk: harness.sdk, fetchImpl: (url, init) => {
+      if (url.endsWith('/message/send')) return Response.json(receipt)
+      if (url.endsWith('/message/reply')) return Response.json({ error: 'message-too-large' }, { status: 413 })
+      return fetch(url, init)
+    }
+  })
+  const completion = session.run()
+  t.after(async () => { await session.close(); await completion })
+  await session.ready
+  const send = harness.toolDefinitions.get('sesswire_send')
+  const reply = harness.toolDefinitions.get('sesswire_reply')
+  const body = '😀'.repeat(4096)
+  const target = 'project/team'
+  assert.deepEqual(JSON.parse((await send.handler({ target, body })).content[0].text), receipt)
+  receipt.deliveries = ['😀'.repeat(2 * 1024 * 1024)]
+  assert.match((await send.handler({ target, body })).content[0].text, /response exceeded limit/)
+  for (const tool of [send, reply]) assert.match(tool.description, /16384 UTF-8 bytes/)
+  assert.match((await send.handler({ target, body: body + 'x' })).content[0].text, /message-too-large.*16384 UTF-8 bytes/)
+  const rejected = await reply.handler({ message_id: '99f22c52-a6af-4cb8-a9a1-7304a6ff100d', body: 'server rejection' })
+  assert.match(rejected.content[0].text, /message-too-large.*16384 UTF-8 bytes/)
+  for (const invalid of ['\0', '\ud800']) assert.equal((await send.handler({ target, body: body + invalid })).content[0].text, 'invalid-message')
+})
 
 test('Qoder SDK session forwards an explicit MCP tool allow list', async t => {
   const f = await fixture(t)

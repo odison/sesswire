@@ -47,6 +47,14 @@ The router sends an adapter a message with the following logical fields:
 
 The adapter may format this for the harness, but it should preserve the message ID and tell the receiving agent how to call `reply` with that ID. The sender shortcode is presentation data; the stable address is the routing identity.
 
+## Message and response limits
+
+Send and reply tools must describe the [16,384-byte UTF-8 limit](protocol.md#message-size). A schema length in characters alone cannot enforce it. Preserve the original text and show the byte limit when reporting `message-too-large`.
+
+The reference adapters accept up to 8 MiB of UTF-8 JSON per router response. This accommodates a fully escaped claim, a directory of 500 local sessions with maximum metadata (about 3.73 MiB before sharing fields), and a receipt for a full 256-member group (about 42 KiB with all members joined). A response error after a send can occur after persistence. Reuse the same request ID when retrying transport errors to avoid creating a second message.
+
+On Windows, escaping quotes and backslashes can make a valid body too long for Codex. The adapter checks the complete quoted command line, including the executable, thread ID, delivery envelope and terminating NUL. If it exceeds 32,767 UTF-16 code units, the adapter skips process creation and continues with the next delivery. It never truncates or splits the message. The sender can call `sesswire_status` to see `failed` with `codex-queue-windows-command-line-too-long` in the delivery's `detail` field.
+
 ## Handoff sequence
 
 The reference adapter path separates routing from native submission:

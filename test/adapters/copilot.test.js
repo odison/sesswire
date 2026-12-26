@@ -96,6 +96,28 @@ test('Copilot uses the CLI identity for all seven tools and requires explicit me
   assert.equal((await a.invoke('join')).resultType, 'failure')
 })
 
+test('Copilot and Codex session tools bound router responses and explain UTF-8 message limits', async t => {
+  const { connect, peer } = await fixture(t)
+  const directory = { sessions: Array.from({ length: 500 }, (_, i) => ({ nativeId: String(i), projectPath: '目'.repeat(256) })) }
+  const a = await connect({ fetchImpl: (url, init) => {
+    if (url.endsWith('/sessions/list')) return Response.json(directory)
+    if (url.endsWith('/message/reply')) return Response.json({ error: 'message-too-large' }, { status: 413 })
+    return fetch(url, init)
+  } })
+  await a.call('join')
+  assert.deepEqual((await a.call('directory')).sessions, directory.sessions)
+  directory.sessions = ['😀'.repeat(2 * 1024 * 1024)]
+  assert.match((await a.invoke('directory')).textResultForLlm, /response exceeded limit/)
+  const body = '😀'.repeat(4096)
+  const target = peer.shortcode
+  const { messageId } = await a.call('send', { target, body })
+  for (const name of ['send', 'reply']) assert.match(a.tools.get('sesswire_' + name).description, /16384 UTF-8 bytes/)
+  for (const [name, args] of [['send', { target, body: body + 'x' }], ['reply', { message_id: messageId, body: 'server rejection' }]]) {
+    assert.match((await a.invoke(name, args)).textResultForLlm, /message-too-large.*16384 UTF-8 bytes/)
+  }
+  for (const invalid of ['\0', '\ud800']) assert.equal((await a.invoke('send', { target, body: body + invalid })).textResultForLlm, 'invalid-message')
+})
+
 test('concurrent Copilot sessions route by logical name and reply only to the original sender', async t => {
   const { connect, store, delivery } = await fixture(t)
   const [a, b] = await Promise.all([connect(), connect()])
@@ -125,13 +147,15 @@ test('resuming a joined Copilot session preserves its address and drains offline
   const { shortcode } = await a.call('join')
   const { address, generation } = a.current()
   await a.close()
-  const id = send(shortcode, 'while offline')
+  const body = '\u0001'.repeat(16_384)
+  const id = send(shortcode, body)
   const b = await connect({ sessionId: a.sessionId })
   await waitFor(() => delivery(id, address).state === 'accepted', 'joined session did not reconnect')
   assert.equal(b.current().shortcode, shortcode)
   assert.ok(b.current().generation > generation)
   assert.equal(a.inputs.length, 0)
   assert.equal(b.inputs.length, 1)
+  assert.ok(b.inputs[0].prompt.includes(body))
 })
 
 test('an abrupt extension exit releases its joined binding before the lease expires', async t => {

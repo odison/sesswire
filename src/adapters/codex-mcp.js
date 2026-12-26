@@ -17,7 +17,25 @@ function nativeThreadId(request) {
   return id
 }
 
-export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, ...options } = {}) {
+// Match libuv's default Windows quoting for shell-free spawn. CreateProcessW
+// counts UTF-16 units, including argument separators and the final NUL.
+export function windowsCommandLineLength(argv) {
+  let length = 0
+  for (const arg of argv) {
+    length += arg.length + 1
+    if (arg.length && !/[ \t"]/.test(arg)) continue
+    length += 2 // enclosing quotes
+    let backslashes = 0
+    for (const ch of arg) {
+      if (ch === '"') length += backslashes + 1
+      backslashes = ch === '\\' ? backslashes + 1 : 0
+    }
+    length += backslashes // doubled before the closing quote
+  }
+  return length
+}
+
+export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, platform = process.platform, ...options } = {}) {
   const command = env.CODEX_COMMAND || 'codex.exe'
   const client = createSessionClient({ ...options, env, product: 'codex', enqueue })
 
@@ -26,7 +44,11 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, ..
       let started = false
       let child
       try {
-        child = spawnProcess(command, ['queue', '--thread', nativeId, '--message', text], {
+        const args = ['queue', '--thread', nativeId, '--message', text]
+        if (platform === 'win32' && windowsCommandLineLength([command, ...args]) > 32_767) {
+          return resolve({ outcome: 'failed', evidence: 'codex-queue-windows-command-line-too-long' })
+        }
+        child = spawnProcess(command, args, {
           windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'ignore']
         })
       } catch {

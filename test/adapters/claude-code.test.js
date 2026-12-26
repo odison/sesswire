@@ -229,6 +229,28 @@ test('Claude send accepts a logical address and advertises direct routing withou
   assert.match(registered.description, /logical name/)
 })
 
+test('Claude bounds directory responses by UTF-8 bytes and explains message errors', async () => {
+  const fake = host()
+  await fake.start()
+  await fake.call('join')
+  const fetch = fake.$.http.fetch
+  const directory = { sessions: Array.from({ length: 500 }, (_, i) => ({ nativeId: String(i), projectPath: '目'.repeat(256) })) }
+  fake.$.http.fetch = async (url, init) => {
+    if (url.endsWith('/sessions/list')) return { ok: true, text: JSON.stringify(directory) }
+    if (url.endsWith('/message/reply')) return { ok: false, status: 413, text: JSON.stringify({ error: 'message-too-large' }) }
+    return fetch(url, init)
+  }
+  assert.deepEqual(JSON.parse((await fake.call('sessions')).result), directory)
+  directory.sessions = ['😀'.repeat(2 * 1024 * 1024)]
+  assert.ok((await fake.call('sessions')).deny)
+  for (const name of ['send', 'reply']) assert.match(fake.registered.find(tool => tool.name === name).description, /16384 UTF-8 bytes/)
+  const body = '😀'.repeat(4096)
+  assert.ok((await fake.call('send', { target, body })).result)
+  assert.match((await fake.call('send', { target, body: body + 'x' })).deny, /message-too-large.*16384 UTF-8 bytes/)
+  assert.match((await fake.call('reply', { replyTo: ids.b, body: 'server rejection' })).deny, /message-too-large.*16384 UTF-8 bytes/)
+  for (const invalid of ['\0', '\ud800']) assert.equal((await fake.call('send', { target, body: body + invalid })).deny, 'invalid-message')
+})
+
 test('native tool envelopes keep host metadata separate from schema arguments', async () => {
   const fake = host()
   await fake.start()
@@ -271,10 +293,11 @@ test('poll submits one native prompt and reports one result; ambiguous outcomes 
   await fake.start()
   await fake.call('join')
   const attempt = { id: '44444444-4444-4444-8444-444444444444', bindingId: '55555555-5555-4555-8555-555555555555', generation: 1 }
+  const body = '\u0001'.repeat(16_384)
   fake.push({
     attempt,
     message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target,
-      senderAddress: 'sender-address', recipientAddress: 'address-' + ids.a, body: 'routed text', replyTo: null }
+      senderAddress: 'sender-address', recipientAddress: 'address-' + ids.a, body, replyTo: null }
   })
   fake.hold()
   fake.tick()
@@ -295,7 +318,7 @@ test('poll submits one native prompt and reports one result; ambiguous outcomes 
   const prompt = fake.calls.find(call => call.path === 'prompt.submit').payload
   assert.deepEqual(Object.keys(prompt), ['text'])
   assert.match(prompt.text, /from @ABC23/)
-  assert.match(prompt.text, /routed text/)
+  assert.ok(prompt.text.endsWith(body))
   fake.tick()
   await sleep(30)
   assert.equal(fake.results.length, 1, 'completed handoff cannot be resent')

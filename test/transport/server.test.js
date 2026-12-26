@@ -8,6 +8,7 @@ import test from 'node:test'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Store } from '../../src/core/store.js'
 import { Router } from '../../src/core/router.js'
+import { createSessionClient } from '../../src/adapters/session-client.js'
 
 const token = 'local-test-token-with-enough-entropy-0123456789'
 function fixture(t) {
@@ -75,6 +76,94 @@ test('authenticated loopback API joins, durably accepts exact shortcode sends, a
   const status = await call(service, 'POST', '/v1/message/status', { ...a, messageId })
   assert.equal(status.status, 200)
   assert.equal(status.body.deliveries[0].recipientAddress, observedB.body.session.address)
+})
+
+test('send and reply distinguish UTF-8 overflow from malformed text before acceptance', async t => {
+  const { service, store, router } = fixture(t)
+  await listen(service)
+  const a = identity('codex', 'size', 'a', 'a')
+  const b = identity('copilot', 'size', 'b', 'b')
+  const sender = router.observe(a)
+  const recipient = router.observe(b)
+  router.join(sender.address)
+  router.join(recipient.address)
+  const exact = '中'.repeat(5461) + 'a'
+  const send = body => call(service, 'POST', '/v1/message/send', { ...a, requestId: randomUUID(), target: recipient.shortcode, body })
+  const first = await send(exact)
+  assert.equal(first.status, 202)
+  const reply = body => call(service, 'POST', '/v1/message/reply', { ...b, requestId: randomUUID(), replyTo: first.body.messageId, body })
+  assert.equal((await reply(exact)).status, 202)
+  for (const post of [send, reply]) {
+    assert.deepEqual(await post(exact + 'b'), { status: 413, body: { error: 'message-too-large' } })
+    for (const suffix of ['\0', '\ud800']) {
+      assert.deepEqual(await post(exact + suffix), { status: 400, body: { error: 'invalid-message' } })
+    }
+    assert.deepEqual(await post('x'.repeat(128 * 1024)), { status: 413, body: { error: 'request-too-large' } })
+  }
+  assert.equal(store.observe({ sessionLimit: 1, messageLimit: 1, messageId: null }).counts.messages, 2)
+})
+
+test('a fully escaped maximum body survives send and claim without blocking the next message', async t => {
+  const { service, router } = fixture(t)
+  const { port } = await listen(service)
+  const prompts = []
+  const client = createSessionClient({ product: 'copilot', pollIntervalMs: 10,
+    env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' },
+    enqueue: async (_, prompt) => { prompts.push(prompt); return { outcome: 'accepted', evidence: 'test' } } })
+  try {
+    const { shortcode } = await client.callTool('receiver', 'sesswire_join')
+    const sender = router.observe(identity('codex', 'test', 'sender', 'runtime'))
+    router.join(sender.address)
+    const bodies = ['\u0001'.repeat(16_384), 'next']
+    const ids = []
+    for (const body of bodies) {
+      const sent = await call(service, 'POST', '/v1/message/send', {
+        ...identity('codex', 'test', 'sender', 'runtime'), requestId: randomUUID(), target: shortcode, body
+      })
+      assert.equal(sent.status, 202)
+      ids.push(sent.body.messageId)
+    }
+    const deadline = Date.now() + 5000
+    while (prompts.length < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(prompts.length, 2)
+    for (const [i, id] of ids.entries()) {
+      assert.equal(prompts[i], '[Sesswire message ' + id + ' from ' + sender.shortcode + ']\n' + bodies[i] +
+        '\n\nTo reply, call sesswire_reply with message_id "' + id + '".')
+    }
+  } finally { await client.close() }
+})
+
+test('the adapter can read a 500-session directory and a complete 256-member group receipt', async t => {
+  const { service, store, router } = fixture(t)
+  const { port } = await listen(service)
+  const metadata = { displayName: '\u0001'.repeat(256), projectPath: '\u0002'.repeat(1024) }
+  const client = createSessionClient({ product: 'codex', pollIntervalMs: 60000, ...metadata,
+    env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' } })
+  try {
+    const sender = await client.callTool('sender', 'sesswire_join')
+    const codes = [sender.shortcode]
+    for (let i = 1; i < 500; i++) {
+      const peer = router.observe({ ...identity('copilot', 'test', 'peer-' + i, 'runtime-' + i), ...metadata })
+      router.join(peer.address)
+      codes.push(peer.shortcode)
+    }
+    const directory = await client.callTool('sender', 'sesswire_directory')
+    assert.equal(directory.sessions.length, 500)
+    assert.ok(directory.sessions.every(s => s.displayName === metadata.displayName && s.projectPath === metadata.projectPath))
+    const members = codes.slice(0, 256)
+    assert.throws(() => store.setScope({ scope: 'team', members: codes.slice(0, 257), defaults: [], expectedVersion: 0 }),
+      { code: 'invalid-members' })
+    store.setScope({ scope: 'team', members, defaults: [], expectedVersion: 0 })
+    assert.throws(() => store.setName({ scope: 'team', name: 'everyone', targets: codes.slice(0, 257), mode: 'group', expectedVersion: 0 }),
+      { code: 'invalid-members' })
+    store.setName({ scope: 'team', name: 'everyone', targets: members, mode: 'group', expectedVersion: 0 })
+    const receipt = await client.callTool('sender', 'sesswire_send', { target: 'team/everyone', body: 'one' })
+    assert.equal(receipt.queuedCount, members.length)
+    assert.equal(receipt.deliveries.length, members.length)
+    const addresses = directory.sessions.filter(s => members.includes(s.shortcode)).map(s => s.address)
+    assert.deepEqual(receipt.deliveries.map(d => d.recipientAddress).sort(), addresses.sort())
+    assert.equal(store.observe({ sessionLimit: 1, messageLimit: 1, messageId: null }).counts.messages, 1)
+  } finally { await client.close() }
 })
 
 test('unauthorized or malformed requests do not observe sessions or mutate data', async t => {

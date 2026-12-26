@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { z } from 'zod/v4'
+import { assertMessageBody, readRouterResponse, REPLY_DESCRIPTION, SEND_DESCRIPTION } from './session-client.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -107,16 +108,7 @@ export function createQoderSdkSession({
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
           body: JSON.stringify(body)
         })
-        const text = await response.text()
-        if (text.length > 32_768) throw new Error('Router response exceeded limit')
-        let value
-        try { value = JSON.parse(text) } catch { throw new Error('Router returned invalid JSON') }
-        if (!response.ok) {
-          const error = new Error(value?.error || 'Router request failed')
-          error.status = response.status
-          throw error
-        }
-        return value
+        return await readRouterResponse(response)
       } catch (error) {
         lastError = error
         if (!retryRequestId || error?.status || attempt === 1) throw error
@@ -350,6 +342,7 @@ export function createQoderSdkSession({
     const id = nativeId
     if (!id) throw new Error('Qoder SDK session identity is not ready')
     if (!isObject(args)) throw new Error('Invalid Sesswire tool arguments')
+    if (name === 'sesswire_send' || name === 'sesswire_reply') assertMessageBody(args.body)
     let session = observed.get(id) || await observe(id)
     const address = identity(id)
     if (name === 'sesswire_identity') return { shortcode: session.shortcode, joined: session.joined, online: session.online }
@@ -391,13 +384,13 @@ export function createQoderSdkSession({
       }, async args => {
         try { return result(await callTool('sesswire_directory', args)) } catch (error) { return toolError(error) }
       }),
-      client.tool('sesswire_send', 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names; a bare name uses this session’s configured default scope. No directory lookup is needed. Returns routing acceptance without waiting for a reply.', {
-        target: z.string().min(1).max(256), body: z.string().min(1).max(16384)
+      client.tool('sesswire_send', SEND_DESCRIPTION, {
+        target: z.string().min(1).max(256), body: z.string().min(1)
       }, async args => {
         try { return result(await callTool('sesswire_send', args)) } catch (error) { return toolError(error) }
       }),
-      client.tool('sesswire_reply', 'Reply to a message you received; the router sends it to that message’s original sender.', {
-        message_id: z.string().regex(UUID), body: z.string().min(1).max(16384)
+      client.tool('sesswire_reply', REPLY_DESCRIPTION, {
+        message_id: z.string().regex(UUID), body: z.string().min(1)
       }, async args => {
         try { return result(await callTool('sesswire_reply', args)) } catch (error) { return toolError(error) }
       }),

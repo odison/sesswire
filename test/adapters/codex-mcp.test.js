@@ -7,7 +7,7 @@ import test from 'node:test'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
-import { createCodexMcp } from '../../src/adapters/codex-mcp.js'
+import { createCodexMcp, windowsCommandLineLength } from '../../src/adapters/codex-mcp.js'
 
 const token = 'codex-adapter-test-token-with-more-than-32-bytes'
 const threadA = '11111111-1111-4111-8111-111111111111'
@@ -153,6 +153,71 @@ test('joined adapter dispatches once to its exact native thread and treats exit 
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(calls.length, 1)
   assert.equal(f.store.getDelivery(original.id, recipient.address).delivery.detail, 'codex-queue-exit-zero')
+})
+
+async function queueFixture(t, platform) {
+  const f = await fixture(t)
+  const calls = []
+  const command = 'C:\\Program Files\\🚀\\codex.exe'
+  const adapter = createCodexMcp({
+    env: { ...envFor(f.url), CODEX_COMMAND: command }, platform, spawnProcess: makeChild(calls), pollIntervalMs: 5
+  })
+  t.after(() => adapter.close())
+  const joined = await adapter.handle(toolRequest(1, 'sesswire_join'))
+  assert.ok(!joined.result.isError, joined.result.content[0].text)
+  const recipient = f.store.getSessionByNative('codex', 'test-profile', threadA)
+  const sender = f.router.observe({ product: 'claude', namespace: 'test', nativeId: 'source', runtimeId: 'source-runtime' })
+  f.router.join(sender.address)
+  async function deliver(body) {
+    const message = f.router.send({ senderAddress: sender.address, target: recipient.shortcode, body })
+    const delivery = () => f.router.status({ messageId: message.id, senderAddress: sender.address }).deliveries[0]
+    await waitFor(() => ['accepted', 'failed'].includes(delivery().state), 'queue did not report a definite outcome')
+    return delivery()
+  }
+  return { calls, command, deliver }
+}
+
+test('Windows counts UTF-16 units and doubles trailing backslashes only inside quotes', () => {
+  assert.equal(windowsCommandLineLength(['codex', '中文🚀\\']), 'codex 中文🚀\\\0'.length)
+  assert.equal(windowsCommandLineLength(['codex', '中文 🚀\\']), 'codex "中文 🚀\\\\"\0'.length)
+})
+
+test('Windows rejects overlong escaped queue arguments before spawn and continues with the next message', async t => {
+  const { calls, deliver } = await queueFixture(t, 'win32')
+  for (const body of ['"'.repeat(16_384), '\\"'.repeat(8192)]) {
+    const delivery = await deliver(body)
+    assert.equal(delivery.state, 'failed')
+    assert.equal(delivery.detail, 'codex-queue-windows-command-line-too-long')
+    assert.equal(delivery.attemptCount, 1)
+    assert.equal(calls.length, 0)
+  }
+  // Backslashes followed by the wrapper's newline need no additional escaping.
+  const backslashes = '\\'.repeat(16_384)
+  assert.equal((await deliver(backslashes)).state, 'accepted')
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].args[4].includes(backslashes))
+})
+
+test('Windows counts the quoted executable and full queue envelope in the 32767 UTF-16 units including NUL', async t => {
+  const { calls, command, deliver } = await queueFixture(t, 'win32')
+  assert.equal((await deliver('x')).state, 'accepted')
+  // Measure the fixed envelope with a one-unit body. Each backslash-quote pair consumes four units.
+  const text = calls[0].args[4].replaceAll('"', '\\"')
+  const line = '"' + command + '" queue --thread ' + threadA + ' --message "' + text + '"'
+  const remaining = 32_766 - (line.length - 1)
+  const fits = '\\"'.repeat(Math.floor(remaining / 4)) + 'x'.repeat(remaining % 4)
+  assert.equal((await deliver(fits)).state, 'accepted')
+  assert.ok(calls[1].args[4].includes(fits))
+  assert.equal((await deliver(fits + 'x')).state, 'failed')
+  assert.equal(calls.length, 2)
+})
+
+test('non-Windows queue receives a full quote-heavy message without the Windows argument limit', async t => {
+  const { calls, deliver } = await queueFixture(t, 'linux')
+  const quotes = '"'.repeat(16_384)
+  assert.equal((await deliver(quotes)).state, 'accepted')
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].args[4].includes(quotes))
 })
 
 test('spawned queue with nonzero exit remains unknown and does not repeat', async t => {

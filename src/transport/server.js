@@ -6,9 +6,11 @@ import { Dispatcher } from './dispatcher.js'
 import { isRouterPort } from '../runtime/port.js'
 import { isKnownProduct } from '../core/products.js'
 import { normalizeNodeId, UUID } from '../core/identity.js'
-import { validText } from '../core/text.js'
+import { messageBodyError, validText } from '../core/text.js'
 
 const MAX_BODY = 20_000
+// A one-byte control character can take six bytes in JSON, plus the envelope.
+const MAX_MESSAGE_REQUEST = 128 * 1024
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const exactKeys = (value, keys) => isObject(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 const identityKeys = ['product', 'namespace', 'nativeId', 'runtimeId']
@@ -21,14 +23,20 @@ class HttpError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code }
 }
 
+function checkMessageBody(value) {
+  const error = messageBodyError(value)
+  if (error) throw new HttpError(error === 'message-too-large' ? 413 : 400, error)
+}
+
 function readJson(req) {
+  const limit = req.url === '/v1/message/send' || req.url === '/v1/message/reply' ? MAX_MESSAGE_REQUEST : MAX_BODY
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
     let tooLarge = false
     req.on('data', chunk => {
       size += chunk.length
-      if (size > MAX_BODY) {
+      if (size > limit) {
         tooLarge = true
         chunks.length = 0
       } else if (!tooLarge) chunks.push(chunk)
@@ -256,7 +264,8 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       if (path === '/v1/message/send') {
         requireKeys([...identityKeys, 'requestId', 'target', 'body'])
         const caller = resolveCurrent()
-        if (!UUID.test(body.requestId) || typeof body.target !== 'string' || body.target.length > 256 || !validText(body.body)) throw new HttpError(400, 'invalid-message')
+        if (!UUID.test(body.requestId) || typeof body.target !== 'string' || body.target.length > 256) throw new HttpError(400, 'invalid-message')
+        checkMessageBody(body.body)
         const message = router.send({ senderAddress: caller.address, target: body.target, body: body.body, requestId: body.requestId })
         const { accepted, messageId, recipientCount, queuedCount, failedCount, deliveries, resolution, delivery } = message
         if (queuedCount) network?.wakeDeliveries()
@@ -266,7 +275,8 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       if (path === '/v1/message/reply') {
         requireKeys([...identityKeys, 'requestId', 'replyTo', 'body'])
         const caller = resolveCurrent()
-        if (!UUID.test(body.requestId) || !UUID.test(body.replyTo) || !validText(body.body)) throw new HttpError(400, 'invalid-message')
+        if (!UUID.test(body.requestId) || !UUID.test(body.replyTo)) throw new HttpError(400, 'invalid-message')
+        checkMessageBody(body.body)
         const message = router.reply({ senderAddress: caller.address, replyTo: body.replyTo, body: body.body, requestId: body.requestId })
         const { accepted, messageId, recipientCount, queuedCount, failedCount, deliveries, resolution, delivery } = message
         if (queuedCount) network?.wakeDeliveries()
