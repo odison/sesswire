@@ -49,7 +49,7 @@ async function fixture(t) {
     }, env)
     servers.push(dispose)
     const call = async (id, name, args = {}) => JSON.parse((await tools.get('sesswire_' + name).execute(args, { sessionID: id })).content)
-    return { tools, rpc, call }
+    return { tools, rpc, call, dispose }
   }
   const backend = await plugin()
   function open({ prompt, ...options } = {}) {
@@ -200,7 +200,7 @@ test('one group send can be consumed independently by two OpenCode roots', async
   for (const prompt of w.prompts) assert.ok(prompt.text.includes(sent.messageId))
 })
 
-for (const cancel of [false, true]) {
+for (const cancel of [false, 'close', 'switch']) {
   test('reopening while a prompt drains waits for the old owner, cancel=' + cancel, async t => {
     const { open, call, get, store } = await fixture(t)
     const gate = Promise.withResolvers()
@@ -221,14 +221,18 @@ for (const cancel of [false, true]) {
       await delay(60)
       assert.equal(observes, count)
       await assert.rejects(call(a, 'identity'), /active-runtime-binding/)
-      if (cancel) w.show(b, [b])
+      if (cancel === 'close') w.show(b, [b])
+      if (cancel === 'switch') w.show(b, [a, b])
     } finally { gate.resolve() }
     await until(() => store.getDelivery(sent.messageId, get(a).address).delivery.state === 'accepted')
     if (cancel) {
       await until(() => !get(a).online)
+      await w.refresh()
       await delay(80)
       assert.equal(observes, count)
       await assert.rejects(call(a, 'identity'), /no-open-window/)
+      w.show(a, [a, b])
+      await until(() => get(a).generation > generation && get(a).online)
     } else {
       await until(() => get(a).generation > generation && get(a).online)
       assert.equal(get(a).shortcode, first.shortcode)
@@ -261,10 +265,11 @@ test('safe tool argument diagnostics distinguish missing input and oversized tex
   await assert.rejects(call(a, 'reply', { body: 'private', message_id: 'wrong' }), /invalid-reply/)
 })
 
-for (const mode of ['once', 'persistent', 'hung', 'replaced']) {
+for (const mode of ['once', 'native timeout', 'persistent', 'hung', 'replaced']) {
   test('service inspection before queue submission: ' + mode, async t => {
     const { open, call, get, store, rpc, plugin } = await fixture(t)
-    const w = open({ queueTimeoutMs: 850 })
+    const recover = mode === 'once' || mode === 'native timeout'
+    const w = open(mode === 'native timeout' ? {} : { queueTimeoutMs: 850 })
     w.show(a, [a]); await w.refresh()
     const first = await until(async () => call(a, 'join').catch(() => null))
     w.show(b, [a, b]); await until(async () => call(b, 'join').catch(() => null))
@@ -276,7 +281,7 @@ for (const mode of ['once', 'persistent', 'hung', 'replaced']) {
       if (store.observe({ sessionLimit: 3, messageLimit: 3, messageId: null }).messages.length) {
         inspections++
         if (next) return next.rpc.inspect(input)
-        if (mode === 'hung') await gate.promise // RPC ignores cancellation and answers late.
+        if (mode === 'hung' || (mode === 'native timeout' && inspections === 1)) await gate.promise // RPC ignores cancellation and answers late.
         else if (inspections === 1 || mode === 'persistent') throw new DOMException('timeout', 'TimeoutError')
       }
       return rpc.inspect(input)
@@ -285,20 +290,20 @@ for (const mode of ['once', 'persistent', 'hung', 'replaced']) {
     const delivery = () => store.getDelivery(sent.messageId, get(a).address).delivery
     try {
       await until(() => delivery().detail?.startsWith('opencode-'))
-      assert.equal(delivery().state, mode === 'once' ? 'accepted' : 'failed')
+      assert.equal(delivery().state, recover ? 'accepted' : 'failed')
       if (next) {
         await until(() => !get(a).online && !get(b).online)
         assert.equal(delivery().detail, 'opencode-stale-window')
       } else {
         if (mode !== 'hung') assert.ok(inspections >= 2)
-        if (mode !== 'once') assert.equal(delivery().detail, 'opencode-instance-unavailable')
+        if (!recover) assert.equal(delivery().detail, 'opencode-instance-unavailable')
         if (mode === 'persistent') await w.refresh()
         assert.ok(get(a).online && get(b).online)
         assert.deepEqual([get(a).generation, get(b).generation], before)
       }
     } finally { gate.resolve() }
     await delay(80)
-    assert.equal(w.prompts.length, mode === 'once' ? 1 : 0)
+    assert.equal(w.prompts.length, recover ? 1 : 0)
     assert.equal(delivery().attemptCount, 1)
   })
 }
@@ -325,4 +330,29 @@ test('a transient RPC timeout during registration, refresh or tool lookup preser
   fail = true
   assert.equal((await call(a, 'identity')).joined, true)
   assert.equal(get(a).generation, generation)
+})
+
+test('a lost service disconnects all roots and never resubmits an uncertain prompt on reconnect', async t => {
+  const { open, call, get, store, dispose, plugin } = await fixture(t)
+  const gate = Promise.withResolvers()
+  const w = open({ async prompt() { await gate.promise; throw new Error('lost receipt') } })
+  w.show(a, [a]); await w.refresh()
+  const first = await until(async () => call(a, 'join').catch(() => null))
+  w.show(b, [a, b]); await until(async () => call(b, 'join').catch(() => null))
+  const sent = await call(b, 'send', { target: first.shortcode, body: 'interrupted' })
+  const delivery = () => store.getDelivery(sent.messageId, get(a).address).delivery
+  await until(() => w.prompts.length)
+  try { await dispose() } finally { gate.resolve() }
+  await until(() => !get(a).online && !get(b).online)
+  assert.equal(delivery().detail, 'opencode-queue-result-unknown')
+  const next = await plugin()
+  w.client.rpc = () => next.rpc
+  await w.refresh()
+  const resumed = await until(async () => next.call(a, 'identity').catch(() => null))
+  assert.equal(resumed.shortcode, first.shortcode)
+  assert.ok(get(a).online && get(b).online)
+  await delay(100)
+  assert.equal(delivery().state, 'unknown')
+  assert.equal(delivery().attemptCount, 1)
+  assert.equal(w.prompts.length, 1)
 })

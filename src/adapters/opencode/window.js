@@ -15,10 +15,12 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     const session = data.session.get(id)
     return session?.id === id && !session.parentID && data.session.root(id) === id
   }
-  function visible(id) {
+  function showing(id) {
     const route = ui.router.current()
-    return (route.type === 'session' && data.session.root(route.sessionID) === id) ||
-      (ui.tabs.enabled() && ui.tabs.list().some(tab => tab.sessionID === id))
+    return route.type === 'session' && data.session.root(route.sessionID) === id
+  }
+  function visible(id) {
+    return showing(id) || (ui.tabs.enabled() && ui.tabs.list().some(tab => tab.sessionID === id))
   }
   function current(entry, binding) {
     return !closed && entry.link === link && link?.channel.connected && entries.get(entry.id) === entry &&
@@ -97,12 +99,15 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     // cause a full conflict backoff, even for a single window.
     const previous = closing.get(id)
     if (previous) {
+      entry.reopening = showing(id)
       channel.problem(id, 'active-runtime-binding')
       await previous
-      if (!current(entry) || !await verify(entry.link) || !current(entry)) {
+      const deadline = AbortSignal.any([entry.stop.signal, AbortSignal.timeout(5500)])
+      if (!current(entry) || !await verify(entry.link, deadline) || !current(entry)) {
         if (entries.get(id) === entry) stop(entry)
         return
       }
+      entry.reopening = false
     }
     let problem = 'router-unavailable'
     function observed(session) {
@@ -163,11 +168,14 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     const route = ui.router.current()
     if (route.type === 'session' && root(route.sessionID)) opened.add(route.sessionID)
     for (const id of opened) {
-      if (!visible(id)) opened.delete(id)
+      const entry = entries.get(id)
+      // A tab alone can retain an existing owner, but cannot finish a
+      // foreground reopen that the user abandoned during the old close.
+      if (!visible(id) || (entry?.reopening && !showing(id))) opened.delete(id)
       if (!opened.has(id) || !root(id)) {
-        if (entries.has(id)) stop(entries.get(id))
+        if (entry) stop(entry)
       } else if (link?.channel.connected) {
-        if (entries.has(id)) register(entries.get(id))
+        if (entry) register(entry)
         else void start(id)
       }
     }
