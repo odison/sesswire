@@ -16,3 +16,4 @@ tools/probes/native/cc-poll-mod/tsconfig.json
 network.identity
 node.id
 /.edit-sesswire.py
+.worktrees/
