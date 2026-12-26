@@ -254,11 +254,35 @@ for (const stage of ['marker', 'applied', 'starting', 'repeat']) {
     const home = process.env.CODEX_HOME
     try {
       process.env.CODEX_HOME = root
-      if (stage === 'applied') {
-        const manifest = join(root, 'backups', JSON.parse(journal).products.backup, 'files.json')
+      if (stage === 'applied' || stage === 'repeat') {
+        const { backup, products } = JSON.parse(journal)
+        const directory = join(root, 'backups', products.backup)
+        const manifest = join(directory, 'files.json')
         const contents = await readFile(manifest)
-        await writeFile(manifest, 'damaged')
-        await assert.rejects(recover(), /Damaged product backup/)
+        await writeFile(manifest, 'private-damage')
+        const live = stage === 'repeat' ? acquireSupervisorLock(join(root, 'router.sqlite')) : null
+        try {
+          const expectGuidance = () => assert.rejects(recover(), ({ message }) => {
+            assert.match(message, /Damaged product backup/)
+            assert.ok(message.includes(marker))
+            assert.ok(message.includes(directory))
+            assert.match(message, /verify.*rerun the installer/i)
+            assert.doesNotMatch(message, /private-value|private-damage|mcp_servers/)
+            if (live) assert.doesNotMatch(message, /stopped/i)
+            else {
+              assert.match(message, /router is stopped/i)
+              assert.ok(message.includes(join(root, 'backups', backup)))
+            }
+            return true
+          })
+          await expectGuidance()
+          await rename(directory, directory + '.saved')
+          await expectGuidance()
+          await writeFile(directory, 'private-damage')
+          await expectGuidance()
+          await rm(directory)
+          await rename(directory + '.saved', directory)
+        } finally { live?.close() }
         assert.ok(await readFile(marker))
         assert.equal(await readFile(config, 'utf8'), '# user\r\n' + actual)
         await writeFile(manifest, contents)

@@ -15,7 +15,7 @@
 ```
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
-- `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时启动守护进程。省略该选项不会移除已有快捷方式。
+- `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时通过 `bin\start.ps1` 启动守护进程。省略该选项时，安装器只会把匹配的旧版 `app\current` 快捷方式更新到固定入口，不会新建启动项。
 - 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。安装或回退前会核对当前进程和 Windows 用户级的这三个变量。与目标不一致时，按提示更正或[移除旧变量](#legacy-env)，重开终端和产品后再试。下文以默认端口 `43129` 和命名空间 `local` 为例。
 - PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
 
@@ -24,7 +24,8 @@
 | 路径 | 用途 |
 | --- | --- |
 | `app\versions\<版本>-<提交>` | 每个版本各自的程序和依赖，切换仓库分支不影响已安装版本 |
-| `app\current` | 指向当前版本的目录联接，产品配置和启停脚本从这里进入 |
+| `app\current` | 指向当前版本的目录联接，产品配置使用这个路径 |
+| `bin\start.ps1`、`bin\stop.ps1` | 固定的后台启停入口，按联接指向的真实目录识别当前版本 |
 | `router.json` | 本机端口 `port` 和命名空间 `namespace` |
 | `integrations.json`、`backups\` | 产品选择、自动加入开关、配置改动记录及备份 |
 | `router.sqlite`、`node.id`、`*.token` | 数据库、节点身份及本机凭据，沿用原位置 |
@@ -205,9 +206,19 @@ node .\src\cli\index.js scope show project
 
 ## 6. 停止、升级和故障排查
 
-进入 `%LOCALAPPDATA%\Sesswire\app\current` 后，用 `npm run stop` 停止后台服务，用 `npm run start:background` 恢复。日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前要先停止后台服务，再运行 `npm start`，在原窗口按 Ctrl+C 结束。
+在任意 PowerShell 窗口按需运行下面的命令。升级和回退后仍用这两个固定入口。早期版本自带的脚本通过目录联接运行时，可能无法启动或识别守护进程。
 
-**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录时，还必须用 `-PreviousCommit` 指定当时运行的完整提交号。请先核实旧版本来源，安装程序不会根据时间猜测提交。回到要安装的 Git 仓库根目录，保留原端口和命名空间。旧版设置过登录自启时可加 `-Startup` 更新快捷方式。
+```powershell
+# 停止后台服务
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sesswire\bin\stop.ps1"
+
+# 启动后台服务并等待健康检查通过
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sesswire\bin\start.ps1" -Wait
+```
+
+日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前先停止后台服务，再进入 `%LOCALAPPDATA%\Sesswire\app\current` 运行 `npm start`，在原窗口按 Ctrl+C 结束。
+
+**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录时，还必须用 `-PreviousCommit` 指定当时运行的完整提交号。请先核实旧版本来源，安装程序不会根据时间猜测提交。回到要安装的 Git 仓库根目录，保留原端口和命名空间。原来从这个仓库设置过登录自启时，加 `-Startup` 可将匹配的仓库版快捷方式更新到固定入口。
 
 ```powershell
 .\install.ps1 -NonInteractive -ConfirmUpgrade
@@ -221,7 +232,7 @@ node .\src\cli\index.js scope show project
 
 安装器单独导出该提交并按其锁文件安装依赖，在随机端口上用数据库副本试启动。旧版不兼容、会迁移副本或无法通过健康检查时，原路由器会继续运行。首次迁移后回退使用已验证的独立旧版本，并逐项撤销首次迁移写入的产品配置。用户后来改动的项目会保留。
 
-若安装、升级或卸载意外中断，请使用原来的产品配置目录重跑安装器。安装器会核对备份，逐项撤销本次未完成的配置修改，并保留用户后来改动的设置。若备份校验失败，恢复记录会保留，请先核对备份。切换版本时若有候选进程正在运行，恢复前会核验它的编号、启动时间和真实目录。身份不符时保留进程并报错。若恢复会丢失消息，请先保存需要的内容，确定接受损失后才在原命令上加 `-ConfirmMessageLoss <数量>`。恢复后如已安装旧版本，无需再次指定 `-PreviousCommit`。
+若安装、升级或卸载意外中断，请使用原来的产品配置目录重跑安装器。安装器会核对备份，逐项撤销本次未完成的配置修改，并保留用户后来改动的设置。若切换版本时产品备份校验失败，路由器会保持停止，固定入口也会拒绝启停。按提示核对 `app\restore.json` 和 `backups` 下的备份，修复后重跑安装器。请保留恢复记录，避免直接启动路由器。切换版本时若有候选进程正在运行，恢复前会核验它的编号、启动时间和真实目录。身份不符时保留进程并报错。若恢复会丢失消息，请先保存需要的内容，确定接受损失后才在原命令上加 `-ConfirmMessageLoss <数量>`。恢复后如已安装旧版本，无需再次指定 `-PreviousCommit`。
 
 升级先备份数据库和本机凭据，用数据库副本试迁移，再切换版本并核对健康状态、会话、短码和消息数。安装器保留当前版、上一版以及仍在使用的旧版本。更新或移动源码仓库不会改变产品配置中的安装路径。新开会话才会加载新版本。
 
@@ -247,9 +258,9 @@ node .\src\cli\index.js scope show project
 | 仅撤销 Codex 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall codex` |
 | 撤销全部接入并停止路由器 | `.\install.ps1 -Uninstall all` |
 
-卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。全部卸载还会检查当前用户的 `Sesswire.lnk`。只有描述、PowerShell 程序和启动参数都与本次安装的 `app\current\scripts\start.ps1` 匹配时才会删除。旧仓库版或手动修改过的快捷方式会保留并提示，请在 Windows 启动文件夹中自行核对。
+卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。全部卸载还会检查当前用户的 `Sesswire.lnk`。只有描述、PowerShell 程序、工作目录和完整参数均与本次安装的 `bin\start.ps1` 或旧版 `app\current\scripts\start.ps1` 匹配时才会删除。旧仓库版或手动修改过的快捷方式会保留并提示，请在 Windows 启动文件夹中自行核对。
 
-卸载命令保留程序和数据，没有删除它们的参数。若只想清除程序，先完成全部卸载并确认相关进程已退出，再手动删除 `%LOCALAPPDATA%\Sesswire\app`。若要连同数据库、节点身份、短码、消息、备份和凭据一起清除，先另存需要的内容，再手动删除整个 `%LOCALAPPDATA%\Sesswire`。这会永久丢失未备份的数据。各产品的 CLI 仍保留。
+卸载命令保留程序和数据，没有删除它们的参数。若只想清除程序，先完成全部卸载并确认相关进程已退出，再手动删除 `%LOCALAPPDATA%\Sesswire\app`，并核对 `%LOCALAPPDATA%\Sesswire\bin`，移除安装器留下的启停脚本、`resolve-install.ps1` 和 `src` 子目录。请保留自行修改的文件。若要连同数据库、节点身份、短码、消息、备份和凭据一起清除，先另存需要的内容，再手动删除整个 `%LOCALAPPDATA%\Sesswire`。这会永久丢失未备份的数据。各产品的 CLI 仍保留。
 
 <a id="legacy-env"></a>
 

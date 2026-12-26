@@ -182,7 +182,12 @@ async function readProductBackup(root, plan, env, record) {
   if (!/^products-[a-zA-Z0-9]+$/.test(plan?.backup)) throw new Error('Invalid product backup')
   const parent = join(root, 'backups')
   const dir = join(parent, plan.backup)
-  if (!(await lstat(parent)).isDirectory() || !(await lstat(dir)).isDirectory()) throw new Error('Invalid product backup directory')
+  for (const path of [parent, dir]) {
+    let entry
+    try { entry = await lstat(path) }
+    catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error }
+    if (!entry?.isDirectory()) throw new Error('Invalid product backup directory')
+  }
   const manifest = await readFile(join(dir, 'files.json'))
   if (!manifest || digest(manifest) !== plan.digest) throw new Error('Damaged product backup manifest')
   const { files, products } = JSON.parse(manifest)

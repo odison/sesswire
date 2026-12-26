@@ -75,6 +75,22 @@ function candidateIdentity(journal, paths, current) {
   return candidate
 }
 
+async function restoreProducts(root, marker, products, databaseBackup) {
+  try { await recoverProducts(root, products) }
+  catch (error) {
+    if (!/^(Damaged|Invalid) product backup/.test(error.message)) throw error
+    const backups = join(root, 'backups')
+    const directory = typeof products?.backup === 'string' && /^products-[a-zA-Z0-9]+$/.test(products.backup)
+      ? join(backups, products.backup) : backups
+    // Only release recovery has taken the router offline. A product-only
+    // operation can fail while the current supervisor is still running.
+    const status = databaseBackup ? ' The router is stopped. Keep it stopped until recovery succeeds.' +
+      ' Database backup at ' + databaseBackup + '.' : ''
+    throw new Error('Damaged product backup at ' + directory + '.' + status + ' Recovery record retained at ' + marker +
+      '. Verify the record and repair the backup, then rerun the installer.')
+  }
+}
+
 // With no release switch, removing the journal commits the product changes.
 // Never restore a live database for a product-only operation.
 export async function applyProducts(root, paths, apply, finish) {
@@ -88,7 +104,7 @@ export async function applyProducts(root, paths, apply, finish) {
     await finish?.()
   } catch (error) {
     if (products) {
-      await recoverProducts(root, products)
+      await restoreProducts(root, marker, products)
       await rm(marker)
     } else await undo?.()
     throw error
@@ -185,7 +201,7 @@ export async function recoverDatabase(root, paths, state, current, service, loss
   if (!data) return
   const journal = JSON.parse(data)
   if (journal.phase === 'products') return async () => {
-    await recoverProducts(root, journal.products)
+    await restoreProducts(root, marker, journal.products)
     await rm(marker)
   }
   const { backup, release, port, namespace, restart, previous, previousPort, previousNamespace } = journal
@@ -219,7 +235,7 @@ export async function recoverDatabase(root, paths, state, current, service, loss
       state = await activate(paths, state, previous, { metadata: { port: previousPort, namespace: previousNamespace } })
     }
     if (state.current && state.current.startsWith('previous-')) await writeRouterSettings(root, state)
-    if (journal.products) await recoverProducts(root, journal.products)
+    if (journal.products) await restoreProducts(root, marker, journal.products, saved)
     else await undoProducts?.(journal.products === undefined ? journal.migration : undefined)
     await rm(marker)
     if (restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)

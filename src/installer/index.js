@@ -8,7 +8,7 @@ import { localPaths } from '../runtime/config.js'
 import { applyProducts, offline, previousRelease, recoverDatabase, upgrade } from './upgrade.js'
 import { readOptional } from './files.js'
 import { checkRouterEnvironment, readUserEnvironment, routerSettings } from './router-settings.js'
-import { removeStartup } from './startup.js'
+import { configureStartup, installLaunchers, removeStartup } from './startup.js'
 import { prepareVersion, prune, withInstallation } from './releases.js'
 
 const source = join(import.meta.dirname, '..', '..')
@@ -74,7 +74,10 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     } finally { terminal?.close() }
     if (values.rollback && state.migration) selection = reverseMigration(record, state.migration)
     const migration = migrationChanges(record, selection)
-    const apply = prepare => configure({ root, current: paths.current, selection, record, prepare })
+    const apply = async prepare => {
+      if (windows && values.uninstall === undefined) await installLaunchers(root)
+      return configure({ root, current: paths.current, selection, record, prepare })
+    }
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {
         if (windows) windowsScript(source, 'stop', port)
@@ -91,7 +94,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
     const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous,
       previousSettings: configured ? existing : settings, migration })
-    if (values.startup) windowsScript(paths.current, 'startup', port, ...(startupDirectory ? ['-StartupDirectory', startupDirectory] : []))
+    if (windows) configureStartup(root, { startupDirectory, enabled: values.startup })
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
     if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')

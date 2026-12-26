@@ -1,5 +1,6 @@
 param([int]$ExpectedPid, [string]$ExpectedStarted, [string]$ExpectedDirectory)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'resolve-install.ps1')
 $pidPath = Join-Path $env:LOCALAPPDATA 'Sesswire\supervisor.pid'
 if ($ExpectedPid -and (-not (Test-Path -LiteralPath $pidPath))) { throw 'Cannot verify the candidate PID.' }
 if (-not (Test-Path -LiteralPath $pidPath)) { Write-Host 'Sesswire supervisor is not running.'; exit 0 }
@@ -36,7 +37,6 @@ function Open-SesswireProcess($info, $scriptPath) {
 
 $processes = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 try {
-  . (Join-Path $PSScriptRoot 'resolve-install.ps1')
   $repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
   $info = Get-CimInstance Win32_Process -Filter "ProcessId=$supervisorPid"
   $supervisor = Open-SesswireProcess $info (Join-Path $repo 'src\runtime\supervisor.js')
