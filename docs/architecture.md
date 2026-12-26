@@ -22,7 +22,7 @@ The control plane defines where a message may go:
 
 - stable session identity: `(product, namespace, nativeId)` mapped to an internal address;
 - short code: a human-friendly exact address such as `@ABCDE`;
-- local nickname (optional) held by one session address across products and namespaces on the node
+- an optional nickname unique to the local node across products and namespaces
 - collaboration scope: an explicit membership boundary;
 - logical name: a scope-owned alias such as `lead` or `project/lead`;
 - group name: a scope-owned list of explicit session addresses;

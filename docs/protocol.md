@@ -45,7 +45,9 @@ Both session routes require a current runtime binding, even before joining. Incl
 | `/v1/session/rename` | `nickname` as a string or `null` to clear | `requestedName`, actual `nickname`, `shortcode` and `adjusted` |
 | `/v1/session/nickname/transfer` | `recipient` as another local shortcode | Moves the caller's nickname. Fails with `recipient-has-nickname` if occupied. |
 
-Names start with a letter or number and may continue with letters, marks, numbers, dots, underscores and hyphens. Compare up to 64 normalized code points and retain the original spelling for display. Other sessions' nicknames, roles and groups in every scope (including reserved deleted names), other local cards and visible remote cards reserve their names. For a collision the router appends four random digits (1000–9999), shortening the base if needed. Repeating the request keeps the assigned suffix until the original name is free. After 20 unsuccessful attempts, `nickname-unavailable` leaves the current nickname intact.
+Names start with a letter or number and may continue with letters, marks, numbers, dots, underscores and hyphens. The router rejects names longer than 64 normalized code points and retains the original spelling for display. Other sessions' nicknames, roles and groups in every scope (including reserved deleted names), other local cards and visible remote cards reserve their names.
+
+For a collision the router appends four random digits (1000–9999), shortening the base if needed. Repeating the request keeps the assigned suffix until the original name is free. After 20 unsuccessful attempts, `nickname-unavailable` leaves the current nickname intact.
 
 An administrator can POST `{nickname, holder, recipient}` to `/v1/admin/nickname/transfer` with the local admin token. Both session references are shortcodes. An offline holder is eligible. A stale holder returns `nickname-holder-changed`. This operation releases the recipient's previous nickname. Transfers return `nickname`, `holder`, `recipient` and `releasedNickname` (or `null`). Both shortcodes stay unchanged.
 
