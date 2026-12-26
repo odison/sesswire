@@ -101,6 +101,61 @@ test('Copilot ignores broken, unknown or other product settings and uses explici
   }
 })
 
+test('adapters resolve the loopback port and namespace independently and only read existing files', async t => {
+  const { connect, env, root } = await fixture(t, enabled)
+  const path = join(root, 'router.json')
+  const port = Number(new URL(env.SESSWIRE_URL).port)
+  writeFileSync(join(root, 'router.token'), token + '\n')
+  for (const [overrides, settings] of [
+    [{}, { port, namespace }],
+    [{ SESSWIRE_URL: env.SESSWIRE_URL }, { port: 43128, namespace }],
+    [{ SESSWIRE_NAMESPACE: namespace }, { port, namespace: 'different' }],
+    [{ SESSWIRE_URL: env.SESSWIRE_URL, SESSWIRE_NAMESPACE: namespace }, null]
+  ]) {
+    const original = JSON.stringify(settings)
+    writeFileSync(path, original)
+    const requests = []
+    const adapter = await connect({ env: { LOCALAPPDATA: env.LOCALAPPDATA, ...overrides }, fetchImpl(url, init) {
+      requests.push(url)
+      if (!url.startsWith(env.SESSWIRE_URL + '/')) throw new Error('wrong endpoint')
+      return fetch(url, init)
+    } })
+    try {
+      assert.equal((await adapter.call('identity')).joined, true)
+      assert.equal(adapter.current().namespace, namespace)
+      assert.equal(requests[0], env.SESSWIRE_URL + '/v1/session/observe')
+      assert.equal(readFileSync(path, 'utf8'), original)
+    } finally { await adapter.close() }
+  }
+})
+
+test('invalid or unreadable router.json keeps Copilot tools registered without any fallback requests', async t => {
+  const { connect, env, root } = await fixture(t, enabled)
+  const path = join(root, 'router.json')
+  const values = [null, [], {}, { port: 43128 }, { namespace }, ...[0, 80, 70000, 1234.5, '43128'].map(port => ({ port, namespace })),
+    ...[null, 1, '', '  ', 'x'.repeat(129), 'a\0b', '\ud800'].map(namespace => ({ port: 43128, namespace })),
+    { port: 43128, namespace, host: 'example.org' }, { port: 43128, namespace, token: 'sensitive' }]
+  for (const data of ['{sensitive', ...values.map(value => JSON.stringify(value)), undefined]) {
+    if (data === undefined) { rmSync(path); mkdirSync(path) } else writeFileSync(path, data)
+    const warnings = []
+    let requests = 0
+    const adapter = await connect({ env: { ...env, SESSWIRE_URL: undefined },
+      fetchImpl() { requests++; throw new Error('unexpected router request') }, onWarning: text => warnings.push(text) })
+    assert.equal(adapter.tools.size, 9)
+    for (const name of ['identity', 'join']) {
+      const failure = await adapter.invoke(name)
+      assert.equal(failure.resultType, 'failure')
+      assert.match(failure.textResultForLlm, /router-config-invalid.*router\.json/)
+      assert.doesNotMatch(failure.textResultForLlm, /sensitive/)
+    }
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /router-config-invalid/)
+    assert.doesNotMatch(warnings[0], /sensitive/)
+    await adapter.close()
+    assert.equal(requests, 0)
+  }
+})
+
 test('the fallback endpoint stays local and retries back off with jitter capped at thirty seconds', async t => {
   const { connect, env } = await fixture(t, enabled)
   const seen = []

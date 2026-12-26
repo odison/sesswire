@@ -34,10 +34,20 @@ function messageBodyError(value) {
   return fitsUtf8(value, BODY_LIMIT) ? null : TOO_LARGE
 }
 
+// Keep in sync with src/runtime/port.js. The standalone mod cannot import it.
+const unusablePorts = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 80,
+  87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139,
+  143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548,
+  554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659,
+  4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
+])
+const isRouterPort = port => Number.isInteger(port) && port >= 1 && port <= 65535 && !unusablePorts.has(port)
+const validNamespace = value => typeof value === 'string' && value.length <= 128 && value.trim().length > 0 && !/[\0\uD800-\uDFFF]/u.test(value)
 const validBase = value => {
   if (typeof value !== 'string') return false
   const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(value)
-  return Boolean(match && Number(match[1]) <= 65535)
+  return Boolean(match && isRouterPort(Number(match[1])))
 }
 const validUuid = value => typeof value === 'string' && UUID.test(value)
 
@@ -65,23 +75,40 @@ async function configure($, state, event) {
   const [base, token, namespace] = await Promise.all([
     $.env.get('SESSWIRE_URL'), $.env.get('SESSWIRE_TOKEN'), $.env.get('SESSWIRE_NAMESPACE')
   ])
-  const url = base ?? 'http://127.0.0.1:43129'
-  state.base = validBase(url) ? url : undefined
-  state.namespace = namespace ?? 'local'
-  if (!state.namespace.trim() || state.namespace.length > 128) state.namespace = undefined
-  state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
-  state.tokenPath = undefined
-  state.autoJoin = false
   const interactive = event?.isInteractive === true && event.agentId == null
-  if (token != null && !interactive) return
+  const needsRouter = base == null || namespace == null
+  let root, router
+  state.configInvalid = false
   try {
-    const root = await localRoot($)
-    if (!root) return
-    if (token == null) state.tokenPath = root + '/router.token'
-    if (interactive) {
-      const settings = JSON.parse(await $.fs.read(root + '/integrations.json'))
-      state.autoJoin = settings?.version === 1 && settings.products?.claude?.autoJoin === true
+    if (needsRouter || token == null || interactive) root = await localRoot($)
+    if (needsRouter && !root) throw new Error('router-config-invalid')
+    if (needsRouter && await $.fs.exists(root + '/router.json')) {
+      router = JSON.parse(await $.fs.read(root + '/router.json'))
+      if (!isRouterPort(router?.port) || !validNamespace(router.namespace) || Object.keys(router).length !== 2) {
+        throw new Error('router-config-invalid')
+      }
     }
+  } catch {
+    if (needsRouter) {
+      state.configInvalid = true
+      state.base = undefined
+      if (interactive) {
+        try { await $.ui.toast('Sesswire router-config-invalid: 请检查本机 router.json') } catch {}
+      }
+      return
+    }
+  }
+  const url = base ?? 'http://127.0.0.1:' + (router?.port ?? 43129)
+  state.base = validBase(url) ? url : undefined
+  state.namespace = namespace ?? router?.namespace ?? 'local'
+  if (!validNamespace(state.namespace)) state.namespace = undefined
+  state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
+  state.tokenPath = token == null && root ? root + '/router.token' : undefined
+  state.autoJoin = false
+  if (!interactive || !root) return
+  try {
+    const settings = JSON.parse(await $.fs.read(root + '/integrations.json'))
+    state.autoJoin = settings?.version === 1 && settings.products?.claude?.autoJoin === true
   } catch { /* Missing or unreadable settings leave automatic joining disabled. */ }
 }
 
@@ -273,6 +300,7 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
   on('tool.call', { tool: fullName }, async ($call, event) => {
     const generation = state.generation
     try {
+      if (state.configInvalid) return { deny: 'router-config-invalid' }
       if (!state.base || (!state.token && !state.tokenPath) || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
       const nativeId = await $call.session.id()
       if (!live(state, nativeId, generation)) throw new Error('native-session-ending')

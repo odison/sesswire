@@ -69,6 +69,25 @@ test('Codex validates explicit namespace and local router URL', () => {
   assert.throws(() => createCodexMcp({ env: { ...envFor('http://example.com:1234/') }, fetchImpl: fetch }), /127\.0\.0\.1/)
 })
 
+test('invalid router settings leave the MCP handshake available and surface a configuration error on tool calls', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'sesswire-codex-settings-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const root = join(home, 'Sesswire')
+  mkdirSync(root)
+  writeFileSync(join(root, 'router.json'), '{')
+  const warnings = []
+  const fetchImpl = t.mock.fn()
+  const adapter = createCodexMcp({ env: { LOCALAPPDATA: home, SESSWIRE_URL: 'http://127.0.0.1:43128', SESSWIRE_TOKEN: token },
+    onWarning: warning => warnings.push(warning), fetchImpl })
+  t.after(() => adapter.close())
+  assert.ok((await adapter.handle({ jsonrpc: '2.0', id: 1, method: 'initialize' })).result.capabilities.tools)
+  const { result } = await adapter.handle(toolRequest(2, 'sesswire_identity'))
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /router-config-invalid/)
+  assert.equal(warnings.length, 1)
+  assert.equal(fetchImpl.mock.callCount(), 0)
+})
+
 test('a failed first Codex tool call restores observation but never automatically joins or replays that tool', async t => {
   const f = await fixture(t)
   const home = mkdtempSync(join(tmpdir(), 'sesswire-codex-local-'))

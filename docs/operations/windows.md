@@ -109,7 +109,9 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 路由器不可用时仍可启动产品。适配器在后台重试，间隔从约 1 秒逐次翻倍，最长 30 秒，带随机偏移。重试期间发起工具调用会提示路由器不可用。两个窗口打开同一会话时，后开的窗口会等原绑定释放或过期。若提示 `router-upgrade-required`，请升级路由器并重新启动适配器。升级前仍可手动加入。
 
-环境变量优先。缺少 `SESSWIRE_URL` 时连接 `http://127.0.0.1:43129`，缺少 `SESSWIRE_NAMESPACE` 时使用 `local`，缺少 `SESSWIRE_TOKEN` 时只读本机数据目录中的 `router.token`。使用自定义端口或命名空间时，请确保产品进程收到对应变量。适配器不会创建凭据。
+适配器优先采用 `SESSWIRE_URL` 和 `SESSWIRE_NAMESPACE`。缺少哪一项，就从本机数据目录的 `router.json` 读取对应值。文件由安装程序写入，例如 `{"port":43129,"namespace":"local"}`。文件不存在时，端口默认使用 `43129`，命名空间默认使用 `local`。文件损坏或无法读取时，产品仍能启动，Sesswire 会提示 `router-config-invalid` 并停止连接。请修复后重启适配器。
+
+主机固定为 `127.0.0.1`。缺少 `SESSWIRE_TOKEN` 时，适配器只读取本机数据目录中已有的 `router.token`，不会创建凭据。
 
 <a id="automatic-recovery"></a>
 

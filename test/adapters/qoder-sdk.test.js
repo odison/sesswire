@@ -119,11 +119,13 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
   const root = join(f.dir, 'Sesswire')
   mkdirSync(root)
   writeFileSync(join(root, 'router.token'), token + '\n')
+  writeFileSync(join(root, 'router.json'), JSON.stringify({ port: Number(new URL(f.url).port), namespace: 'from-file' }))
   writeFileSync(join(root, 'integrations.json'), JSON.stringify({ version: 1, products: { qoder: { autoJoin: true } }, changes: [] }))
   const start = async (id, autoJoin) => {
     const harness = createSdkHarness(id)
-    const session = createQoderSdkSession({ env: { ...envFor(f), SESSWIRE_TOKEN: undefined }, sdk: harness.sdk, autoJoin,
+    const session = createQoderSdkSession({ env: { LOCALAPPDATA: f.dir }, sdk: harness.sdk, autoJoin,
       fetchImpl(url, init) {
+        if (!url.startsWith(f.url)) throw new Error('wrong endpoint')
         if (url.endsWith('/join')) requests.push(JSON.parse(init.body))
         return fetch(url, init)
       } })
@@ -137,6 +139,7 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
   }
   const a = await start('original')
   assert.equal(a.ready.joined, true)
+  assert.equal(requests[0].namespace, 'from-file')
   assert.deepEqual(requests.map(r => r.automatic), [true])
   await a.call('leave')
   await a.close()

@@ -281,6 +281,52 @@ test('Claude reads only the local token and install preference when env is absen
   assert.equal(bad.calls.length, 0)
 })
 
+test('Claude reads router.json only for missing settings and applies each environment override independently', async () => {
+  const config = 'C:/test/Sesswire/router.json'
+  for (const [url, namespace, port, expected] of [
+    [null, null, 65535, 'configured'],
+    ['http://127.0.0.1:23456', null, 23456, 'configured'],
+    [null, 'from-env', 65535, 'from-env'],
+    ['http://127.0.0.1:23456', 'from-env', 23456, 'from-env']
+  ]) {
+    const fake = installed()
+    fake.env.SESSWIRE_URL = url
+    fake.env.SESSWIRE_NAMESPACE = namespace
+    fake.files.set(config, url && namespace ? '{' : JSON.stringify({ port: 65535, namespace: 'configured' }))
+    await fake.start(interactive)
+    await settle()
+    assert.equal(fake.reads.includes(config), !url || !namespace)
+    assert.equal(fake.calls[0].url, 'http://127.0.0.1:' + port + '/v1/session/observe')
+    assert.equal(fake.sessions.get(ids.a).namespace, expected)
+    assert.equal(fake.sessions.get(ids.a).joined, true)
+  }
+})
+
+test('Claude reports a damaged or inaccessible router.json once and sends no requests', async () => {
+  const config = 'C:/test/Sesswire/router.json'
+  const valid = { port: 23456, namespace: 'local' }
+  const invalid = [null, [], 'text', 42, { port: 1 }, { namespace: 'absent-port' },
+    ...[0, 65536, -1, 1.5, '1', 80, 6667].map(port => ({ ...valid, port })),
+    ...['', '  ', 'x'.repeat(129), 'bad\0', '\ud800', 14].map(namespace => ({ ...valid, namespace })),
+    { ...valid, host: 'example.invalid' }, { ...valid, token: 'never-include' }]
+  for (const contents of ['{', 'unreadable', 'unknown', ...invalid.map(value => JSON.stringify(value))]) {
+    const fake = installed()
+    delete fake.env.SESSWIRE_NAMESPACE
+    fake.files.set(config, contents)
+    if (contents === 'unreadable') fake.$.fs.read = async () => { throw new Error('never-include') }
+    if (contents === 'unknown') fake.$.fs.exists = async () => { throw new Error('never-include') }
+    assert.equal(await fake.start(interactive), interactive)
+    await settle()
+    assert.equal(fake.registered.length, 8)
+    for (const tool of ['join', 'sessions']) assert.equal((await fake.call(tool)).deny, 'router-config-invalid')
+    assert.equal(fake.warnings.length, 1)
+    assert.match(fake.warnings[0], /router-config-invalid/)
+    assert.doesNotMatch(fake.warnings[0], /never-include/)
+    assert.equal(fake.hasTimer(1000), false)
+    assert.equal(fake.calls.length, 0)
+  }
+})
+
 test('Claude stops automatic join on legacy invalid-fields and warns once without sending a prompt', async () => {
   const fake = installed()
   fake.legacy = true

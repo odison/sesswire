@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SHORTCODE } from '../core/addressing.js'
-import { MAX_MESSAGE_BYTES, messageBodyError } from '../core/text.js'
+import { MAX_MESSAGE_BYTES, messageBodyError, validText } from '../core/text.js'
 import { localPaths } from '../runtime/config.js'
+import { isRouterPort } from '../runtime/port.js'
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const BODY_HINT = 'The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'
@@ -98,6 +99,20 @@ function normalizeBaseUrl(value) {
   return url.origin
 }
 
+function readRouterSettings(env) {
+  // A fully specified environment needs no file lookup. Otherwise validate
+  // the whole record before using either field, including the fixed host rule.
+  if (env.SESSWIRE_URL != null && env.SESSWIRE_NAMESPACE != null) return {}
+  try {
+    const settings = JSON.parse(readFileSync(join(localPaths(env).root, 'router.json'), 'utf8'))
+    if (isObject(settings) && Object.keys(settings).length === 2 && isRouterPort(settings.port) &&
+        validText(settings.namespace) && settings.namespace.trim() && settings.namespace.length <= 128) return settings
+  } catch (error) {
+    if (error.code === 'ENOENT') return { port: 43129, namespace: 'local' }
+  }
+  return null
+}
+
 function readAutoJoin(env, product) {
   try {
     const settings = JSON.parse(readFileSync(join(localPaths(env).root, 'integrations.json'), 'utf8'))
@@ -116,8 +131,16 @@ export function createSessionClient({
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
 }) {
-  const baseUrl = normalizeBaseUrl(env.SESSWIRE_URL ?? 'http://127.0.0.1:43129')
-  const namespace = env.SESSWIRE_NAMESPACE ?? 'local'
+  const settings = readRouterSettings(env)
+  if (!settings) {
+    // A bad file must not disable the product or route credentials to a
+    // different instance. Keep tool registration available for diagnostics.
+    const message = 'router-config-invalid: check port and namespace in router.json and restart the adapter'
+    onWarning(message)
+    return { async start() { return null }, async callTool() { throw new Error(message) }, async close() {} }
+  }
+  const baseUrl = normalizeBaseUrl(env.SESSWIRE_URL ?? 'http://127.0.0.1:' + settings.port)
+  const namespace = env.SESSWIRE_NAMESPACE ?? settings.namespace
   const configuredToken = env.SESSWIRE_TOKEN
   if (configuredToken !== undefined && (typeof configuredToken !== 'string' || configuredToken.length < 32)) throw new Error('SESSWIRE_TOKEN must contain at least 32 characters')
   if (typeof namespace !== 'string' || namespace.trim().length === 0 || namespace.length > 128) throw new Error('SESSWIRE_NAMESPACE is required')
