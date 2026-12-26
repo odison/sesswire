@@ -844,6 +844,42 @@ test('Codex only accepts display IDs from the advertised resource and never bloc
   assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
 })
 
+test('status resources keep the native line and never reuse a nickname when the display switches', async t => {
+  const { adapter, current } = await displayFixture(t)
+  const show = async id => {
+    const request = statusRead(id)
+    const state = request.params._meta['com.openai/codex-statusline-state']
+    state.thread.model = { display_name: 'gpt-5.4' }
+    state.config = { statusline_items: ['model'] }
+    const response = await adapter.handle(request)
+    const tree = JSON.parse(response.result.contents[0].text)
+    assert.equal(tree.type, 'col')
+    assert.match(JSON.stringify(tree.children[0]), /gpt-5.4/)
+    return tree.children[1].children[0]
+  }
+  await show(threadA)
+  await waitFor(() => current()?.joined, 'initial binding missing')
+  const code = current().shortcode
+  await adapter.handle(toolRequest(1, 'sesswire_rename', { nickname: '始皇' }))
+  await waitFor(async () => (await show(threadA)) === '● SW 始皇 ' + code, 'nickname did not refresh')
+  assert.equal(await show(threadB), '◌ SW 连接中')
+  await waitFor(async () => (await show(threadB)) === '– SW 未加入', 'second thread inherited first address')
+  await show(threadA)
+  await waitFor(async () => (await show(threadA)) === '● SW 始皇 ' + code, 'address lost on resume')
+  await adapter.handle(toolRequest(2, 'sesswire_leave'))
+  assert.equal(await show(threadA), '– SW 始皇 ' + code + ' 已退出')
+})
+
+test('a provider forced over unsupported items warns instead of initiating auto-join', async t => {
+  const { adapter, requests } = await displayFixture(t)
+  const request = statusRead()
+  request.params._meta['com.openai/codex-statusline-state'].config = { statusline_items: ['task-progress'] }
+  const response = await adapter.handle(request)
+  assert.match(response.result.contents[0].text, /task-progress/)
+  await tick()
+  assert.equal(requests.length, 0)
+})
+
 test('Codex tools never borrow display identity or auto-join background and exec threads', async t => {
   const { adapter, current, requests } = await displayFixture(t)
   for (const [id, source] of [[threadA, { thread_source: 'subagent' }], [threadB, { turn_trigger: 'exec' }]]) {

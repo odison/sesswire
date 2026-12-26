@@ -139,6 +139,12 @@ On Windows, Codex 0.177.4 launched the MCP server directly with `--no-daemon` or
 
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
+### Codex status line compatibility
+
+Before changing a provider, pass the parsed `[tui]` table to `checkCodexStatusline(tui)` in [codex-statusline.js](../src/adapters/codex-statusline.js). The result contains `supported`, `missing` and `reason`. If unsupported, keep the original settings, name the missing items and point users to `sesswire_identity` or `sesswire_join`. Another provider, malformed items, unknown items, `task-progress` and `pull-request-number` prevent automatic selection. The snapshot lacks task progress and the full permission context for PR lookups. Check the original configuration because Codex can filter unknown items before sending a snapshot. A manually selected provider cannot restore a previous provider. If the snapshot contains unsupported items, it names them and skips display-driven binding.
+
+The first row follows `config.statusline_items` in order, including legacy aliases. An empty selection leaves only the Sesswire row. The second row shows the current thread's nickname, shortcode and connection state, for example `● SW 始皇 @UATWK`. A small viewport or inline mode may clip this row. A thread switch discards cached workspace values. Only selected local fields refresh in the background, at most once every five seconds. Branch changes count committed lines since the merge base, excluding uncommitted changes. If the remote default branch cannot be confirmed locally, omit the count. No remote fetch or PR lookup runs.
+
 ## Adding a new adapter
 
 Use this sequence:

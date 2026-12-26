@@ -4,6 +4,7 @@ import { isMain } from '../runtime/is-main.js'
 import { sessionTools } from './session-client.js'
 import { createCodexBindings } from './codex-bindings.js'
 import { watchQueueRejection } from './codex-queue.js'
+import { checkCodexStatusline, createCodexStatusline } from './codex-statusline.js'
 
 const statusResource = { uri: 'ui://sesswire/codex-statusline', name: 'Sesswire status', mimeType: 'application/json' }
 const statusTool = {
@@ -46,6 +47,7 @@ export function windowsCommandLineLength(argv) {
 export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, platform = process.platform, ...options } = {}) {
   const command = env.CODEX_COMMAND || (platform === 'win32' ? 'codex.exe' : 'codex')
   const bindings = createCodexBindings({ ...options, env, enqueue })
+  const render = createCodexStatusline()
 
   function enqueue(nativeId, text, signal) {
     return new Promise(resolve => {
@@ -101,12 +103,14 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
     if (request.method === 'resources/templates/list') return { jsonrpc: '2.0', id: request.id, result: { resourceTemplates: [] } }
     if (request.method === 'resources/read') {
       if (request.params?.uri !== statusResource.uri) return { jsonrpc: '2.0', id: request.id, error: { code: -32002, message: 'Resource not found' } }
-      const thread = request.params._meta?.['com.openai/codex-statusline-state']?.thread
-      const current = typeof thread?.id === 'string' && UUID.test(thread.id) ? bindings.read(thread) : null
-      const label = current?.waiting ? '发送第一条消息后上线' : current?.session && !current.retrying
-        ? current.session.joined ? '已加入' : current.session.left ? '已退出' : '未加入'
-        : current?.disconnected || (current?.retrying && !current.conflict) ? '已断开' : '连接中'
-      const text = JSON.stringify({ type: 'row', props: { gap: 1 }, children: [{ type: 'text', children: ['SW ' + label] }] })
+      const state = request.params._meta?.['com.openai/codex-statusline-state']
+      const thread = state?.thread
+      let current = { disconnected: true }
+      if (typeof thread?.id === 'string' && UUID.test(thread.id) &&
+          checkCodexStatusline({ status_line: state.config?.statusline_items }).supported) {
+        try { current = bindings.read(thread) } catch { /* Preserve the native line. */ }
+      }
+      const text = JSON.stringify(render(state, current))
       const { uri, mimeType } = statusResource
       return { jsonrpc: '2.0', id: request.id, result: { contents: [{ uri, mimeType, text }] } }
     }
