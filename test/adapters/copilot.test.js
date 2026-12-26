@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { attachCopilot } from '../../src/adapters/copilot/adapter.js'
@@ -22,17 +24,24 @@ test('Copilot plugin exposes a local session extension', () => {
   assert.ok(existsSync(new URL('extensions/sesswire/extension.mjs', plugin)))
 })
 
-async function fixture(t) {
-  const store = new Store(':memory:')
-  const router = new Router(store)
-  const service = createRouterServer({ router, store, token })
+async function fixture(t, settings) {
+  const home = mkdtempSync(join(tmpdir(), 'sesswire-copilot-'))
+  const root = join(home, 'Sesswire')
+  mkdirSync(root)
+  if (settings !== undefined) writeFileSync(join(root, 'integrations.json'), settings)
+  let offset = 0
+  const open = () => new Store(join(root, 'router.sqlite'), { now: () => Date.now() + offset })
+  let store = open()
+  let router = new Router(store)
+  let service = createRouterServer({ router, store, token })
   const { port } = await service.listen(0)
-  const env = { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: namespace }
+  const env = { LOCALAPPDATA: home, SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: namespace }
   const adapters = []
   t.after(async () => {
     await Promise.all(adapters.map(adapter => adapter.close()))
     await service.close()
     store.close()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   })
   const peer = router.observe({ product: 'codex', namespace, nativeId: 'peer', runtimeId: 'peer' })
   router.join(peer.address)
@@ -58,7 +67,17 @@ async function fixture(t) {
   }
   const send = (target, body) => router.send({ senderAddress: peer.address, target, body }).id
   const delivery = (id, address) => store.getDelivery(id, address).delivery
-  return { connect, store, peer, send, delivery, env }
+  async function restart() {
+    await service.close()
+    store.close()
+    offset += 31_000
+    store = open()
+    router = new Router(store)
+    service = createRouterServer({ router, store, token })
+    await delay(120)
+    await service.listen(port)
+  }
+  return { connect, store, peer, send, delivery, env, root, restart }
 }
 
 async function waitFor(check, message) {
@@ -69,6 +88,160 @@ async function waitFor(check, message) {
   assert.fail(message)
 }
 
+const enabled = JSON.stringify({ version: 1, products: { copilot: { autoJoin: true } }, changes: [] })
+
+test('Copilot ignores broken, unknown or other product settings and uses explicit credentials first', async t => {
+  const { connect, root } = await fixture(t)
+  writeFileSync(join(root, 'router.token'), 'x'.repeat(64))
+  for (const settings of ['{', 'null', enabled.replace('1', '2'), enabled.replace('true', '"true"'), enabled.replace('copilot', 'claude')]) {
+    writeFileSync(join(root, 'integrations.json'), settings)
+    const a = await connect()
+    assert.equal((await a.call('identity')).joined, false)
+    await a.close()
+  }
+})
+
+test('the fallback endpoint stays local and retries back off with jitter capped at thirty seconds', async t => {
+  const { connect, env } = await fixture(t, enabled)
+  const seen = []
+  const a = await connect({ env: { ...env, SESSWIRE_URL: undefined }, fetchImpl(url) {
+    seen.push(url)
+    throw new Error('unreachable')
+  } })
+  await waitFor(() => seen.length, 'no observation')
+  assert.deepEqual(seen, ['http://127.0.0.1:43129/v1/session/observe'])
+  await a.close()
+  const { reconnectDelay } = await import('../../src/adapters/session-client.js')
+  for (const [attempt, limit] of [1000, 2000, 4000, 8000, 16000, 30000, 30000].entries()) {
+    assert.equal(reconnectDelay(attempt, false, 0), limit * 0.9)
+    assert.equal(reconnectDelay(attempt, false, 1), limit)
+  }
+  assert.ok(reconnectDelay(0, true) >= 27000)
+})
+
+test('Copilot starts without waiting for the router and recovers automatically without prompting', async t => {
+  const { connect, send, delivery, env, root, store } = await fixture(t, enabled)
+  const gate = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  const requests = []
+  writeFileSync(join(root, 'router.token'), token + '\n')
+  const connecting = connect({ env: { ...env, SESSWIRE_TOKEN: undefined }, fetchImpl: async (url, init) => {
+    requests.push(url)
+    if (requests.length === 1) {
+      entered.resolve()
+      await gate.promise
+      throw new Error('router stopped')
+    }
+    return fetch(url, init)
+  } })
+  t.after(() => gate.resolve())
+  await entered.promise
+  const a = await Promise.race([connecting, delay(250).then(() => null)])
+  gate.resolve()
+  assert.ok(a, 'startup waited for the first observation')
+  await delay(20)
+  assert.match((await a.invoke('identity')).textResultForLlm, /router-unavailable/)
+  assert.equal(requests.length, 1, 'tools must not trigger another connection during backoff')
+  await waitFor(() => a.current()?.joined, 'startup did not recover')
+  assert.equal(a.inputs.length, 0)
+  const { shortcode, address } = a.current()
+  const sub = await a.invoke('identity', {}, { sessionId: a.sessionId, agentId: 'subagent' })
+  assert.equal(JSON.parse(sub).shortcode, shortcode)
+  assert.equal(store.getSessionByNative('copilot', namespace, 'subagent'), null)
+  const id = send(shortcode, 'hello')
+  await waitFor(() => delivery(id, address).state === 'accepted', 'not receiving after recovery')
+  assert.equal(a.inputs.length, 1)
+})
+
+test('Copilot respects a leave across restart, disconnection and reopen until an explicit join', async t => {
+  const { connect, restart } = await fixture(t, enabled)
+  const joins = []
+  const fetchImpl = (url, init) => {
+    if (url.endsWith('/join')) joins.push(JSON.parse(init.body))
+    return fetch(url, init)
+  }
+  const a = await connect({ fetchImpl })
+  await waitFor(() => a.current()?.joined, 'no automatic membership')
+  const { shortcode, generation } = a.current()
+  await a.call('rename', { nickname: '始皇' })
+  await a.call('leave')
+  await restart()
+  await waitFor(() => a.current().online && a.current().generation > generation, 'router restart lost binding')
+  assert.equal(a.current().left, true)
+  await a.close()
+  const b = await connect({ sessionId: a.sessionId, fetchImpl })
+  await waitFor(() => b.current().online, 'reopened session missing')
+  assert.deepEqual(await b.call('identity'), { shortcode, nickname: '始皇', joined: false, left: true, online: true })
+  assert.deepEqual(joins.map(payload => payload.automatic), [true])
+  assert.equal((await b.call('join')).joined, true)
+  assert.equal(b.current().left, false)
+  await b.close()
+  const c = await connect({ sessionId: a.sessionId, fetchImpl })
+  await waitFor(() => c.current().online, 'rejoined identity did not resume')
+  assert.equal((await c.call('identity')).joined, true)
+  assert.deepEqual(joins.map(payload => payload.automatic), [true, undefined])
+})
+
+test('legacy routers cannot trigger an implicit ordinary join or repeated automatic requests', async t => {
+  const { connect } = await fixture(t, enabled)
+  const joins = [], warnings = []
+  const a = await connect({ onWarning: warning => warnings.push(warning), fetchImpl: async (url, init) => {
+    if (url.endsWith('/join')) {
+      const payload = JSON.parse(init.body)
+      joins.push(payload)
+      if ('automatic' in payload) return Response.json({ error: 'invalid-fields' }, { status: 400 })
+    }
+    const response = await fetch(url, init)
+    if (!url.endsWith('/observe')) return response
+    const data = await response.json()
+    delete data.session.left
+    return Response.json(data)
+  } })
+  await waitFor(() => warnings.length, 'missing router upgrade warning')
+  assert.match(warnings[0], /router-upgrade-required/)
+  assert.equal((await a.call('identity')).left, null)
+  assert.equal((await a.call('identity')).joined, false)
+  assert.deepEqual(joins.map(payload => payload.automatic), [true])
+  assert.equal(a.inputs.length, 0)
+  assert.equal((await a.call('join')).joined, true)
+  assert.deepEqual(joins.map(payload => payload.automatic), [true, undefined])
+})
+
+test('a lost automatic join response is recovered by observation and close cancels outstanding retries', async t => {
+  const { connect } = await fixture(t, enabled)
+  const joins = [], delays = []
+  let attempts = 0
+  const a = await connect({ retryDelay(attempt) { delays.push(attempt); return 30 }, fetchImpl: async (url, init) => {
+    if (url.endsWith('/observe') && ++attempts < 3) throw new Error('offline')
+    const response = await fetch(url, init)
+    if (url.endsWith('/join')) {
+      joins.push(JSON.parse(init.body))
+      await response.text()
+      throw new Error('acknowledgment lost')
+    }
+    return response
+  } })
+  await waitFor(() => attempts >= 4, 'no retry after lost join')
+  assert.equal((await a.call('identity')).joined, true)
+  assert.deepEqual(joins.map(body => body.automatic), [true])
+  assert.deepEqual(delays, [0, 1, 2])
+  await a.close()
+  let failed = 0
+  const b = await connect({ retryDelay: () => 30, fetchImpl: () => { failed++; throw new Error('offline') } })
+  await b.close()
+  await delay(60)
+  assert.equal(failed, 1)
+})
+
+test('a tool sharing a failed startup observation receives the same sanitized unavailable error', async t => {
+  const { connect } = await fixture(t, enabled)
+  const gate = Promise.withResolvers()
+  const a = await connect({ fetchImpl: async () => { await gate.promise; throw new Error('internal failure') } })
+  const pending = a.invoke('identity')
+  gate.resolve()
+  assert.equal((await pending).textResultForLlm, 'router-unavailable')
+})
+
 test('Copilot uses the CLI identity for all nine tools and requires explicit membership', async t => {
   const { connect, peer, env } = await fixture(t)
   await assert.rejects(connect({ sessionId: '' }), /session ID/)
@@ -76,6 +249,7 @@ test('Copilot uses the CLI identity for all nine tools and requires explicit mem
   const a = await connect()
   assert.deepEqual([...a.tools.keys()].sort(), ['directory', 'identity', 'join', 'leave', 'rename', 'reply', 'send', 'status', 'transfer_nickname'].map(key => 'sesswire_' + key))
   assert.deepEqual(a.tools.get('sesswire_reply').parameters.required, ['message_id', 'body'])
+  await waitFor(() => a.current(), 'missing background observation')
   assert.equal(a.current().joined, false)
   const { shortcode } = a.current()
   assert.deepEqual(await a.call('identity'), { shortcode, joined: false, left: false, online: true, nickname: null })
@@ -200,12 +374,27 @@ test('an abrupt extension exit releases its joined binding before the lease expi
   assert.equal(delivery(id, address).attemptCount, 1)
 })
 
-test('a competing extension cannot take over a live Copilot session', async t => {
-  const { connect } = await fixture(t)
+test('a competing extension starts quietly, waits for release and delivers exactly once', async t => {
+  const { connect, send, delivery } = await fixture(t, enabled)
   const a = await connect()
+  await waitFor(() => a.current()?.joined, 'first window not joined')
   const initial = a.current()
-  await assert.rejects(connect({ sessionId: a.sessionId }), /active-runtime-binding/)
+  const attempts = []
+  const b = await connect({ sessionId: a.sessionId, retryDelay: (attempt, conflict) => {
+    attempts.push(conflict)
+    return 250
+  } })
+  await waitFor(() => attempts.length, 'no conflict retry scheduled')
+  assert.deepEqual(attempts, [true])
+  assert.match((await b.invoke('identity')).textResultForLlm, /active-runtime-binding/)
   assert.deepEqual(a.current(), initial)
+  await a.close()
+  const id = send(initial.shortcode, 'held for the other window')
+  await waitFor(() => delivery(id, initial.address).state === 'accepted', 'second window did not take over')
+  assert.notEqual(b.current().runtimeId, initial.runtimeId)
+  assert.equal(b.inputs.length, 1)
+  assert.equal(a.inputs.length, 0)
+  assert.equal(delivery(id, initial.address).attemptCount, 1)
 })
 
 test('Copilot rechecks ownership after the disconnect watch is lost before enqueue', async t => {

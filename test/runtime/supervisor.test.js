@@ -420,7 +420,13 @@ test('both adapters recover across a router crash between native acceptance and 
   const promptFailed = new Promise((_, reject) => { failPrompt = reject })
   void promptFailed.catch(() => {})
   const checked = promise => Promise.race([promise, promptFailed])
-  const codex = createCodexMcp({ env, pollIntervalMs: 40, heartbeatIntervalMs: 90, spawnProcess: (_, args) => {
+  let codexRecovered = false
+  const fetchImpl = async (url, init) => {
+    const response = await fetch(url, init)
+    if (response.ok && router.status.starts === 2 && url.endsWith('/session/heartbeat')) codexRecovered = true
+    return response
+  }
+  const codex = createCodexMcp({ env, fetchImpl, pollIntervalMs: 40, heartbeatIntervalMs: 90, spawnProcess: (_, args) => {
     queues.push(args)
     const child = new EventEmitter()
     setImmediate(() => { child.emit('spawn'); child.emit('close', 0) })
@@ -489,6 +495,9 @@ test('both adapters recover across a router crash between native acceptance and 
   await checked(until(() => reportOutages.length === 2, 'result retry did not encounter both transport outages'))
   assert.ok(reportOutages.every(outage => outage.ownedExitObserved), 'result transport outage was injected before the owned child exited')
   await checked(until(() => router.status.starts === 2 && router.status.phase === 'healthy', 'replacement router not healthy'))
+  // The replacement may be ready while the adapter is still backing off.
+  // Require an independent recovery without a tool call to trigger it.
+  await checked(until(() => codexRecovered, 'Codex did not resume heartbeats after restart'))
   const accepted = async message_id => {
     const status = await tool('status', { message_id })
     const delivery = status.deliveries[0]

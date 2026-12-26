@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -43,7 +43,7 @@ function makeChild(spawnCalls, closeCode = 0) {
 }
 
 async function waitFor(check, message) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     if (await check()) return
     await new Promise(resolve => setTimeout(resolve, 10))
   }
@@ -64,10 +64,33 @@ test('Codex MCP responds to initialize when launched through a linked directory'
   assert.equal(JSON.parse(result.stdout).result.serverInfo.name, 'sesswire-codex')
 })
 
-test('Codex adapter requires explicit namespace and validates local router URL', () => {
-  assert.throws(() => createCodexMcp({ env: {}, fetchImpl: fetch }), /SESSWIRE_URL/)
+test('Codex validates explicit namespace and local router URL', () => {
   assert.throws(() => createCodexMcp({ env: { ...envFor('http://127.0.0.1:1234/'), SESSWIRE_NAMESPACE: '' }, fetchImpl: fetch }), /NAMESPACE/)
   assert.throws(() => createCodexMcp({ env: { ...envFor('http://example.com:1234/') }, fetchImpl: fetch }), /127\.0\.0\.1/)
+})
+
+test('a failed first Codex tool call restores observation but never automatically joins or replays that tool', async t => {
+  const f = await fixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'sesswire-codex-local-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const root = join(home, 'Sesswire')
+  const requests = []
+  const adapter = createCodexMcp({ env: { LOCALAPPDATA: home, SESSWIRE_URL: f.url }, fetchImpl(url, init) {
+    requests.push(url)
+    return fetch(url, init)
+  } })
+  t.after(() => adapter.close())
+  const first = await adapter.handle(toolRequest(1, 'sesswire_join'))
+  assert.match(first.result.content[0].text, /router-unavailable/)
+  assert.deepEqual(readdirSync(home), [])
+  assert.deepEqual(requests, [])
+  mkdirSync(root)
+  writeFileSync(join(root, 'router.token'), token)
+  writeFileSync(join(root, 'integrations.json'), JSON.stringify({ version: 1, products: { codex: { autoJoin: true } }, changes: [] }))
+  const current = () => f.store.getSessionByNative('codex', 'local', threadA)
+  await waitFor(() => current()?.online, 'missing background recovery')
+  assert.equal(current().joined, false)
+  assert.equal(requests.some(url => url.endsWith('/join')), false)
 })
 
 test('Codex assigns, transfers and clears a local nickname on the current thread only', async t => {

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { SHORTCODE } from '../core/addressing.js'
 import { MAX_MESSAGE_BYTES, messageBodyError } from '../core/text.js'
+import { localPaths } from '../runtime/config.js'
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const BODY_HINT = 'The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'
@@ -95,15 +98,28 @@ function normalizeBaseUrl(value) {
   return url.origin
 }
 
+function readAutoJoin(env, product) {
+  try {
+    const settings = JSON.parse(readFileSync(join(localPaths(env).root, 'integrations.json'), 'utf8'))
+    return settings?.version === 1 && settings.products?.[product]?.autoJoin === true
+  } catch { return false }
+}
+
+export function reconnectDelay(attempt, conflict, random = Math.random()) {
+  const limit = conflict ? 30_000 : Math.min(30_000, 1000 * 2 ** attempt)
+  return Math.round(limit * (0.9 + 0.1 * random))
+}
+
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
   product, enqueue, displayName = null, projectPath = null, watchDisconnect = false,
+  retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
 }) {
-  const baseUrl = normalizeBaseUrl(env.SESSWIRE_URL)
-  const token = env.SESSWIRE_TOKEN
-  const namespace = env.SESSWIRE_NAMESPACE
-  if (typeof token !== 'string' || token.length < 32) throw new Error('SESSWIRE_TOKEN must contain at least 32 characters')
+  const baseUrl = normalizeBaseUrl(env.SESSWIRE_URL ?? 'http://127.0.0.1:43129')
+  const namespace = env.SESSWIRE_NAMESPACE ?? 'local'
+  const configuredToken = env.SESSWIRE_TOKEN
+  if (configuredToken !== undefined && (typeof configuredToken !== 'string' || configuredToken.length < 32)) throw new Error('SESSWIRE_TOKEN must contain at least 32 characters')
   if (typeof namespace !== 'string' || namespace.trim().length === 0 || namespace.length > 128) throw new Error('SESSWIRE_NAMESPACE is required')
   if (![pollIntervalMs, heartbeatIntervalMs, queueTimeoutMs].every(value => Number.isSafeInteger(value) && value >= 0)) throw new TypeError('Adapter timer values must be non-negative integers')
 
@@ -111,6 +127,9 @@ export function createSessionClient({
   const joined = new Set()
   const observed = new Map()
   const observing = new Map()
+  const automatic = new Set()
+  const retries = new Map()
+  let upgradeRequired = false
   const watches = new Map()
   const handoffs = new Map()
   let timer
@@ -123,7 +142,16 @@ export function createSessionClient({
   const shutdown = new AbortController()
 
   const identity = nativeId => ({ product, namespace, nativeId, runtimeId })
-  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+  let headers
+
+  function routerHeaders() {
+    if (headers) return headers
+    // Never create credentials. The router may not have started for the first time yet.
+    const token = configuredToken ?? readFileSync(localPaths(env).tokenPath, 'utf8').trim()
+    if (token.length < 32) throw new Error('router-unavailable')
+    headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+    return headers
+  }
 
   async function post(path, body, { retryRequestId = false } = {}) {
     let lastError
@@ -131,7 +159,7 @@ export function createSessionClient({
       try {
         const response = await fetchImpl(baseUrl + path, {
           method: 'POST', redirect: 'error', signal: AbortSignal.timeout(2500),
-          headers,
+          headers: routerHeaders(),
           body: JSON.stringify(body)
         })
         return await readRouterResponse(response)
@@ -160,7 +188,7 @@ export function createSessionClient({
     const deadline = setTimeout(() => controller.abort(), 2500)
     try {
       const response = await fetchImpl(baseUrl + '/v1/session/watch', {
-        method: 'POST', redirect: 'error', headers, signal: controller.signal,
+        method: 'POST', redirect: 'error', headers: routerHeaders(), signal: controller.signal,
         body: JSON.stringify({ ...identity(nativeId), bindingId, generation })
       })
       if (!response.ok) {
@@ -175,22 +203,57 @@ export function createSessionClient({
     } finally { clearTimeout(deadline) }
   }
 
-  async function observe(nativeId) {
+  function scheduleRetry(nativeId, error, attempt = 0) {
+    if (closed || retries.has(nativeId)) return
+    const conflict = error?.status === 409 && error.message === 'active-runtime-binding'
+    const timer = setTimeout(() => {
+      retries.delete(nativeId)
+      if (!closed) void observe(nativeId, attempt + 1).catch(() => {})
+    }, retryDelay(attempt, conflict))
+    retries.set(nativeId, { timer, conflict })
+  }
+
+  async function start(nativeId, { autoJoin = readAutoJoin(env, product) } = {}) {
+    if (closed) return null
+    if (autoJoin === true) automatic.add(nativeId)
+    // A failed first attempt leaves the native host and its tools available.
+    try { return await observe(nativeId) } catch { return null }
+  }
+
+  async function observe(nativeId, attempt = 0) {
+    const retry = retries.get(nativeId)
+    if (retry) throw new Error(retry.conflict ? 'active-runtime-binding' : 'router-unavailable')
     if (observing.has(nativeId)) return observing.get(nativeId)
     const pending = (async () => {
-      const value = await post('/v1/session/observe', {
+      let { session } = await post('/v1/session/observe', {
         ...identity(nativeId), displayName, projectPath
       })
-      observed.set(nativeId, value.session)
-      await ensureWatch(nativeId, value.session)
-      if (value.session.joined) joined.add(nativeId)
+      observed.set(nativeId, session)
+      if (!closed && automatic.has(nativeId) && !upgradeRequired && !session.joined && !session.left) {
+        try {
+          const value = await post('/v1/session/join', { ...identity(nativeId), automatic: true })
+          session = value.session
+          observed.set(nativeId, session)
+        } catch (error) {
+          if (error.status !== 400 || error.message !== 'invalid-fields') throw error
+          // A legacy router cannot guard a previous leave. Never retry as a manual join.
+          if (!upgradeRequired) onWarning('router-upgrade-required: 路由器需要升级，已停止自动加入')
+          upgradeRequired = true
+        }
+      }
+      await ensureWatch(nativeId, session)
+      if (session.joined) joined.add(nativeId)
       else joined.delete(nativeId)
       ensureHeartbeat()
       ensurePolling()
-      return value.session
-    })()
+      return session
+    })().catch(error => {
+      scheduleRetry(nativeId, error, attempt)
+      if (!error?.status || error.status >= 500) throw new Error('router-unavailable')
+      throw error
+    }).finally(() => observing.delete(nativeId))
     observing.set(nativeId, pending)
-    try { return await pending } finally { observing.delete(nativeId) }
+    return pending
   }
 
   async function setOffline(nativeId, session) {
@@ -234,6 +297,7 @@ export function createSessionClient({
         // persisted membership and refuses to replace another active runtime.
         return observe(nativeId)
       }
+      if (observed.get(nativeId) === session) scheduleRetry(nativeId, error)
       throw error
     }
   }
@@ -244,6 +308,7 @@ export function createSessionClient({
     try {
       for (const [nativeId, session] of [...observed]) {
         if (closed) break
+        if (retries.has(nativeId) || observing.has(nativeId)) continue
         try { await heartbeat(nativeId, session) } catch {}
       }
     } finally {
@@ -349,6 +414,7 @@ export function createSessionClient({
     try {
       for (const nativeId of new Set([...joined, ...handoffs.keys()])) {
         if (closed) break
+        if (retries.has(nativeId) || observing.has(nativeId)) continue
         try {
           await advanceHandoff(nativeId)
         } catch {
@@ -424,11 +490,13 @@ export function createSessionClient({
     closed = true
     if (timer !== undefined) clearTimeout(timer)
     if (heartbeatTimer !== undefined) clearTimeout(heartbeatTimer)
+    for (const retry of retries.values()) clearTimeout(retry.timer)
+    retries.clear()
     timer = undefined
     heartbeatTimer = undefined
     shutdown.abort()
     closePromise = (async () => {
-      while (inFlightCalls > 0 || polling || heartbeating) await new Promise(resolve => setTimeout(resolve, 5))
+      while (inFlightCalls > 0 || observing.size || polling || heartbeating) await new Promise(resolve => setTimeout(resolve, 5))
       await Promise.all([...observed].map(([nativeId, session]) => setOffline(nativeId, session)))
       for (const watch of watches.values()) watch.controller.abort()
       watches.clear()
@@ -436,5 +504,5 @@ export function createSessionClient({
     return closePromise
   }
 
-  return { callTool, close }
+  return { start, callTool, close }
 }

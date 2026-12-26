@@ -34,12 +34,6 @@ export async function attachCopilot({ joinSession, ...options }) {
   if (typeof nativeId !== 'string' || !nativeId.trim() || nativeId.length > 256) {
     throw new Error('Copilot CLI did not supply a session ID')
   }
-  // Resume polling for a previously joined session without joining a new one.
-  try {
-    await client.callTool(nativeId, 'sesswire_identity')
-  } catch (error) {
-    await client.close()
-    throw error
-  }
+  void client.start(nativeId)
   return { close: client.close }
 }
