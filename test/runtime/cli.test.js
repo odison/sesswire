@@ -33,6 +33,7 @@ function seed(app) {
   try {
     const a = store.observeSession({ product: 'codex', namespace: 'test', nativeId: 'sender', runtimeId: 'sender-runtime', displayName: 'name\u001b[31m\u009bcontrol', projectPath: 'H:\\project\nline' })
     const b = store.observeSession({ product: 'claude', namespace: 'test', nativeId: 'recipient', runtimeId: 'recipient-runtime' })
+    store.renameSession(a, '始皇')
     store.setJoined(a.address, true)
     store.setJoined(b.address, true)
     const firstId = randomUUID()
@@ -98,6 +99,7 @@ test('human queries display session membership, leases, replies, deliveries and 
   const sessions = await invoke(['sessions'], { env })
   assert.equal(sessions.code, 0, sessions.stderr)
   assert.ok(sessions.stdout.includes(a.shortcode) && sessions.stdout.includes(b.shortcode))
+  assert.match(sessions.stdout, /Nickname: 始皇/)
   assert.match(sessions.stdout, /joined.*online/)
   assert.match(sessions.stdout, /not joined.*offline/)
   assert.match(sessions.stdout, /\\u001b\[31m/)
@@ -114,6 +116,30 @@ test('human queries display session membership, leases, replies, deliveries and 
   assert.ok(detail.stdout.includes(b.address))
   assert.match(detail.stdout, /native-accepted\\u001b\[2J/)
   for (const result of [status, sessions, messages, detail]) assert.doesNotMatch(result.stdout, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/)
+})
+
+test('message details display the resolution kind safely, including future and missing values', async t => {
+  const { app, env } = await fixture(t)
+  const { firstId } = seed(app)
+  const detail = await invoke(['message', firstId, '--json'], { env })
+  const view = JSON.parse(detail.stdout)
+  t.mock.method(globalThis, 'fetch', async () => Response.json(view))
+  view.selectedMessage.resolution = { kind: 'future\u001b[2J' }
+  assert.ok((await invoke(['message', firstId], { env })).stdout.includes('Resolution: future\\u001b[2J'))
+  delete view.selectedMessage.resolution
+  const legacy = await invoke(['message', firstId], { env })
+  assert.equal(legacy.code, 0)
+  assert.doesNotMatch(legacy.stdout, /undefined/)
+})
+
+test('nickname transfer requires a nickname and two exact local shortcodes before reading credentials', async () => {
+  const help = await invoke(['--help'])
+  assert.match(help.stdout, /nickname transfer <nickname> <holderShortcode> <recipientShortcode>/)
+  for (const values of [['始皇', '@ABCDE'], ['', '@ABCDE', '@FGHJK'], ['始皇', 'peer:@ABCDE', '@FGHJK'], ['始皇', '@ABCDE', '组'], ['始皇', '@ABCDE', '@FGHJK', 'extra']]) {
+    const result = await invoke(['nickname', 'transfer', ...values], { env: { SESSWIRE_URL: 'invalid' } })
+    assert.equal(result.code, 2)
+    assert.match(result.stderr, /usage:/i)
+  }
 })
 
 test('list limits bound real snapshots and JSON preserves message data without raw terminal controls', async t => {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { register } from '../../src/adapters/claude-code/hooks/register.js'
+import { Router } from '../../src/core/router.js'
+import { Store } from '../../src/core/store.js'
+import { createRouterServer } from '../../src/transport/server.js'
 
 const ids = {
   a: '11111111-1111-4111-8111-111111111111',
@@ -180,7 +183,7 @@ function host() {
 test('tools derive sender from current native identity and keep /clear identity unjoined', async t => {
   const fake = host()
   await fake.start()
-  assert.deepEqual(fake.registered.map(item => item.name), ['join', 'leave', 'sessions', 'send', 'reply', 'status'])
+  assert.deepEqual(fake.registered.map(item => item.name), ['join', 'leave', 'rename', 'transfer_nickname', 'sessions', 'send', 'reply', 'status'])
   for (const item of fake.registered) assert.equal(Object.hasOwn(item.inputSchema.properties, 'from'), false)
 
   const joined = await fake.call('join')
@@ -214,6 +217,61 @@ test('tools derive sender from current native identity and keep /clear identity 
   const replyPayload = fake.calls.find(call => call.path === '/v1/message/reply').payload
   assert.equal(replyPayload.nativeId, ids.b)
   assert.equal(replyPayload.replyTo, '33333333-3333-4333-8333-333333333333')
+})
+
+test('Claude can name, clear and transfer only its current session nickname before joining', async t => {
+  const store = new Store(':memory:')
+  const router = new Router(store)
+  const service = createRouterServer({ router, store, token: 'x'.repeat(40) })
+  const { port } = await service.listen(0)
+  t.after(async () => { await service.close(); store.close() })
+  const peer = router.observe({ product: 'qoder', namespace: 'other', nativeId: 'peer', runtimeId: 'runtime' })
+  const fake = host()
+  fake.$.http.fetch = async (url, init) => {
+    const response = await fetch('http://127.0.0.1:' + port + new URL(url).pathname, init)
+    return { ok: response.ok, status: response.status, text: await response.text() }
+  }
+  await fake.start()
+  const rename = fake.registered.find(item => item.name === 'rename')
+  const transfer = fake.registered.find(item => item.name === 'transfer_nickname')
+  assert.deepEqual(rename.inputSchema.required, ['nickname'])
+  assert.deepEqual(rename.inputSchema.properties.nickname.type, ['string', 'null'])
+  assert.deepEqual(transfer.inputSchema.required, ['recipient'])
+  assert.match(transfer.description, /explicit/i)
+  const call = async (name, args) => {
+    const reply = await fake.call(name, args)
+    assert.ok(reply.result, reply.deny)
+    return JSON.parse(reply.result)
+  }
+  assert.equal((await call('rename', { nickname: '始皇' })).nickname, '始皇')
+  assert.equal((await call('rename', { nickname: null })).nickname, null)
+  const named = await call('rename', { nickname: '始皇', tool: 'mcp__sesswire__rename', tool_use_id: 'host-id' })
+  for (const args of [{}, { nickname: 1 }, { nickname: null, nativeId: ids.b }]) assert.ok((await fake.call('rename', args)).deny)
+  for (const args of [{ recipient: '始皇' }, { recipient: peer.shortcode, holder: named.shortcode }]) {
+    assert.ok((await fake.call('transfer_nickname', args)).deny)
+  }
+  assert.equal(store.getSessionByShortcode(named.shortcode).joined, false)
+  assert.equal((await call('join')).nickname, '始皇')
+  assert.equal((await call('sessions')).sessions[0].nickname, '始皇')
+  await call('leave')
+  assert.equal((await call('transfer_nickname', { recipient: peer.shortcode })).holder, named.shortcode)
+  assert.equal(store.getSessionByAddress(peer.address).nickname, '始皇')
+  assert.equal((await call('join')).nickname, null)
+})
+
+test('Claude upgrade prompt applies only to unknown nickname routes', async () => {
+  const fake = host()
+  await fake.start()
+  const original = fake.$.http.fetch
+  let error = 'not-found'
+  fake.$.http.fetch = (url, init) => url.endsWith('/observe') ? original(url, init) :
+    { status: 404, ok: false, text: JSON.stringify({ error }) }
+  const hint = 'router-upgrade-required: 路由器需要升级'
+  assert.equal((await fake.call('rename', { nickname: null })).deny, hint)
+  assert.equal((await fake.call('transfer_nickname', { recipient: other })).deny, hint)
+  assert.match((await fake.call('send', { target, body: 'test' })).deny, /not found/)
+  error = 'session-not-found'
+  assert.equal((await fake.call('transfer_nickname', { recipient: other })).deny, 'session-not-found')
 })
 
 test('Claude send accepts a logical address and advertises direct routing without a directory lookup', async t => {

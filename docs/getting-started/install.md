@@ -65,7 +65,7 @@ if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
 
 确认 `joined` 为 `true`。如需发现其他会话，可调用 `sesswire_directory`；已知短码时可直接发送。
 
-如果 `/mcp verbose` 列出了 Sesswire 的 7 个工具，模型却找不到它们，可先用 `codex features list` 确认当前版本提供 `mcp_lazy_stdio_startup`。用上面的命令重新启动时，在 `-a on-request` 后面加上 `--disable mcp_lazy_stdio_startup`。本机使用 Codex CLI 0.177.4 这样启动后，模型成功调用了工具。该参数只影响本次启动。
+如果 `/mcp verbose` 列出了 Sesswire 工具，模型却找不到它们，可先用 `codex features list` 确认当前版本提供 `mcp_lazy_stdio_startup`。用上面的命令重新启动时，在 `-a on-request` 后面加上 `--disable mcp_lazy_stdio_startup`。本机使用 Codex CLI 0.177.4 这样启动后，模型成功调用了工具。该参数只影响本次启动。
 
 ### 选择 A：Claude Code
 
@@ -157,7 +157,11 @@ node .\src\cli\index.js messages --limit 20
 
 检查原消息的收件人、回复与原消息的关联，以及 Codex 是否实际报告了 `PONG SW-TEST-7C42`。投递状态 `accepted` 只说明原生入口已受理，不能单凭它判断模型已读或完成。
 
-## 5. 可选：用角色名代替短码
+## 5. 可选昵称与角色名
+
+让接收方调用 `sesswire_rename`（Claude Code 使用 `mcp__sesswire__rename`），参数为 `{"nickname":"小舟"}`。将返回的实际昵称填入 `target` 就能在本机发信。重名时会追加四位数字。清除和转让方式见[本机会话昵称](../operations/windows.md#nicknames)。
+
+如果需要让不同会话轮流担任同一角色，可以配置作用域和角色名。
 
 先用上面的 `sessions` 命令确认两个会话已加入。以下示例假设 Codex 是 `@9M955`，另一会话是 `@VX7C4`；替换为本机实际短码后，在首次创建 `project` 和这两个名称时运行：
 

@@ -34,6 +34,14 @@ function checkDatabase(path, version, violations = 0) {
     assert.equal(db.prepare('SELECT body FROM messages WHERE reply_to=?').get(messageId).body, 'PONG')
     assert.equal(db.prepare('SELECT phase FROM handoffs').get().phase, 'started')
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM directory_audit').get().n, 3)
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('nicknames','nickname_audit')").all()
+    assert.equal(tables.length, version >= 8 ? 2 : 0)
+    assert.equal(db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'resolution_kind'), version >= 8)
+    if (version >= 8) {
+      assert.equal(db.prepare('SELECT count(*) AS n FROM nicknames').get().n, 0)
+      assert.equal(db.prepare('SELECT count(*) AS n FROM nickname_audit').get().n, 0)
+      assert.equal(db.prepare('SELECT count(resolution_kind) AS n FROM messages').get().n, 0)
+    }
     if (version === 4) assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='endpoints'").get(), undefined)
   } finally { db.close() }
 }
@@ -44,7 +52,7 @@ test('v4 upgrade preserves session addresses, delivery history and reply IDs aft
   const store = new Store(path, { nodeId, now: () => sentAt })
   try { assert.equal(store.nodeId, nodeId) } finally { store.close() }
   checkDatabase(path + '.v4.bak', 4)
-  checkDatabase(path, 7)
+  checkDatabase(path, 8)
 
   const reopened = new Store(path, { now: () => sentAt })
   try {
@@ -78,6 +86,13 @@ test('v4 upgrade preserves session addresses, delivery history and reply IDs aft
   } finally { reopened.close() }
 })
 
+function downgradeToV7(db) {
+  db.exec(`DROP TABLE nickname_audit;
+    DROP TABLE nicknames;
+    ALTER TABLE messages DROP COLUMN resolution_kind;
+    UPDATE schema_meta SET version=7;`)
+}
+
 for (const version of [5, 6]) {
   test(`v${version} upgrade isolates pending remote deliveries without replacing their grants`, t => {
     const path = fixture(t)
@@ -92,6 +107,7 @@ for (const version of [5, 6]) {
     } finally { store.close() }
     const db = new DatabaseSync(path)
     try {
+      downgradeToV7(db)
       // v5 and v6 share the endpoint schema, but neither persisted delivery grants.
       db.exec(`ALTER TABLE deliveries DROP COLUMN remote_grant_id;
         ALTER TABLE deliveries DROP COLUMN peer_grant_id;
@@ -114,7 +130,7 @@ for (const version of [5, 6]) {
       assert.equal(unconfirmed.detail, 'remote-grant-expired')
       assert.equal(upgraded.publicationSessions().find(item => item.address === localAddress).epoch, version === 5 ? 0 : 3)
     } finally { upgraded.close() }
-    checkDatabase(path, 7)
+    checkDatabase(path, 8)
     const backupPath = path + `.v${version}.bak`
     checkDatabase(backupPath, version)
     const backup = new DatabaseSync(backupPath, { readOnly: true })
@@ -124,6 +140,53 @@ for (const version of [5, 6]) {
     } finally { backup.close() }
   })
 }
+
+test('v7 upgrade preserves queued remote grants and display names without inferring nicknames', t => {
+  const path = fixture(t, "UPDATE sessions SET display_name='始皇' WHERE product='codex'")
+  const store = new Store(path)
+  const nodeId = store.nodeId
+  let remoteKey
+  try {
+    remoteKey = store.rememberRemoteEndpoint({ homeNodeId: randomUUID(), address: randomUUID(), shortcode: '@ABCDE' })
+  } finally { store.close() }
+  const db = new DatabaseSync(path)
+  try {
+    downgradeToV7(db)
+    db.prepare(`INSERT INTO deliveries(message_id,recipient_address,state,remote_grant_id,peer_grant_id,sender_epoch)
+      VALUES(?,?,'pending','original-remote','original-peer',3)`).run(messageId, remoteKey)
+  } finally { db.close() }
+
+  const upgraded = new Store(path, { nodeId })
+  try {
+    assert.equal(upgraded.getSessionByShortcode('@3BYXD').displayName, '始皇')
+    assert.equal(upgraded.nextRemoteDelivery(remoteKey).id, messageId)
+  } finally { upgraded.close() }
+  checkDatabase(path, 8)
+  checkDatabase(path + '.v7.bak', 7)
+  for (const file of [path, path + '.v7.bak']) {
+    const saved = new DatabaseSync(file, { readOnly: true })
+    try {
+      const delivery = saved.prepare(`SELECT state,remote_grant_id,peer_grant_id,sender_epoch FROM deliveries
+        WHERE message_id=? AND recipient_address=?`).get(messageId, remoteKey)
+      assert.deepEqual({ ...delivery }, { state: 'pending', remote_grant_id: 'original-remote', peer_grant_id: 'original-peer', sender_epoch: 3 })
+    } finally { saved.close() }
+  }
+  new Store(path, { nodeId }).close()
+  assert.equal(readdirSync(dirname(path)).some(name => name.includes('.v8.bak')), false)
+})
+
+test('a failed v7 upgrade rolls back the nickname tables and resolution column and preserves the backup', t => {
+  const path = fixture(t)
+  new Store(path).close()
+  const db = new DatabaseSync(path)
+  try {
+    downgradeToV7(db)
+    db.exec("PRAGMA foreign_keys=OFF; INSERT INTO membership_epochs VALUES('missing',1)")
+  } finally { db.close() }
+  assert.throws(() => new Store(path).close(), /foreign key/i)
+  checkDatabase(path, 7, 1)
+  checkDatabase(path + '.v7.bak', 7, 1)
+})
 
 test('v4 idempotency survives reassignment without extending the original 30-day window', t => {
   const path = fixture(t)

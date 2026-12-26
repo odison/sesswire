@@ -9,7 +9,7 @@ import { startSesswire } from '../../src/runtime/main.js'
 
 const makeOutput = () => { let value = ''; return { write: text => { value += text }, reset: () => { value = '' }, get value() { return value } } }
 
-test('local management token configures names separately from adapter and observer credentials', async t => {
+async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'sesswire-admin-'))
   const env = { ...process.env, LOCALAPPDATA: root }
   const app = await startSesswire({ env, port: 0 })
@@ -22,8 +22,6 @@ test('local management token configures names separately from adapter and observ
     const response = await fetch(app.endpoint + path, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) })
     return { status: response.status, body: await response.json() }
   }
-  assert.equal((await post('/v1/admin/scope/show', { scope: 'project' })).status, 401)
-  assert.equal((await post('/v1/admin/scope/show', { scope: 'project' }, observer)).status, 401)
   const identities = [
     { product: 'codex', namespace: 'demo', nativeId: 'sender', runtimeId: 'runtime-sender' },
     { product: 'claude', namespace: 'demo', nativeId: 'recipient', runtimeId: 'runtime-recipient' }
@@ -36,6 +34,13 @@ test('local management token configures names separately from adapter and observ
     sessions.push(observed.body.session)
   }
   const cliEnv = { ...env, SESSWIRE_URL: app.endpoint }
+  return { cliEnv, post, admin, observer, identities, sessions }
+}
+
+test('local management token configures names separately from adapter and observer credentials', async t => {
+  const { cliEnv, post, admin, observer, identities, sessions } = await fixture(t)
+  assert.equal((await post('/v1/admin/scope/show', { scope: 'project' })).status, 401)
+  assert.equal((await post('/v1/admin/scope/show', { scope: 'project' }, observer)).status, 401)
   const out = makeOutput(), err = makeOutput()
   assert.equal(await runCli(['scope', 'set', 'project', '0', sessions.map(item => item.shortcode).join(','), sessions[0].shortcode], { env: cliEnv, stdout: out, stderr: err }), 0)
   assert.equal(JSON.parse(out.value).version, 1)
@@ -47,6 +52,31 @@ test('local management token configures names separately from adapter and observ
   assert.equal(sent.body.queuedCount, 1)
   assert.equal(sent.body.deliveries[0].recipientAddress, sessions[1].address)
   assert.equal((await post('/v1/admin/scope/show', { scope: 'project' }, admin)).body.names[0].name, '总负责人')
+})
+
+test('CLI transfers a nickname with admin credentials, reports the released name and rejects stale holders', async t => {
+  const { cliEnv, post, observer, identities, sessions } = await fixture(t)
+  const [holder, recipient] = sessions.map(session => session.shortcode)
+  const nickname = '始皇'
+  const path = '/v1/admin/nickname/transfer'
+  const body = { nickname, holder, recipient }
+  assert.equal((await post('/v1/session/rename', { ...identities[0], nickname })).status, 200)
+  assert.equal((await post('/v1/session/rename', { ...identities[1], nickname: '秦王' })).status, 200)
+  assert.equal((await post(path, body)).status, 401)
+  assert.equal((await post(path, body, observer)).status, 401)
+  const stdout = makeOutput(), stderr = makeOutput()
+  const transfer = () => runCli(['nickname', 'transfer', nickname, holder, recipient], { env: cliEnv, stdout, stderr })
+  assert.equal(await transfer(), 0, stderr.value)
+  assert.deepEqual(JSON.parse(stdout.value), { ...body, releasedNickname: '秦王' })
+  stdout.reset()
+  assert.equal(await transfer(), 1)
+  assert.equal(stdout.value, '')
+  assert.match(stderr.value, /nickname-holder-changed/)
+  const sent = await post('/v1/message/send', { ...identities[0], requestId: 'ecaa5cbb-48cb-48a8-9a03-c88183d03887', target: nickname, body: 'ready' })
+  assert.equal(sent.status, 202)
+  assert.equal(sent.body.deliveries[0].recipientAddress, sessions[1].address)
+  assert.equal(await runCli(['message', sent.body.messageId], { env: cliEnv, stdout, stderr }), 0)
+  assert.match(stdout.value, /Resolution: nickname/)
 })
 
 test('CLI refuses a missing admin token without touching the router adapter token', async t => {

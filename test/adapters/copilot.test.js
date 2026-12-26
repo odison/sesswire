@@ -69,16 +69,21 @@ async function waitFor(check, message) {
   assert.fail(message)
 }
 
-test('Copilot uses the CLI identity for all seven tools and requires explicit membership', async t => {
+test('Copilot uses the CLI identity for all nine tools and requires explicit membership', async t => {
   const { connect, peer, env } = await fixture(t)
   await assert.rejects(connect({ sessionId: '' }), /session ID/)
   await assert.rejects(connect({ env: { ...env, SESSWIRE_URL: 'https://example.com:8080' } }), /SESSWIRE_URL/)
   const a = await connect()
-  assert.deepEqual([...a.tools.keys()].sort(), ['directory', 'identity', 'join', 'leave', 'reply', 'send', 'status'].map(key => 'sesswire_' + key))
+  assert.deepEqual([...a.tools.keys()].sort(), ['directory', 'identity', 'join', 'leave', 'rename', 'reply', 'send', 'status', 'transfer_nickname'].map(key => 'sesswire_' + key))
   assert.deepEqual(a.tools.get('sesswire_reply').parameters.required, ['message_id', 'body'])
   assert.equal(a.current().joined, false)
   const { shortcode } = a.current()
-  assert.deepEqual(await a.call('identity'), { shortcode, joined: false, online: true })
+  assert.deepEqual(await a.call('identity'), { shortcode, joined: false, online: true, nickname: null })
+  assert.equal((await a.call('rename', { nickname: '始皇' })).nickname, '始皇')
+  assert.equal((await a.call('identity')).nickname, '始皇')
+  assert.equal((await a.invoke('transfer_nickname', { recipient: peer.shortcode, holder: shortcode })).resultType, 'failure')
+  assert.equal((await a.call('transfer_nickname', { recipient: peer.shortcode })).nickname, '始皇')
+  assert.equal((await a.call('identity')).nickname, null)
   for (const invocation of [{}, { sessionId: randomUUID() }]) {
     assert.equal((await a.invoke('join', {}, invocation)).resultType, 'failure')
   }

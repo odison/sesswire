@@ -212,6 +212,59 @@ test('Qoder in-process Sesswire tools preserve the session identity for send and
 })
 
 
+test('Qoder nickname tools work before joining and identity reflects transfers without waiting for a heartbeat', async t => {
+  const f = await fixture(t)
+  const harness = createSdkHarness('qoder-nicknames')
+  const session = createQoderSdkSession({ env: envFor(f.url), sdk: harness.sdk, heartbeatIntervalMs: 60_000 })
+  const completion = session.run()
+  t.after(async () => { await session.close(); await completion })
+  const ready = await session.ready
+  const peer = f.router.observe({ product: 'codex', namespace: 'local', nativeId: 'peer', runtimeId: 'runtime' })
+  const call = async (name, args = {}) => {
+    const reply = await harness.toolDefinitions.get('sesswire_' + name).handler(args)
+    assert.ok(!reply.isError, reply.content[0].text)
+    return JSON.parse(reply.content[0].text)
+  }
+  assert.equal(ready.nickname, null)
+  const rename = harness.toolDefinitions.get('sesswire_rename')
+  assert.equal(rename.schema.nickname.safeParse(null).success, true)
+  assert.equal(rename.schema.nickname.safeParse(undefined).success, false)
+  assert.match(harness.toolDefinitions.get('sesswire_transfer_nickname').description, /explicit/i)
+  assert.equal((await call('rename', { nickname: '始皇' })).shortcode, ready.shortcode)
+  assert.equal((await call('identity')).nickname, '始皇')
+  assert.equal((await call('rename', { nickname: null })).nickname, null)
+  await call('rename', { nickname: '始皇' })
+  assert.equal((await call('join')).nickname, '始皇')
+  assert.equal((await call('directory')).sessions[0].nickname, '始皇')
+  assert.equal((await call('transfer_nickname', { recipient: peer.shortcode })).holder, ready.shortcode)
+  assert.equal((await call('identity')).nickname, null)
+  f.store.adminTransferNickname({ nickname: '始皇', holder: peer.shortcode, recipient: ready.shortcode })
+  assert.equal((await call('identity')).nickname, '始皇')
+})
+
+test('Qoder distinguishes unknown nickname routes from missing recipients and ordinary 404s', async t => {
+  const f = await fixture(t)
+  const harness = createSdkHarness('qoder-legacy')
+  let error = 'not-found'
+  const session = createQoderSdkSession({ env: envFor(f.url), sdk: harness.sdk,
+    fetchImpl: (url, init) => ['/rename', '/transfer', '/message/send'].some(path => url.endsWith(path))
+      ? Response.json({ error }, { status: 404 }) : fetch(url, init) })
+  const completion = session.run()
+  t.after(async () => { await session.close(); await completion })
+  await session.ready
+  const failure = async (name, args) => {
+    const reply = await harness.toolDefinitions.get('sesswire_' + name).handler(args)
+    assert.equal(reply.isError, true)
+    return reply.content[0].text
+  }
+  const hint = 'router-upgrade-required: 路由器需要升级'
+  assert.equal(await failure('rename', { nickname: null }), hint)
+  assert.equal(await failure('transfer_nickname', { recipient: '@ABCDE' }), hint)
+  assert.equal(await failure('send', { target: '@ABCDE', body: 'test' }), 'not-found')
+  error = 'session-not-found'
+  assert.equal(await failure('transfer_nickname', { recipient: '@ABCDE' }), error)
+})
+
 test('Qoder bounds group receipts and explains UTF-8 message limits', async t => {
   const f = await fixture(t)
   const harness = createSdkHarness('qoder-limits')

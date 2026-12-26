@@ -29,7 +29,7 @@ test('operator snapshot shows all sessions and effective leases without changing
   assert.equal(view.sessions[0].address, a.address)
   assert.equal(view.sessions[0].online, false)
   assert.equal(view.hasMore.sessions, true)
-  assert.deepEqual(Object.keys(view.sessions[0]).sort(), ['address', 'displayName', 'joined', 'lastSeenAt', 'online', 'product', 'projectPath', 'shortcode'])
+  assert.deepEqual(Object.keys(view.sessions[0]).sort(), ['address', 'displayName', 'joined', 'lastSeenAt', 'nickname', 'online', 'product', 'projectPath', 'shortcode'])
   // A display-only expired lease must not mark the stored binding offline.
   advance(-1000)
   assert.equal(store.getSessionByAddress(a.address).bindingId, a.bindingId)
