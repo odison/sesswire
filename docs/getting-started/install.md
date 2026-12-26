@@ -1,5 +1,7 @@
 # Sesswire Windows 安装与启用
 
+在 Mac 上请使用 [macOS 前台运行指南（待实机验证）](../operations/macos.md)。下面的安装脚本和后台启停命令仅适用于 Windows。
+
 在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code、GitHub Copilot CLI 或 Qoder CLI SDK 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
 
 ## 1. 安装并启动
