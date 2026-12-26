@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { addCodex, removeCodex, validateCodex } from './codex.js'
@@ -162,13 +162,12 @@ async function saveProducts(root, pending, before, after) {
 
 // A user can edit unrelated settings after an interrupted uninstall. Re-add
 // only missing keys, using the original registration from the private backup.
-async function restoreRemoved(root, file, text, before, warn) {
+function restoreRemoved(file, text, before, warn) {
   const change = before.changes.find(item => item.product === file.product && item.file === file.name)
-  const current = join(await realpath(root), 'app', 'current')
   for (const index of file.removed) {
     const edit = change.edits[index]
     try {
-      if (file.product === 'codex') text = addCodex(text, current).text
+      if (file.product === 'codex') text = addCodex(text, null, edit.after).text
       else text = addKey(text, edit.keys, edit.after, { replace: edit.before === false }).text
     } catch (error) {
       if (!/conflict/i.test(error.message)) throw error
@@ -261,7 +260,7 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
         warn('Preserved a changed or missing ' + file.product + ' file.')
         continue
       }
-      if (file.removed) text = await restoreRemoved(root, file, current, before, warn)
+      if (file.removed) text = restoreRemoved(file, current, before, warn)
       else {
         const edited = { path: file.path, original: current, text: current }
         undoFile(file.product, edited, { ...file, file: file.name, existed: file.original !== undefined }, warn)

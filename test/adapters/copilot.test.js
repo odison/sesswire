@@ -446,7 +446,7 @@ test('concurrent Copilot sessions route by logical name and reply only to the or
   const { messageId } = await a.call('send', { target: 'project/review', body: '中文 PING' })
   await waitFor(() => delivery(messageId, b.current().address).state === 'accepted', 'missing Copilot enqueue acknowledgement')
   assert.equal(b.inputs.length, 1)
-  assert.equal(b.inputs[0].mode, 'enqueue')
+  assert.equal(b.inputs[0].mode, 'immediate')
   for (const value of [messageId, from.shortcode, '中文 PING', 'sesswire_reply', 'message_id']) assert.ok(b.inputs[0].prompt.includes(value))
   assert.equal(a.inputs.length, 0)
   assert.equal((await a.call('status', { message_id: messageId })).deliveries[0].state, 'accepted')

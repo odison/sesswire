@@ -9,9 +9,10 @@ export async function attachCopilot({ joinSession, ...options }) {
       if (id !== nativeId || session.sessionId !== id) {
         return { outcome: 'failed', evidence: 'copilot-session-changed' }
       }
-      const messageId = await session.send({ prompt, mode: 'enqueue' })
+      // Join a running turn at its next step. Queued input waits for the whole task.
+      const messageId = await session.send({ prompt, mode: 'immediate' })
       return typeof messageId === 'string' && messageId.trim()
-        ? { outcome: 'accepted', evidence: 'copilot-enqueue-acknowledged' }
+        ? { outcome: 'accepted', evidence: 'copilot-send-acknowledged' }
         : { outcome: 'unknown', evidence: 'copilot-missing-message-id' }
     }
   })

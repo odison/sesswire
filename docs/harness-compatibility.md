@@ -19,8 +19,9 @@ Status in this document is current as of December 26, 2026.
 | --- | --- | --- | --- |
 | Codex CLI | MCP adapter plus native queue handoff | Supported | `accepted` proves queue handoff, not model completion. |
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
-| GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI queued the message. Model processing requires separate evidence. |
+| GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
+| OpenCode CLI | TUI and server plugins | Experimental | Explicit join. Shared tabs affect background availability. Installer integration is pending. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -39,13 +40,27 @@ A test result should state which layer was proven:
 
 Only the first two layers can be inferred from a normal `accepted` delivery record. The third and fourth layers require product-specific evidence.
 
+### OpenCode CLI verification
+
+The [adapter design](archive/engineering-history/specs/2026-12-26-opencode-adapter-design.md) covers the local interactive CLI. The server plugin registers all nine shared tools. The TUI plugin maintains a separate binding for each root session opened in this process. Use `sesswire_join` to join explicitly. Closing the window preserves membership. Use `sesswire_leave` to opt out. A child session or a one-shot run cannot create its own binding.
+
+Windows tests with OpenCode 2.5.1, a temporary router and a scripted local model exercised all nine tools, linked replies in both directions, zero delivery attempts while the recipient window was closed, and recovery of the original shortcode on reopen. Run the [isolated acceptance check](../tools/acceptance/opencode/smoke.py) from the repository root with Python, pywinpty, OpenCode CLI and Node.js 24 on PATH. The check loads both plugin entry points in a disposable profile. The installer does not configure these plugins yet.
+
+If a session is still closing, reopening it waits for the previous client to release its binding. Closing the tab again or switching away during that wait cancels the reopen. A competing owner reports `active-runtime-binding`. A transient service inspection timeout keeps existing bindings online. The adapter retries the inspection before submission. A failed check leaves the prompt unsent. A missing receipt after submission yields `unknown` and does not trigger a resend.
+
+Three limits apply.
+
+- Windows that share a tab list can remove each other's background tabs. A visited root stays bound while its tab exists or the window shows that root or one of its child pages. Reopening a shared tab elsewhere does not restore this window's released binding.
+- An accepted message has entered the native queue. After a service restart, an item can remain there until the next prompt. In the tested version a new queued prompt let the older item run first. Reopening the window alone did not wake it within five seconds.
+- Upgrade all peers receiving or forwarding the directory before sharing an OpenCode card. Older nodes can reject the complete directory snapshot, preventing updates for other products as well.
+
 ### GitHub Copilot CLI verification
 
 On December 26, 2026, a Windows integration run used Codex CLI 0.177.4 and GitHub Copilot CLI 1.0.129 with their configured model providers and the installed local router. Codex sent a PING, Copilot replied with a linked PONG, and Codex reported the reply ID. A second request stayed pending with zero attempts while Copilot was offline. After `--resume`, Copilot kept its shortcode and returned a linked review suggestion. A second restart in Windows Terminal left all four messages at one accepted delivery attempt each. This run covered one pair of sessions on one computer.
 
 The following checks passed on Windows with CLI 1.0.129, a temporary profile, an isolated router and scripted local model responses. They do not exercise a hosted model.
 
-- `node tools/probes/native/copilot-smoke.mjs` verifies a busy session queues one PING and returns a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply.
+- `node tools/probes/native/copilot-smoke.mjs` sends a PING during the final model request of a task and checks for a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply. Finally it sends two messages in the middle of a task and checks that the next model request contains each one once, in order.
 - `node tools/probes/native/copilot-idle.mjs` uses Python with `pywinpty` and the English CLI prompts. It checks that an idle session processes an unsolicited PING, replies once and goes offline within two seconds of `/exit` while retaining membership.
 
 The extension uses a dedicated loopback connection to `/v1/session/watch`. If the host stops the extension before it can send an offline request, the router releases the matching binding when the connection closes. If the watch is unavailable, the default lease can take up to 30 seconds to expire. See the [Windows guide](getting-started/install.md#copilot) for launch permissions.

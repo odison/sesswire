@@ -201,9 +201,15 @@ test('a fully escaped maximum body survives send and claim without blocking the 
   const { service, router } = fixture(t)
   const { port } = await listen(service)
   const prompts = []
+  const nativeIds = []
   const client = createSessionClient({ product: 'copilot', pollIntervalMs: 10,
     env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' },
-    enqueue: async (_, prompt) => { prompts.push(prompt); return { outcome: 'accepted', evidence: 'test' } } })
+    enqueue: async (_, prompt, signal, messageId) => {
+      assert.ok(signal instanceof AbortSignal)
+      nativeIds.push(messageId)
+      prompts.push(prompt)
+      return { outcome: 'accepted', evidence: 'test' }
+    } })
   try {
     const { shortcode } = await client.callTool('receiver', 'sesswire_join')
     const sender = router.observe(identity('codex', 'test', 'sender', 'runtime'))
@@ -220,6 +226,7 @@ test('a fully escaped maximum body survives send and claim without blocking the 
     const deadline = Date.now() + 5000
     while (prompts.length < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
     assert.equal(prompts.length, 2)
+    assert.deepEqual(nativeIds, ids)
     for (const [i, id] of ids.entries()) {
       assert.equal(prompts[i], '[Sesswire message ' + id + ' from ' + sender.shortcode + ']\n' + bodies[i] +
         '\n\nTo reply, call sesswire_reply with message_id "' + id + '".')
@@ -234,8 +241,9 @@ test('the adapter can read a 500-session directory and a complete 256-member gro
   const client = createSessionClient({ product: 'codex', pollIntervalMs: 60000, ...metadata,
     env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' } })
   try {
-    const sender = await client.callTool('sender', 'sesswire_join')
-    const codes = [sender.shortcode]
+    // Seed peers before joining. Synchronous SQLite writes can otherwise
+    // block the event loop past the first heartbeat's HTTP deadline.
+    const codes = []
     for (let i = 1; i < 500; i++) {
       const peer = router.observe({ ...identity('copilot', 'test', 'peer-' + i, 'runtime-' + i), ...metadata })
       router.join(peer.address)
@@ -243,6 +251,8 @@ test('the adapter can read a 500-session directory and a complete 256-member gro
       // Synchronous setup must not starve the client's own request deadline.
       if (i % 20 === 0) await new Promise(resolve => setImmediate(resolve))
     }
+    const sender = await client.callTool('sender', 'sesswire_join')
+    codes.unshift(sender.shortcode)
     const directory = await client.callTool('sender', 'sesswire_directory')
     assert.equal(directory.sessions.length, 500)
     assert.ok(directory.sessions.every(s => s.displayName === metadata.displayName && s.projectPath === metadata.projectPath))

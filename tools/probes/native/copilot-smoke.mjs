@@ -26,11 +26,40 @@ const peer = router.observe({ product: 'codex', namespace, nativeId: 'peer', run
 router.join(peer.address)
 
 let step = 0
-let recipient, ping, reply, failure
+let recipient, ping, reply, failure, steered
 const call = (name, args) => ({ tool_calls: [{ index: 0, id: 'call_' + randomUUID(), type: 'function',
   function: { name, arguments: JSON.stringify(args) } }] })
 
+async function accepted(id) {
+  const delivery = () => store.getDelivery(id, recipient.address).delivery
+  for (let i = 0; i < 200 && delivery().state !== 'accepted'; i++) await delay(50)
+  assert.equal(delivery().state, 'accepted', 'Copilot did not accept PING')
+  assert.equal(delivery().attemptCount, 1)
+}
+
+// Two messages arrive mid-task, before another tool call. The next model
+// request in the same task must contain both.
+async function steering({ messages }) {
+  switch (++step) {
+    case 1:
+      steered = []
+      for (const body of ['FIRST ' + marker, 'SECOND ' + marker]) {
+        steered.push(router.send({ senderAddress: peer.address, target: recipient.shortcode, body }))
+      }
+      for (const { id } of steered) await accepted(id)
+      return call('sesswire_identity', {})
+    case 2: {
+      const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content))
+      for (const { id } of steered) assert.equal(users.filter(text => text.includes(id)).length, 1)
+      assert.ok(messages.some(message => message.role === 'tool'))
+      return { content: 'Done' }
+    }
+    default: assert.fail('Unexpected extra model call')
+  }
+}
+
 async function completion({ messages, tools }) {
+  if (steered) return steering({ messages })
   const last = messages.at(-1)
   switch (++step) {
     case 1:
@@ -48,11 +77,8 @@ async function completion({ messages, tools }) {
         recipient = store.getSessionByShortcode(joined.shortcode)
         ping = router.send({ senderAddress: peer.address, target: joined.shortcode, body: 'PING ' + marker })
       }
-      // Keep this turn busy until the router has a native queue acknowledgement.
-      const delivery = () => store.getDelivery(ping.id, recipient.address).delivery
-      for (let i = 0; i < 200 && delivery().state !== 'accepted'; i++) await delay(50)
-      assert.equal(delivery().state, 'accepted', 'Copilot did not accept PING')
-      assert.equal(delivery().attemptCount, 1)
+      // Keep this turn busy until the router has a native send acknowledgement.
+      await accepted(ping.id)
       return { content: 'Ready' }
     }
     case 3:
@@ -139,7 +165,7 @@ try {
   }
   const first = await exchange()
   const session = first.find(event => event.type === 'session.start').data
-  console.log('PASS Copilot CLI', session.copilotVersion, 'busy queued PING, linked PONG and exit', marker)
+  console.log('PASS Copilot CLI', session.copilotVersion, 'PING during the final model request, linked PONG and exit', marker)
   marker = randomUUID()
   ping = router.send({ senderAddress: peer.address, target: recipient.shortcode, body: 'PING ' + marker })
   const pending = store.getDelivery(ping.id, recipient.address).delivery
@@ -147,6 +173,17 @@ try {
   assert.equal(pending.attemptCount, 0)
   await exchange(session.sessionId)
   console.log('PASS immediate --resume, same identity and one offline PING with linked PONG', marker)
+  marker = randomUUID()
+  steered = []
+  step = 0
+  const { stdout } = await launch(session.sessionId)
+  if (failure) throw failure
+  assert.equal(step, 2)
+  const inbound = stdout.trim().split('\n').map(JSON.parse)
+    .filter(event => event.type === 'user.message' && event.data.content.includes(marker))
+  assert.deepEqual(inbound.map(event => event.data.delivery), ['steering', 'steering'])
+  steered.forEach(({ id }, index) => assert.ok(inbound[index].data.content.includes(id)))
+  console.log('PASS two messages joined the running task once each, in order', marker)
 } finally {
   provider.close()
   provider.closeAllConnections()

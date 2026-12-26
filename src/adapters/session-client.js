@@ -450,7 +450,7 @@ export function createSessionClient({
       const interrupted = new Promise(resolve => signal.addEventListener('abort', () => {
         resolve({ outcome: 'unknown', evidence: product + (closed ? '-queue-observation-ended' : '-queue-observation-timeout') })
       }, { once: true }))
-      return await Promise.race([enqueue(nativeId, text, signal), interrupted])
+      return await Promise.race([enqueue(nativeId, text, signal, message.id), interrupted])
     } catch {
       // The native call may have completed even if its acknowledgement was lost.
       return { outcome: 'unknown', evidence: product + '-queue-result-unknown' }

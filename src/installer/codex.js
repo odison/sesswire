@@ -63,11 +63,12 @@ function render({ after, style, eol }) {
   return 'sesswire = { ' + fields.join(', ') + ' }' + (style === 'first' ? ', ' : '')
 }
 
-export function addCodex(text, current) {
+export function addCodex(text, current, after = {
+  command: 'node', args: [join(current, 'src', 'adapters', 'codex-mcp.js')], env_vars: [...envVars]
+}) {
   const { entries, inline } = declarations(text)
   if (entries.length) throw new Error('Codex configuration conflict at ' + key)
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const after = { command: 'node', args: [join(current, 'src', 'adapters', 'codex-mcp.js')], env_vars: [...envVars] }
   const style = inline ? (inline.empty ? 'only' : 'first') : 'section'
   const separator = !inline && text && !text.endsWith('\n') ? eol : ''
   const change = { key, before: null, after, style, eol, separator }
