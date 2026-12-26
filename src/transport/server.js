@@ -115,11 +115,16 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       const isObserver = req.url === '/v1/observe' && observerToken !== undefined
       const isAdmin = req.url?.startsWith('/v1/admin/') && adminToken !== undefined
       const isNetwork = access && req.url.startsWith('/v1/network/')
+      const consoleRoot = observerToken !== undefined && req.method === 'GET' && req.url === '/'
       const asset = observerToken === undefined ? undefined : consoleAssets.get(req.url)
       const browserConsoleSession = isObserver && consoleSessionMatches(req.headers.cookie)
       const sameOrigin = 'http://' + expectedHost
       if (isNetwork ? req.headers.origin !== sameOrigin :
-          req.headers.origin !== undefined && ((!isObserver && !asset) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
+          req.headers.origin !== undefined && ((!isObserver && !asset && !consoleRoot) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
+      if (consoleRoot) {
+        res.writeHead(302, { ...browserHeaders, location: '/console/' })
+        return res.end()
+      }
       if (asset && req.method === 'GET') {
         const [filename, contentType] = asset
         const data = await readFile(new URL('../console/' + filename, import.meta.url))

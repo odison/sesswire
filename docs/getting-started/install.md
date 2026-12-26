@@ -27,7 +27,9 @@ npm run status
 npm run open-console
 ```
 
-默认控制台是 `http://127.0.0.1:43129/console/`。在这个地址打开时，浏览器会自动取得 30 分钟的只读会话。若浏览器限制 Cookie，可在页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token`。请保留 `127.0.0.1` 和实际端口；改用 `localhost` 或其他主机名可能收到 `403 local-origin-required`。
+默认控制台是 `http://127.0.0.1:43129/console/`。浏览器直接打开 `http://127.0.0.1:43129/` 也会跳转到这里。如果旧版服务在根路径返回 `{"error":"unauthorized"}`，请直接打开带 `/console/` 的完整地址。
+
+打开控制台时，浏览器会自动取得 30 分钟的只读会话。若浏览器限制 Cookie，可在页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token`。请保留 `127.0.0.1` 和实际端口，改用 `localhost` 或其他主机名可能收到 `403 local-origin-required`。
 
 首次启动时会话列表为空是正常的。查看控制台和 CLI 不会让任何会话加入 Sesswire。
 

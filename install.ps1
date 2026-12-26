@@ -72,7 +72,8 @@ try {
   Write-Host ''
   Write-Host 'Sesswire is installed and running.'
   Write-Host "Router: $url"
-  Write-Host 'Console: npm run open-console'
+  Write-Host "Web console: $url/console/ (npm run open-console)"
+  Write-Host 'Terminal status: npm run status'
   Write-Host 'Codex and Claude inherit SESSWIRE_URL, SESSWIRE_TOKEN, and SESSWIRE_NAMESPACE from new terminals.'
   if (-not $Startup) { Write-Host 'To start automatically at Windows logon, run: .\install.ps1 -Startup' }
 } finally {

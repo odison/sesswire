@@ -69,6 +69,31 @@ test('observation API accepts a stable message history cursor', async t => {
   assert.equal(view.hasMore.messages, false)
   assert.equal((await observe({ sessionLimit: 10, messageLimit: 2, messageId: null, beforeMessageId: 'bad' })).status, 400)
 })
+
+test('opening the local router root redirects to the console without issuing credentials', async t => {
+  const { endpoint } = await fixture(t)
+  for (const headers of [{}, { origin: endpoint }]) {
+    const res = await fetch(endpoint, { headers, redirect: 'manual' })
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.get('location'), '/console/')
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    assert.equal(res.headers.get('set-cookie'), null)
+  }
+  const page = await fetch(endpoint)
+  assert.equal(page.url, endpoint + '/console/')
+  assert.equal(page.status, 200)
+  assert.match(page.headers.get('set-cookie'), /^sesswire_console=[^;]+; HttpOnly;/)
+})
+
+test('the console shortcut only handles an exact local GET and leaves API authentication intact', async t => {
+  const { endpoint } = await fixture(t)
+  const getStatus = async (path, options = {}) => (await fetch(endpoint + path, { ...options, redirect: 'manual' })).status
+  assert.equal(await getStatus('/', { headers: { origin: 'https://example.invalid' } }), 403)
+  assert.equal(await getStatus('/', { method: 'POST' }), 401)
+  assert.equal(await getStatus('/?extra=1'), 401)
+  assert.equal(await getStatus('/v1/observe'), 401)
+})
+
 test('console serves only fixed assets with no credentials and restrictive browser headers', async t => {
   const { endpoint } = await fixture(t)
   const res = await fetch(endpoint + '/console/')

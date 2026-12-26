@@ -80,6 +80,8 @@ test('authenticated loopback API joins, durably accepts exact shortcode sends, a
 test('unauthorized or malformed requests do not observe sessions or mutate data', async t => {
   const { service, store } = fixture(t)
   await listen(service)
+  const root = await fetch(`http://127.0.0.1:${service.address().port}/`, { redirect: 'manual' })
+  assert.equal(root.status, 401, 'no console redirect when observation is disabled')
   const a = identity('codex', 'space', 'thread-a', 'runtime-a')
   assert.equal((await call(service, 'POST', '/v1/session/observe', a, { tokenValue: 'wrong' })).status, 401)
   assert.equal((await call(service, 'POST', '/v1/session/observe', { ...a, extra: 'no' })).status, 400)
