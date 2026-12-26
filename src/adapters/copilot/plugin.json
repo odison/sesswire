@@ -1,0 +1,6 @@
+{
+  "name": "sesswire",
+  "version": "0.1.0",
+  "description": "Send and receive Sesswire messages in this GitHub Copilot CLI session.",
+  "extensions": ["./extensions"]
+}

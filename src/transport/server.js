@@ -74,6 +74,7 @@ export function createRouterServer({ router, store, token, observerToken, adminT
   if (observerToken !== undefined && !UUID.test(store.nodeId ?? '')) throw new TypeError('A node ID is required for observation')
   const access = network && adminToken && networkAccess(network)
   const dispatcher = new Dispatcher({ store })
+  const bindingWatches = new Map()
   // A browser that opens the loopback console receives a short-lived,
   // HttpOnly session cookie. This keeps the console convenient without
   // putting the bearer token in the address bar or asking the user to paste it.
@@ -199,14 +200,33 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         return finish(200, { session })
       }
 
-      if (path === '/v1/session/offline') {
+      if (path === '/v1/session/offline' || path === '/v1/session/watch') {
         requireKeys([...identityKeys, 'bindingId', 'generation'])
         checkIdentity()
         if (!UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-binding')
         const session = store.getSessionByNative(identity.product, identity.namespace, identity.nativeId)
-        if (!session || session.runtimeId !== identity.runtimeId || session.bindingId !== body.bindingId || session.generation !== body.generation ||
-            !store.setOffline(session.address, body.bindingId, body.generation)) throw new HttpError(409, 'stale-runtime-binding')
-        return finish(200, { offline: true })
+        if (!session?.online || session.runtimeId !== identity.runtimeId || session.bindingId !== body.bindingId ||
+            session.generation !== body.generation) throw new HttpError(409, 'stale-runtime-binding')
+        const { address, bindingId, generation } = session
+        if (path === '/v1/session/offline') {
+          if (!store.setOffline(address, bindingId, generation)) throw new HttpError(409, 'stale-runtime-binding')
+          bindingWatches.get(bindingId)?.end()
+          return finish(200, { offline: true })
+        }
+        // Hosts can terminate an adapter before it can post offline. A dedicated
+        // loopback connection lets the OS signal exit even in that case.
+        if (bindingWatches.has(bindingId)) throw new HttpError(409, 'binding-already-watched')
+        if (res.destroyed) return
+        bindingWatches.set(bindingId, res)
+        res.once('close', () => {
+          bindingWatches.delete(bindingId)
+          if (stopping || res.writableEnded) return
+          // An expired watch must never disconnect a newer generation.
+          try { store.setOffline(address, bindingId, generation) } catch { /* lease expiry is the fallback */ }
+        })
+        res.setTimeout(60_000)
+        res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store', connection: 'close' })
+        return res.flushHeaders()
       }
 
       if (path === '/v1/session/heartbeat') {
@@ -215,6 +235,9 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         if (!UUID.test(body.bindingId) || !Number.isSafeInteger(body.generation)) throw new HttpError(400, 'invalid-binding')
         const session = store.heartbeatSession({ ...identity, bindingId: body.bindingId, generation: body.generation })
         if (!session) throw new HttpError(409, 'stale-runtime-binding')
+        // Keep the response stream alive only while heartbeats are valid.
+        const watch = bindingWatches.get(session.bindingId)
+        if (watch && !watch.writableEnded && !watch.destroyed) watch.write('\n')
         return finish(200, { session })
       }
 

@@ -2,7 +2,7 @@
 
 Compatibility is tracked by evidence, not by whether a product can start an MCP server. A harness is considered compatible only when Sesswire can identify the right native session, deliver to that existing session, and report the handoff boundary honestly.
 
-Status in this document is current as of December 24, 2026.
+Status in this document is current as of December 26, 2026.
 
 ## Support levels
 
@@ -19,6 +19,7 @@ Status in this document is current as of December 24, 2026.
 | --- | --- | --- | --- |
 | Codex CLI | MCP adapter plus native queue handoff | Supported | `accepted` proves queue handoff, not model completion. |
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
+| GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI queued the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
@@ -37,6 +38,15 @@ A test result should state which layer was proven:
 4. **Agent processed**: the agent produced an explicit reply or other application-level result.
 
 Only the first two layers can be inferred from a normal `accepted` delivery record. The third and fourth layers require product-specific evidence.
+
+### GitHub Copilot CLI verification
+
+The following checks passed on Windows with CLI 1.0.129, a temporary profile, an isolated router and scripted local model responses. They do not exercise a hosted model.
+
+- `node tools/probes/native/copilot-smoke.mjs` verifies a busy session queues one PING and returns a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply.
+- `node tools/probes/native/copilot-idle.mjs` uses Python with `pywinpty` and the English CLI prompts. It checks that an idle session processes an unsolicited PING, replies once and goes offline within two seconds of `/exit` while retaining membership.
+
+The extension uses a dedicated loopback connection to `/v1/session/watch`. If the host stops the extension before it can send an offline request, the router releases the matching binding when the connection closes. If the watch is unavailable, the default lease can take up to 30 seconds to expire. See the [Windows guide](getting-started/install.md#copilot) for launch permissions.
 
 ## Promotion criteria
 

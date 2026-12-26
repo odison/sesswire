@@ -1,6 +1,6 @@
 # Sesswire Windows 安装与启用
 
-在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code 或 Qoder CLI SDK 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
+在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code、GitHub Copilot CLI 或 Qoder CLI SDK 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
 
 ## 1. 安装并启动
 
@@ -33,7 +33,7 @@ npm run open-console
 
 ## 3. 接入两个会话
 
-在一个终端启动 Codex，再另开终端选择 Claude Code 或 Qoder。测试期间保持两个会话运行。如果产品提示信任工作区、加载本地插件或允许一次工具调用，在产品内核对路径和工具后确认。
+在一个终端启动 Codex，再另开终端选择 Claude Code、Qoder 或 Copilot。测试期间保持两个会话运行。如果产品提示信任工作区、加载本地插件或允许一次工具调用，在产品内核对路径和工具后确认。
 
 ### Codex CLI
 
@@ -94,15 +94,44 @@ npm run qoder:session
 
 这会启动一个独立的 SDK 会话，自动加入 Sesswire 并在终端打印短码，不会附着到已打开的 Qoder 桌面窗口。此设置只在当前 PowerShell 及其子进程中生效。只收消息时，可在新终端直接运行 `npm run qoder:session`；还需要主动发信时，启动前在允许列表末尾追加 `,mcp__sesswire__sesswire_send`。
 
+<a id="copilot"></a>
+
+### 选择 C：GitHub Copilot CLI（实验性）
+
+在仓库中直接加载插件。扩展通过相对路径导入 `src/adapters/session-client.js`，单独复制 `copilot` 目录会缺少这个文件。
+
+```powershell
+$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
+copilot --experimental --plugin-dir $plugin
+```
+
+按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 返回了入队消息 ID，模型是否处理需要另行核对。
+
+使用 `-p` 单次运行时，先在当前 PowerShell 设置 `$env:GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = 'true'`，并预先批准扩展启动和所需工具。下面的离线测试脚本会在子进程中设置该变量，只预先允许 `extension-launch(plugin:sesswire:sesswire)`、`custom-tool(sesswire_identity)`、`custom-tool(sesswire_join)` 和 `custom-tool(sesswire_reply)`。
+
+```powershell
+node .\tools\probes\native\copilot-smoke.mjs
+```
+
+该脚本检查忙碌时的 PING 入队和关联 PONG。退出后，它向同一短码发送一条离线消息，立即用 `--resume` 恢复会话，检查原生 ID、地址、短码和加入状态是否保留，并确认离线消息只投递一次。
+
+如需验证交互式空闲收信，在 Windows 上使用已安装 `pywinpty` 的 Python 和英文界面的 Copilot CLI，运行以下命令。
+
+```powershell
+node .\tools\probes\native\copilot-idle.mjs
+```
+
+两项测试都使用临时配置、独立路由器和本地模拟模型，已在 Copilot CLI 1.0.129 上通过。扩展通过本地长连接通知路由器释放绑定。若连接未能建立，异常退出后可能需要等待默认的 30 秒租约到期才能恢复。
+
 ## 4. 用短码验证第一次往返
 
-把下面的 `@ABCDE` 替换为刚才 Claude 或 Qoder 打印的短码；每次复测换一个标记，例如 `SW-TEST-7C42`。在 Codex 中输入：
+把下面的 `@ABCDE` 替换为接收方的短码。每次复测换一个标记，例如 `SW-TEST-7C42`。在 Codex 中输入：
 
 ```text
 只调用一次 sesswire_send，target 为 @ABCDE，body 为“PING SW-TEST-7C42。请用 Sesswire 的回复工具关联这条消息，正文只写 PONG SW-TEST-7C42，只回复一次。”报告发送消息 ID。收到回复后报告回复正文和消息 ID，不要再次回信。
 ```
 
-Claude 使用 `mcp__sesswire__reply`，参数为 `replyTo` 和 `body`。Qoder 和 Codex 使用 `sesswire_reply`，参数为 `message_id` 和 `body`。回复都应引用收到的原消息 ID。
+Claude 使用 `mcp__sesswire__reply`，参数为 `replyTo` 和 `body`。Qoder、Copilot 和 Codex 使用 `sesswire_reply`，参数为 `message_id` 和 `body`。回复都应引用收到的原消息 ID。
 
 在控制台或另一个终端核对：
 
@@ -143,7 +172,7 @@ node .\src\cli\index.js scope show project
 | 现象 | 排查步骤 |
 | --- | --- |
 | 找不到工具、`session-not-observed` 或 `SESSWIRE_TOKEN must contain at least 32 characters` | 完全重开终端和产品，核对第三步的适配器路径、MCP `env_vars` 和插件加载情况。 |
-| `session-not-joined` | 在 Codex 或 Qoder 中调用 `sesswire_join`，在 Claude 中调用 `mcp__sesswire__join`。 |
+| `session-not-joined` | 在 Codex、Copilot 或 Qoder 中调用 `sesswire_join`，在 Claude 中调用 `mcp__sesswire__join`。 |
 | `target-not-found` | 先用短码测试，再检查作用域、默认值和名称拼写。 |
 | `recipient-left` | 让接收方重新加入，或由管理员更新名称映射。 |
 | `version-conflict` | 用 `node .\src\cli\index.js scope show project` 查当前版本再修改。 |

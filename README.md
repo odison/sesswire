@@ -36,6 +36,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | --- | --- | --- |
 | Codex CLI | Supported | MCP tools and the native `queue` command |
 | Claude Code | Supported | Local plugin and hooks. Claude controls when the message appears. |
+| GitHub Copilot CLI | Experimental | A local extension queues messages in the current CLI session. |
 | Qoder CLI | Experimental | Starts a separate SDK session, independent of any open desktop window. |
 | CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
 
@@ -93,6 +94,18 @@ claude --plugin-dir $plugin
 ```
 
 <details>
+<summary>Use GitHub Copilot CLI instead of Claude Code (experimental)</summary>
+
+Load the plugin from this checkout and approve the extension launch. Keep the session open to receive messages. See the [Windows guide](docs/getting-started/install.md#copilot) for prompt mode and the offline test.
+
+```powershell
+$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
+copilot --experimental --plugin-dir $plugin
+```
+
+</details>
+
+<details>
 <summary>Use Qoder CLI instead of Claude Code (experimental)</summary>
 
 With Qoder CLI installed and signed in, start a separate SDK session. It joins automatically and prints its short code. This example pre-approves only the Sesswire reply tool in this terminal.
@@ -112,10 +125,10 @@ Use the prompts below and keep both sessions open. If you chose Qoder, only run 
 
 | Session | Prompt |
 | --- | --- |
-| Codex | Call `sesswire_join` and give me this session's short code. |
+| Codex or Copilot | Call `sesswire_join` and give me this session's short code. |
 | Claude | Call `mcp__sesswire__join` and give me this session's short code. |
 
-To find joined sessions later, use `sesswire_directory` in Codex or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
+To find joined sessions later, use `sesswire_directory` in Codex or Copilot, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
 
 ### 4. Send a message and verify the reply
 

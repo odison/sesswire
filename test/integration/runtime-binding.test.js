@@ -73,3 +73,29 @@ test('runtime leases expire, allow one new binding, and fence stale disconnects'
   assert.equal(current.runtimeId, 'runtime-new')
   assert.equal(current.online, true)
 })
+
+test('a disconnect watch can only release its own authenticated binding and generation', async t => {
+  let now = Date.now()
+  const store = new Store(':memory:', { now: () => now, leaseMs: 1000 })
+  const router = new Router(store)
+  const service = createRouterServer({ router, store, token })
+  const { port } = await service.listen(0)
+  t.after(async () => { await service.close(); store.close() })
+  const original = router.observe(identity('first'))
+  const watch = (data, bearer = token) => fetch(`http://127.0.0.1:${port}/v1/session/watch`, {
+    method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+    body: JSON.stringify(data), signal: AbortSignal.timeout(5000)
+  })
+  const binding = { ...identity('first'), bindingId: original.bindingId, generation: original.generation }
+  assert.equal((await watch(binding, 'invalid')).status, 401)
+  assert.equal((await watch({ ...binding, runtimeId: 'another' })).status, 409)
+  assert.equal((await watch({ ...binding, generation: original.generation + 1 })).status, 409)
+  const watched = await watch(binding)
+  assert.equal(watched.status, 200)
+  assert.equal(store.getSessionByAddress(original.address).online, true)
+  now += 1001
+  const next = router.observe(identity('next'))
+  await watched.body.cancel()
+  await request(service, '/v1/health', {})
+  assert.deepEqual(store.getSessionByAddress(original.address), next)
+})

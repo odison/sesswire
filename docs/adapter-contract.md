@@ -65,9 +65,9 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 ## Tool surface
 
-Codex CLI and the Qoder SDK use the same seven tool names. Claude Code registers six tools: its join result includes the session identity. Use the spelling and argument names for the receiving product when replying.
+Codex CLI, GitHub Copilot CLI and the Qoder SDK use the same seven tool names. Claude Code registers six tools and returns the session identity on join. Use the spelling and argument names for the receiving product when replying.
 
-| Operation | Codex CLI / Qoder SDK | Claude Code |
+| Operation | Codex CLI / Copilot CLI / Qoder SDK | Claude Code |
 | --- | --- | --- |
 | Inspect identity | `sesswire_identity` | Returned by join |
 | Join | `sesswire_join` | `mcp__sesswire__join` |
@@ -77,12 +77,13 @@ Codex CLI and the Qoder SDK use the same seven tool names. Claude Code registers
 | Reply | `sesswire_reply(message_id, body)` | `mcp__sesswire__reply(replyTo, body)` |
 | Check status | `sesswire_status(message_id)` | `mcp__sesswire__status(messageId)` |
 
-Identity and join report `shortcode`, `joined` and `online`. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. The Qoder session launcher joins automatically; allow its reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
+Identity and join report `shortcode` and `joined`. Identity also reports `online`. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. The Qoder session launcher joins automatically. Allow its reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
 
 ## Current adapter mappings
 
 - **Codex CLI** uses an MCP server and a native queue handoff. The adapter obtains the native thread identity from MCP metadata and reports the queue observation result.
 - **Claude Code** uses the local plugin and hook integration. It registers Sesswire tools in the Claude session and uses the product session identity at the hook boundary.
+- **GitHub Copilot CLI** uses a local extension. It checks each tool invocation against the session ID returned by `joinSession`. New sessions must call `sesswire_join`. A nonempty message ID from `session.send({ prompt, mode: 'enqueue' })` confirms queue acceptance only. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
 - **Qoder CLI** uses the Qoder Agent SDK and an input queue. The current implementation launches a separate SDK session; it is not an adapter for an already-open Qoder desktop window.
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 

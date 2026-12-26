@@ -55,7 +55,7 @@ test('sharing names are normalized and unique; unshare removes publication', asy
 
 test('applies complete snapshots, ignores old versions, accepts empty snapshots and hides revoked peers', async t => {
   const { local, remote, peer, localPeer } = await fixture(t)
-  const card = session()
+  const card = session({ product: 'copilot' })
   remote.share(card.address, true)
   const snapshot = remote.publish(localPeer, [card])
   assert.deepEqual(local.apply(peer, snapshot, 10_000), { applied: true, version: 1 })
@@ -63,6 +63,7 @@ test('applies complete snapshots, ignores old versions, accepts empty snapshots 
   assert.equal(seen.length, 1)
   assert.equal(seen[0].homeNodeId, peer.nodeId)
   assert.equal(seen[0].node, peer.alias)
+  assert.equal(seen[0].product, 'copilot')
   assert.equal(seen[0].reachable, true)
   assert.equal(seen[0].online, true)
   assert.deepEqual(local.apply(peer, snapshot, 20_000), { applied: false, version: 1 })

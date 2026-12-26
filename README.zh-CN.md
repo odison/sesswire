@@ -35,6 +35,7 @@
 | --- | --- | --- |
 | Codex CLI | 正式支持 | MCP 工具和原生 `queue` 命令 |
 | Claude Code | 正式支持 | 本地插件和 Hook，消息何时显示由 Claude 决定 |
+| GitHub Copilot CLI | 实验性 | 本地扩展将消息放入当前 CLI 会话的队列 |
 | Qoder CLI | 实验性 | 新建独立的 SDK 会话，不附着到已打开的桌面窗口 |
 | CodeBuddy | 探针阶段 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器 |
 
@@ -92,6 +93,18 @@ claude --plugin-dir $plugin
 ```
 
 <details>
+<summary>也可选择 GitHub Copilot CLI 作为接收方（实验性）</summary>
+
+从仓库直接加载插件，按提示批准扩展启动。保持会话打开以接收消息。命令行单次运行模式和离线测试见[安装指南](docs/getting-started/install.md#copilot)。
+
+```powershell
+$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
+copilot --experimental --plugin-dir $plugin
+```
+
+</details>
+
+<details>
 <summary>也可选择 Qoder CLI 作为接收方（实验性）</summary>
 
 安装并登录 Qoder CLI 后，启动独立的 SDK 会话。它会自动加入并打印短码。示例仅在当前终端预先允许 Sesswire 回复工具。
@@ -111,10 +124,10 @@ npm run qoder:session
 
 | 会话 | 提示 |
 | --- | --- |
-| Codex | 调用 `sesswire_join`，告诉我本会话的短码。 |
+| Codex 或 Copilot | 调用 `sesswire_join`，告诉我本会话的短码。 |
 | Claude | 调用 `mcp__sesswire__join`，告诉我本会话的短码。 |
 
-以后需要查找已加入的会话时，在 Codex 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
+以后需要查找已加入的会话时，在 Codex 或 Copilot 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
 
 ### 4. 发出消息并验证回复
 
