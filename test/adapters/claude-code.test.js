@@ -39,22 +39,33 @@ function host() {
   let holdSubmit = false
   let releaseSubmit
   const base = 'http://127.0.0.1:14567'
+  const env = { LOCALAPPDATA: 'C:/test', SESSWIRE_URL: base, SESSWIRE_TOKEN: 'x'.repeat(40), SESSWIRE_NAMESPACE: 'claude-main' }
+  const files = new Map()
+  const reads = []
+  const warnings = []
+  let now = 0
   register((name, matcher, handler) => {
     if (name === 'tool.call') hooks.set(matcher.tool, handler)
     else hooks.set(name, matcher)
   })
   const $ = {
-    session: { id: async () => currentId },
-    env: { get: async name => ({ SESSWIRE_URL: base, SESSWIRE_TOKEN: 'x'.repeat(40), SESSWIRE_NAMESPACE: 'claude-main' })[name] },
+    session: { id: async () => currentId, info: async () => ({ platform: 'windows' }) },
+    env: { get: async name => env[name] ?? null },
+    ui: { toast: async text => warnings.push(text) },
+    fs: { read: async path => {
+      reads.push(path)
+      if (!files.has(path)) throw new Error('file not found')
+      return files.get(path)
+    }, exists: async path => files.has(path) },
     tool: { register: async item => { registered.push(item) } },
-    clock: { every: (ms, fn) => { assert.ok([1000, 5000].includes(ms)); timers.set(ms, fn); if (ms === 1000) host.tick = fn; if (ms === 5000) host.heartbeat = fn; return { cancel() { timers.delete(ms) } } } },
+    clock: { now: async () => now, every: (ms, fn) => { assert.ok([1000, 5000].includes(ms)); timers.set(ms, fn); if (ms === 1000) host.tick = fn; if (ms === 5000) host.heartbeat = fn; return { cancel() { timers.delete(ms) } } } },
     http: { fetch: async (url, init) => {
       assert.ok(init.timeoutMs > 0 && init.timeoutMs <= 2000)
       assert.equal(init.redirect, 'manual')
       assert.equal(init.headers.authorization, 'Bearer ' + 'x'.repeat(40))
-      const path = url.slice(base.length)
+      const path = new URL(url).pathname
       const payload = JSON.parse(init.body)
-      calls.push({ path, payload })
+      calls.push({ path, payload, url })
       if (unavailable) throw new Error('router-unavailable')
       const barrier = barriers.find(item => !item.used && item.path === path)
       if (barrier) { barrier.used = true; barrier.arrive(); await barrier.wait }
@@ -79,9 +90,14 @@ function host() {
         session.online = false
         return ok({ offline: true })
       }
-      if (path === '/v1/session/join') { session.joined = true; return ok({ session }) }
+      if (path === '/v1/session/join') {
+        if (payload.automatic && host.legacy) return fail(400, 'invalid-fields')
+        if (!payload.automatic || !session.left) { session.joined = true; session.left = false }
+        return ok({ session })
+      }
       if (path === '/v1/session/leave') {
         session.joined = false
+        session.left = true
         for (const claimed of claims.values()) {
           if (claimed.message.recipientAddress === session.address && !starts.has(claimed.attempt.id)) cancelled.add(claimed.attempt.id)
         }
@@ -130,6 +146,12 @@ function host() {
     } }
   }
   host.setId = value => { currentId = value }
+  host.legacy = false
+  host.env = env
+  host.files = files
+  host.reads = reads
+  host.warnings = warnings
+  host.advance = ms => { now += ms }
   host.push = value => pollQueue.push(value)
   host.results = results
   host.calls = calls
@@ -173,12 +195,147 @@ function host() {
   host.hasTimer = ms => timers.has(ms)
   host.$ = $
   host.call = async (name, args = {}) => hooks.get('mcp__sesswire__' + name)($, args)
-  host.start = async () => hooks.get('session.start')($, {}, async value => value)
+  host.start = async (event = {}) => hooks.get('session.start')($, event, async value => value)
   host.end = async (sessionId = ids.a, reason = 'exit') => hooks.get('session.end')($, { sessionId, reason }, async value => value)
   function ok(value) { return { ok: true, status: 200, text: JSON.stringify(value) } }
   function fail(status, error) { return { ok: false, status, text: JSON.stringify({ error }) } }
   return host
 }
+
+const interactive = { isInteractive: true, surface: 'terminal' }
+const enabled = JSON.stringify({ version: 1, products: { claude: { autoJoin: true } }, changes: [] })
+const settle = () => new Promise(resolve => setImmediate(resolve))
+function installed() {
+  const fake = host()
+  fake.files.set('C:/test/Sesswire/integrations.json', enabled)
+  return fake
+}
+
+test('Claude starts receiving before first input, shares the main identity and honors leave across reconnect and clear', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.pollCount(), 1)
+  assert.equal(fake.calls.find(call => call.path === '/v1/session/join').payload.automatic, true)
+  assert.deepEqual(fake.reads, ['C:/test/Sesswire/integrations.json'])
+  assert.ok((await fake.call('sessions', { agentId: ids.b })).result)
+  assert.deepEqual([...fake.sessions.keys()], [ids.a])
+  assert.equal(JSON.parse((await fake.call('leave')).result).left, true)
+  fake.sessions.get(ids.a).online = false
+  fake.tick()
+  await settle()
+  fake.tick()
+  await settle()
+  assert.equal(fake.sessions.get(ids.a).online, true)
+  assert.equal(fake.sessions.get(ids.a).joined, false)
+  await fake.end(ids.a, 'clear')
+  fake.setId(ids.b)
+  fake.tick()
+  await settle()
+  assert.equal(fake.sessions.get(ids.b).joined, true)
+  assert.deepEqual(fake.calls.filter(call => call.path === '/v1/session/join').map(call => call.payload.nativeId), [ids.a, ids.b])
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+})
+
+test('Claude requires an interactive main session and a valid v1 boolean opt-in', async () => {
+  for (const event of [{}, { isInteractive: false }, { ...interactive, agentId: 'child' }]) {
+    const fake = installed()
+    await fake.start(event)
+    if (fake.hasTimer(1000)) fake.tick()
+    await settle()
+    assert.equal(fake.calls.some(call => call.path === '/v1/session/join'), false)
+  }
+  for (const value of [undefined, '{', enabled.replace('1', '2'), enabled.replace('true', '"true"'), enabled.replace('claude', 'codex')]) {
+    const fake = host()
+    if (value !== undefined) fake.files.set('C:/test/Sesswire/integrations.json', value)
+    await fake.start(interactive)
+    await settle()
+    assert.equal(fake.sessions.get(ids.a)?.joined, false)
+    assert.equal(fake.calls.some(call => call.path === '/v1/session/join'), false)
+  }
+})
+
+test('Claude reads only the local token and install preference when env is absent, and retries a missing token', async () => {
+  const fake = host()
+  fake.env.LOCALAPPDATA = fake.env.SESSWIRE_URL = fake.env.SESSWIRE_NAMESPACE = fake.env.SESSWIRE_TOKEN = null
+  fake.env.HOME = '/home/example'
+  fake.$.session.info = async () => ({ platform: 'macos' })
+  const root = '/home/example/Library/Application Support/Sesswire/'
+  fake.files.set(root + 'integrations.json', enabled)
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.registered.length, 8)
+  assert.deepEqual(fake.reads, [root + 'integrations.json', root + 'router.token'])
+  assert.equal(fake.calls.length, 0)
+  fake.files.set(root + 'router.token', 'x'.repeat(40) + '\n')
+  fake.advance(1000)
+  fake.tick()
+  await settle()
+  assert.equal(fake.calls[0].url, 'http://127.0.0.1:43129/v1/session/observe') // simulated host, no network
+  assert.equal(fake.sessions.get(ids.a).namespace, 'local')
+  assert.equal(fake.sessions.get(ids.a).joined, true)
+  const bad = installed()
+  bad.env.SESSWIRE_URL = 'https://example.invalid'
+  await bad.start(interactive)
+  await settle()
+  assert.equal(bad.calls.length, 0)
+})
+
+test('Claude stops automatic join on legacy invalid-fields and warns once without sending a prompt', async () => {
+  const fake = installed()
+  fake.legacy = true
+  await fake.start(interactive)
+  await settle()
+  fake.tick()
+  await settle()
+  assert.deepEqual(fake.calls.filter(call => call.path === '/v1/session/join').map(call => call.payload.automatic), [true])
+  assert.equal(fake.sessions.get(ids.a).joined, false)
+  assert.equal(fake.warnings.length, 1)
+  assert.match(fake.warnings[0], /router-upgrade-required/)
+  assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
+  assert.equal(JSON.parse((await fake.call('join')).result).joined, true)
+})
+
+test('Claude starts without a router, backs off without blocking tools, and retries within 30 seconds', async () => {
+  const fake = installed()
+  fake.setUnavailable(true)
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.calls.length, 1)
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000]) {
+    const calls = fake.calls.length
+    fake.advance(delay * 0.8)
+    fake.tick()
+    fake.heartbeat()
+    await settle()
+    assert.match((await fake.call('join')).deny, /router-unavailable/)
+    assert.equal(fake.calls.length, calls)
+    fake.advance(delay * 0.2)
+    fake.tick()
+    await settle()
+    assert.equal(fake.calls.length, calls + 1)
+  }
+  fake.setUnavailable(false)
+  fake.advance(30000)
+  fake.tick()
+  await settle()
+  assert.equal(fake.sessions.get(ids.a).joined, true)
+  assert.equal(fake.pollCount(), 1)
+})
+
+test('Claude never claims after a delayed auto-join response races explicit leave', async () => {
+  const fake = installed()
+  const blocked = fake.responseBarrier('/v1/session/join')
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.sessions.get(ids.a)?.joined, true)
+  await blocked.arrived
+  await fake.call('leave')
+  blocked.release()
+  await settle()
+  assert.equal(fake.pollCount(), 0)
+  assert.equal(fake.sessions.get(ids.a).joined, false)
+})
 
 test('tools derive sender from current native identity and keep /clear identity unjoined', async t => {
   const fake = host()
@@ -579,6 +736,7 @@ test('router outage beyond the lease reconnects the live native identity and pre
   await sleep(20)
   fake.sessions.get(ids.a).online = false
   fake.setUnavailable(false)
+  fake.advance(1000)
   fake.tick()
   await sleep(20)
   fake.tick()
@@ -845,6 +1003,13 @@ test('a live native identity waits for an active replacement and reconnects afte
   assert.equal(fake.pollCount(), polls, 'recovery must wait while another runtime owns the native binding')
   assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
   replacement.online = false
+  const attempts = fake.calls.length
+  fake.advance(20_000)
+  fake.tick()
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.calls.length, attempts, 'a conflicting runtime needs a low-frequency retry')
+  fake.advance(30_000)
   fake.push({
     attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId: replacement.bindingId, generation: replacement.generation + 1 },
     message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: target, recipientAddress: original.address, body: 'recover the current native session', replyTo: null }
@@ -976,6 +1141,18 @@ test('heartbeat is independent of a pending prompt and cannot reacquire after en
   fake.heartbeat()
   await waitFor(() => fake.calls.filter(call => call.path === '/v1/session/heartbeat').length > heartbeats, 'heartbeat did not run while prompt was pending')
   assert.equal(fake.calls.filter(call => call.path === '/v1/session/observe').length, observations, 'heartbeat must not observe or reacquire')
+  fake.setUnavailable(true)
+  fake.heartbeat()
+  await settle()
+  const stalled = fake.calls.length
+  fake.setUnavailable(false)
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.calls.length, stalled, 'heartbeat should respect the network retry window')
+  fake.advance(5000)
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.calls.length, stalled + 1, 'the native prompt must not block heartbeat recovery')
   const blocked = fake.barrier('/v1/session/heartbeat')
   fake.heartbeat()
   await blocked.arrived

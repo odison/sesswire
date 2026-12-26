@@ -109,7 +109,7 @@ copilot --experimental --plugin-dir $plugin
 <details>
 <summary>也可选择 Qoder CLI 作为接收方（实验性）</summary>
 
-安装并登录 Qoder CLI 后，启动独立的 SDK 会话。它会自动加入并打印短码。示例仅在当前终端预先允许 Sesswire 回复工具。
+安装并登录 Qoder CLI 后，确认已为 Qoder 开启[自动加入](docs/operations/windows.md#会话自动加入与退出)，再启动独立的 SDK 会话。启动时的 READY 请求可能消耗一次模型调用。示例仅在当前终端预先允许 Sesswire 回复工具。
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
@@ -122,7 +122,7 @@ npm run qoder:session
 
 ### 3. 让会话加入 Sesswire
 
-按下表输入提示，拿到短码后保持会话打开。如果接收方是 Qoder，只需在 Codex 中输入提示，Qoder 会自动加入。
+已开启自动加入的交互式 Claude Code 和 Copilot 扩展可直接收信。手动加载且未配置时，按下表加入。Codex 仍需手动加入。如果接收方是 Qoder，确认终端显示 `joined as` 和短码，再从 Codex 发送。保持两个会话打开。
 
 | 会话 | 提示 |
 | --- | --- |
@@ -186,7 +186,7 @@ npm run qoder:session
 ## 设计原则
 
 - **处理时机由 Agent 决定。** Sesswire 负责传递消息。是否打断工作、如何安排优先级、是否回复，都交给接收产品和 Agent。
-- **身份与在线状态分开。** 使用同一份路由数据库时，只要产品、命名空间和原生会话 ID 相同，重连或 `leave` 后再 `join` 都会沿用原短码。主动退出会取消尚未提交的投递，重新加入后才能继续收发。
+- **身份与在线状态分开。** 使用同一份路由数据库时，只要产品、命名空间和原生会话 ID 相同，重连或 `leave` 后再 `join` 都会沿用原短码。主动退出会取消尚未提交的投递，并阻止自动加入，直到你明确重新加入。关闭窗口会保留加入状态。
 - **一套地址空间，多个独立路由器。** IP 和端口用于连接节点，不是会话身份。短码只在归属节点内唯一；跨节点重名会明确显示冲突，必须用节点限定目标，不会随机选一个。
 - **角色换人只影响新消息。** 如果审查请求还在排队时换了审查人，这条请求仍会发给原来的审查人。
 

@@ -30,6 +30,14 @@ The adapter must bind a Sesswire session to an identity supplied by the harness 
 
 If a product cannot provide a stable or per-call identity, the adapter should remain experimental until it can prove that two concurrent sessions cannot be mixed.
 
+## Starting and reconnecting
+
+After the host supplies a native ID, observe the session in the background. Resume delivery for an existing member even when automatic joining is off. Follow the [membership protocol](protocol.md#membership-and-automatic-joining) for a new session. Only the user can reverse an explicit exit. Joining updates the local directory without publishing a LAN card or submitting a prompt.
+
+The per-product switch lives in `integrations.json` in the router data directory. Only version 1 with a literal `true` at `products.<product>.autoJoin` enables it. Missing, unreadable, malformed or unknown-version settings disable automatic joining. Adapters leave `changes` to the installer. Prefer `SESSWIRE_URL`, `SESSWIRE_NAMESPACE` and `SESSWIRE_TOKEN`. The respective defaults are `http://127.0.0.1:43129`, `local` and the contents of the existing `router.token`. Never create credentials, follow a redirect with the token or send it off loopback.
+
+The host can start while the router is offline. Failed observations retry after roughly 1, 2, 4, 8 and 16 seconds, then every 30 seconds at most, with jitter. A competing live binding uses the slow retry interval. Tools report unavailability during backoff. Recovery observes the same native identity and keeps the original shortcode, nickname and pending deliveries. It never replays a failed tool invocation. Shut down retries and release the exact binding on host exit.
+
 ## Normalized delivery envelope
 
 The router sends an adapter a message with the following logical fields:
@@ -87,16 +95,16 @@ Codex CLI, GitHub Copilot CLI and the Qoder SDK use the same nine tool names. Cl
 | Reply | `sesswire_reply(message_id, body)` | `mcp__sesswire__reply(replyTo, body)` |
 | Check status | `sesswire_status(message_id)` | `mcp__sesswire__status(messageId)` |
 
-Identity and join report `shortcode`, `nickname` and `joined`. Identity also reports `online`. Local directory entries include the nickname when available. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. The Qoder session launcher joins automatically. Allow its reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
+Identity and join report `shortcode`, `nickname` and `joined`. The identity tool also reports `online` and `left`. An older router yields `left: null` because it cannot distinguish a previous exit. Local directory entries include the nickname when available. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. Allow Qoder's reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
 
 Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` to clear it. Report the router’s actual nickname. Only transfer it on an explicit user request, using the recipient’s local shortcode. If the router predates nickname support, report that it needs an upgrade and keep other tools available.
 
 ## Current adapter mappings
 
-- **Codex CLI** uses an MCP server and a native queue handoff. The adapter obtains the native thread identity from MCP metadata and reports the queue observation result.
-- **Claude Code** uses the local plugin and hook integration. It registers Sesswire tools in the Claude session and uses the product session identity at the hook boundary.
-- **GitHub Copilot CLI** uses a local extension. It checks each tool invocation against the session ID returned by `joinSession`. New sessions must call `sesswire_join`. A nonempty message ID from `session.send({ prompt, mode: 'enqueue' })` confirms queue acceptance only. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
-- **Qoder CLI** uses the Qoder Agent SDK and an input queue. The current implementation launches a separate SDK session; it is not an adapter for an already-open Qoder desktop window.
+- **Codex CLI** obtains the native thread ID on an MCP tool call. It retries observation for known threads. Automatic joining remains disabled until the status provider can identify the active thread.
+- **Claude Code** registers tools at `session.start` and uses the current session ID. Only interactive sessions with the `claude` switch enabled can automatically join. A one-shot `-p` invocation cannot. Subagents share the main session identity.
+- **GitHub Copilot CLI** starts background observation when `joinSession` returns and reads the `copilot` switch. It checks every tool invocation against that session ID, including subagent calls. The CLI normally skips extensions with `-p`. If a user forces the extension to load there, it cannot reliably identify that mode. A nonempty message ID from `session.send({ prompt, mode: 'enqueue' })` confirms queue acceptance only. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
+- **Qoder** uses the SDK's `system/init` session ID and an input queue. The SDK option `autoJoin: true` uses the guarded automatic request. When omitted, the adapter reads the `qoder` switch. The launcher opens a separate SDK session. Its initial READY prompt may cost a model call. Directly opened Qoder CLI and desktop sessions are outside this integration.
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.

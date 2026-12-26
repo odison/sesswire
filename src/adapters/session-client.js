@@ -112,7 +112,7 @@ export function reconnectDelay(attempt, conflict, random = Math.random()) {
 
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
-  product, enqueue, displayName = null, projectPath = null, watchDisconnect = false,
+  product, enqueue, streamInput, displayName = null, projectPath = null, watchDisconnect = false,
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
 }) {
@@ -334,9 +334,14 @@ export function createSessionClient({
   async function advanceHandoff(nativeId) {
     let handoff = handoffs.get(nativeId)
     if (handoff?.outcome) {
-      await reportResult(nativeId, handoff.attempt, handoff.outcome.outcome, handoff.outcome.evidence)
+      try {
+        await reportResult(nativeId, handoff.attempt, handoff.outcome.outcome, handoff.outcome.evidence)
+      } catch (error) {
+        if (error.status === 409 && ['claim-no-longer-active', 'stale-runtime-binding'].includes(error.message)) handoffs.delete(nativeId)
+        throw error
+      }
       handoffs.delete(nativeId)
-      return
+      return true
     }
     const session = observed.get(nativeId)
     if (!session?.joined) return
@@ -392,15 +397,19 @@ export function createSessionClient({
     }
     await reportResult(nativeId, handoff.attempt, handoff.outcome.outcome, handoff.outcome.evidence)
     handoffs.delete(nativeId)
+    return true
   }
 
   async function queueOnce(nativeId, message) {
     const text = `[Sesswire message ${message.id} from ${message.senderShortcode || 'unknown'}${message.replyTo ? ` replying to ${message.replyTo}` : ''}]\n${message.body}\n\nTo reply, call sesswire_reply with message_id "${message.id}".`
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(queueTimeoutMs)])
-    const interrupted = new Promise(resolve => signal.addEventListener('abort', () => {
-      resolve({ outcome: 'unknown', evidence: product + (closed ? '-queue-observation-ended' : '-queue-observation-timeout') })
-    }, { once: true }))
     try {
+      // The SDK input stream applies backpressure until it consumes this item
+      // or closes. A command timeout would leave a queued input behind.
+      if (streamInput) return await streamInput(nativeId, text, message.id)
+      const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(queueTimeoutMs)])
+      const interrupted = new Promise(resolve => signal.addEventListener('abort', () => {
+        resolve({ outcome: 'unknown', evidence: product + (closed ? '-queue-observation-ended' : '-queue-observation-timeout') })
+      }, { once: true }))
       return await Promise.race([enqueue(nativeId, text, signal), interrupted])
     } catch {
       // The native call may have completed even if its acknowledgement was lost.
@@ -411,12 +420,13 @@ export function createSessionClient({
   async function pollPass() {
     if (polling || closed) return
     polling = true
+    let drain = false
     try {
       for (const nativeId of new Set([...joined, ...handoffs.keys()])) {
         if (closed) break
         if (retries.has(nativeId) || observing.has(nativeId)) continue
         try {
-          await advanceHandoff(nativeId)
+          if (await advanceHandoff(nativeId) && streamInput) drain = true
         } catch {
           // The in-memory handoff retains exact claim/start/result requests while
           // transport recovers. Native submissions are never retried.
@@ -424,7 +434,7 @@ export function createSessionClient({
       }
     } finally {
       polling = false
-      if (!closed && (joined.size > 0 || handoffs.size > 0)) timer = setTimeout(() => { timer = undefined; void pollPass() }, pollIntervalMs)
+      if (!closed && (joined.size > 0 || handoffs.size > 0)) timer = setTimeout(() => { timer = undefined; void pollPass() }, drain ? 0 : pollIntervalMs)
     }
   }
 

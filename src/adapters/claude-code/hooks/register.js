@@ -41,8 +41,58 @@ const validBase = value => {
 }
 const validUuid = value => typeof value === 'string' && UUID.test(value)
 
+// The standalone mod cannot import runtime/config.js. Resolve the same data root
+// through Claude's read-only capabilities, never relative to the open project.
+async function localRoot($) {
+  const local = await $.env.get('LOCALAPPDATA')
+  if (local) return /^(?:[a-z]:[\\/]|\/)/i.test(local) ? local + '/Sesswire' : undefined
+  const { platform } = await $.session.info()
+  if (platform === 'windows') {
+    const profile = await $.env.get('USERPROFILE')
+    return /^[a-z]:[\\/]/i.test(profile) ? profile + '/AppData/Local/Sesswire' : undefined
+  }
+  const home = await $.env.get('HOME')
+  if (!home?.startsWith('/')) return
+  const xdg = await $.env.get('XDG_DATA_HOME')
+  const root = platform === 'macos' ? home + '/Library/Application Support/Sesswire'
+    : (xdg?.startsWith('/') ? xdg : home + '/.local/share') + '/Sesswire'
+  if (await $.fs.exists(root)) return root
+  const legacy = home + '/AppData/Local/Sesswire'
+  return await $.fs.exists(legacy) ? legacy : root
+}
+
+async function configure($, state, event) {
+  const [base, token, namespace] = await Promise.all([
+    $.env.get('SESSWIRE_URL'), $.env.get('SESSWIRE_TOKEN'), $.env.get('SESSWIRE_NAMESPACE')
+  ])
+  const url = base ?? 'http://127.0.0.1:43129'
+  state.base = validBase(url) ? url : undefined
+  state.namespace = namespace ?? 'local'
+  if (!state.namespace.trim() || state.namespace.length > 128) state.namespace = undefined
+  state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
+  state.tokenPath = undefined
+  state.autoJoin = false
+  const interactive = event?.isInteractive === true && event.agentId == null
+  if (token != null && !interactive) return
+  try {
+    const root = await localRoot($)
+    if (!root) return
+    if (token == null) state.tokenPath = root + '/router.token'
+    if (interactive) {
+      const settings = JSON.parse(await $.fs.read(root + '/integrations.json'))
+      state.autoJoin = settings?.version === 1 && settings.products?.claude?.autoJoin === true
+    }
+  } catch { /* Missing or unreadable settings leave automatic joining disabled. */ }
+}
+
 async function request($, state, path, value, { retrySameRequest = false, timeoutMs = 2000 } = {}) {
-  if (!state.base || !state.token) throw new Error('router-not-configured')
+  if (!state.base) throw new Error('router-not-configured')
+  if (!state.token && state.tokenPath) {
+    // A router started later can supply the file on the next attempt.
+    const token = (await $.fs.read(state.tokenPath)).trim()
+    if (token.length >= 32) state.token = token
+  }
+  if (!state.token) throw new Error('router-unavailable')
   const body = JSON.stringify(value)
   const send = async () => {
     const response = await $.http.fetch(state.base + path, {
@@ -142,15 +192,61 @@ async function renewBinding($, state, caller, binding, generation) {
   }
 }
 
+// Polling, independent heartbeat and interactive tools share one retry window.
+// A new native ID after /clear is free to start immediately.
+async function deferRetry($, state, nativeId, generation, error) {
+  const conflict = error?.status === 409 && error.message === 'active-runtime-binding'
+  if (!conflict && error?.status && error.status < 500) return
+  const now = await $.clock.now()
+  const previous = state.retries.get(nativeId)
+  if (!live(state, nativeId, generation) || previous?.until > now) return
+  const limit = conflict ? 30_000 : Math.min(30_000, (previous?.limit ?? 500) * 2)
+  const delay = Math.round(limit * (0.9 + 0.1 * Math.random()))
+  state.retries.set(nativeId, { limit, until: now + delay, conflict })
+}
+
+async function joinAutomatically($, state, caller, session, generation) {
+  const id = caller.nativeId
+  if (await $.session.id() !== id || !live(state, id, generation) || state.bindings.get(id) !== session) return null
+  let result
+  try {
+    result = await request($, state, '/v1/session/join', { ...caller, automatic: true })
+  } catch (error) {
+    if (error.status !== 400 || error.message !== 'invalid-fields') throw error
+    // A legacy router cannot enforce an earlier leave. Only an explicit tool
+    // call may send the old form of join.
+    state.autoJoin = false
+    try { await $.ui.toast('Sesswire router-upgrade-required: 路由器需要升级，已停止自动加入') } catch {}
+    return null
+  }
+  if (!live(state, id, generation) || state.bindings.get(id) !== session) return null
+  if (!sameBinding(result?.session, caller, session)) {
+    state.invalid.add(id)
+    return null
+  }
+  state.bindings.set(id, result.session)
+  return { caller, session: result.session }
+}
+
 async function backgroundBinding($, state, nativeId, generation) {
+  const retry = state.retries.get(nativeId)
+  if (retry && await $.clock.now() < retry.until) return null
   if (!live(state, nativeId, generation) || state.invalid.has(nativeId)) return null
   const caller = identity(state.namespace, state.runtimeId, nativeId)
   state.activeNativeId = nativeId
   const cached = state.bindings.get(nativeId)
-  if (cached) return { caller, session: await renewBinding($, state, caller, cached, generation) }
-  // The host has just proved this native identity is still current. Observe
-  // may recover an expired lease, while the router fences a competing runtime.
-  return observe($, state, nativeId, generation)
+  try {
+    let current = cached ? { caller, session: await renewBinding($, state, caller, cached, generation) }
+      : await observe($, state, nativeId, generation)
+    if (state.autoJoin && !current.session.joined && !current.session.left) {
+      current = await joinAutomatically($, state, caller, current.session, generation)
+    }
+    state.retries.delete(nativeId)
+    return current
+  } catch (error) {
+    await deferRetry($, state, nativeId, generation, error)
+    return null
+  }
 }
 
 function live(state, nativeId, generation = state.generation) {
@@ -177,10 +273,21 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
   on('tool.call', { tool: fullName }, async ($call, event) => {
     const generation = state.generation
     try {
-      if (!state.base || !state.token || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
+      if (!state.base || (!state.token && !state.tokenPath) || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
       const nativeId = await $call.session.id()
       if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
-      const { caller, session } = await observe($call, state, nativeId, generation)
+      const retry = state.retries.get(nativeId)
+      if (retry && await $call.clock.now() < retry.until) return { deny: retry.conflict ? 'active-runtime-binding' : 'router-unavailable' }
+      let observed
+      try {
+        observed = await observe($call, state, nativeId, generation)
+        state.retries.delete(nativeId)
+      } catch (error) {
+        await deferRetry($call, state, nativeId, generation, error)
+        if (state.retries.has(nativeId)) return { deny: state.retries.get(nativeId).conflict ? 'active-runtime-binding' : 'router-unavailable' }
+        throw error
+      }
+      const { caller, session } = observed
       if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
       // Native ToolCallInput spreads schema arguments beside these host fields.
       // The engine preserves argument collisions under $shadowed; none of this
@@ -194,7 +301,7 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
         if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
         if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
         state.bindings.set(nativeId, result.session)
-        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, online: result.session.online,
+        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, left: result.session.left, online: result.session.online,
           ...(name === 'join' ? { nickname: result.session.nickname ?? null } : {}) }) }
       }
       if (method === 'nickname') {
@@ -259,15 +366,22 @@ async function heartbeat($, state, generation) {
   try {
     const nativeId = await $.session.id()
     flight.nativeId = nativeId
+    const retry = state.retries.get(nativeId)
+    // The poller owns normal reconnects. A native prompt can keep it suspended
+    // indefinitely, so the independent heartbeat may still renew its lease.
+    if (retry && (state.handoffs.get(nativeId)?.phase !== 'submitting' || await $.clock.now() < retry.until)) return
     const cached = state.bindings.get(nativeId)
     if (!cached || !live(state, nativeId, generation)) return
     const caller = identity(state.namespace, state.runtimeId, nativeId)
-    await renewBinding($, state, caller, cached, generation)
+    try {
+      await renewBinding($, state, caller, cached, generation)
+      if (retry && state.retries.get(nativeId) === retry) state.retries.delete(nativeId)
+    } catch (error) { await deferRetry($, state, nativeId, generation, error) }
   } catch {} finally { if (state.heartbeatFlight === flight) state.heartbeatFlight = undefined }
 }
 
 async function tick($, state, generation) {
-  if (state.pollFlight || !state.base || !state.token) return
+  if (state.pollFlight || !state.base || (!state.token && !state.tokenPath)) return
   const flight = {}
   state.pollFlight = flight
   try {
@@ -445,7 +559,7 @@ export function register(on) {
   const state = { base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
     timer: undefined, heartbeatTimer: undefined, pollFlight: undefined, heartbeatFlight: undefined,
     closed: false, activeNativeId: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
-    generation: 0, bindings: new Map(), handoffs: new Map() }
+    generation: 0, bindings: new Map(), handoffs: new Map(), retries: new Map() }
 
   on('session.end', async ($, event, next) => {
     const nativeId = event?.sessionId
@@ -456,6 +570,7 @@ export function register(on) {
     // cannot republish or use the ending identity while cleanup is pending.
     state.ending.add(nativeId)
     state.bindings.delete(nativeId)
+    state.retries.delete(nativeId)
     const handoff = state.handoffs.get(nativeId)
     if (handoff && !['start', 'started', 'submitting'].includes(handoff.phase) && !handoff.result) state.handoffs.delete(nativeId)
     if (state.pollFlight?.nativeId === nativeId) state.pollFlight = undefined
@@ -485,12 +600,7 @@ export function register(on) {
   on('session.start', async ($, event, next) => {
     try {
       state.closed = false
-      const [base, token, namespace] = await Promise.all([
-        $.env.get('SESSWIRE_URL'), $.env.get('SESSWIRE_TOKEN'), $.env.get('SESSWIRE_NAMESPACE')
-      ])
-      state.base = validBase(base) ? base : undefined
-      state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
-      state.namespace = typeof namespace === 'string' && namespace.length > 0 && namespace.length <= 128 ? namespace : undefined
+      await configure($, state, event)
       state.runtimeId = 'claude-' + newId()
 
       await registerTool($, on, state, 'join', '/v1/session/join', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Join takes no arguments' : null })
@@ -526,9 +636,10 @@ export function register(on) {
       if (state.timer) state.timer.cancel()
       if (state.heartbeatTimer) state.heartbeatTimer.cancel()
       const started = ++state.generation
-      if (state.base && state.token && state.namespace) {
+      if (state.base && (state.token || state.tokenPath) && state.namespace && event?.isInteractive !== false && event?.agentId == null) {
         state.timer = $.clock.every(1000, () => { void tick($, state, started) })
         state.heartbeatTimer = $.clock.every(5000, () => { void heartbeat($, state, started) })
+        if (event?.isInteractive === true) void tick($, state, started)
       }
     } catch {
       // Registration errors are surfaced by the host. Do not start a partially configured poller.

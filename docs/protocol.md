@@ -25,14 +25,28 @@ An adapter or management client needs these logical operations:
 | --- | --- | --- |
 | `identity` / `observe` | Resolve native identity to a stable address and shortcode | Creates or refreshes a binding |
 | `rename` / `transfer_nickname` | Set, clear or transfer a local nickname | Changes the nickname holder |
-| `join` | Enable send and receive for the current stable address | Sets `joined=true` |
-| `leave` | Completely leave Sesswire under that address | Sets `joined=false` and cancels uncommitted deliveries |
+| `join` | Enable send and receive for the current stable address | Explicit join clears a previous exit. Automatic join respects it. |
+| `leave` | Completely leave Sesswire under that address | Records the exit, sets `joined=false` and cancels uncommitted deliveries |
 | `directory` / `sessions` | List joined sessions or inspect an exact shortcode | No |
 | `send` | Send to a shortcode, nickname or logical target | Creates a message and deliveries |
 | `reply` | Send to the original sender of a message | Creates a message and deliveries |
 | `status` | Read a message and its delivery records | No |
 
 The reference HTTP implementation exposes these routes under `/v1/session/*`, `/v1/sessions/list`, and `/v1/message/*`. The adapter-specific handoff routes are described in [adapter-contract.md](adapter-contract.md).
+
+## Membership and automatic joining
+
+Session responses expose `joined` and `left` separately from the runtime lease (`online`).
+
+| `joined` | `left` | Adapter behavior when automatic joining is enabled |
+| --- | --- | --- |
+| false | false | Request an automatic join |
+| true | false | Resume delivery on the current binding |
+| false | true | Wait for the user to join explicitly |
+
+`POST /v1/session/join` and `POST /v1/session/leave` require the current `product`, `namespace`, `nativeId` and `runtimeId`. Only an explicit join with these four fields clears a recorded exit. An automatic request adds `"automatic": true` to the join body. The router checks the live binding and exit record in the same write transaction as the membership change. A skipped automatic join returns HTTP 200 with the unchanged session. Read `session.joined` before receiving messages. Even a leave before the first join blocks later automatic requests.
+
+An older router omits `left` and rejects the extra join field with HTTP 400 `invalid-fields`. Stop automatic attempts, tell the operator to upgrade and keep manual tools available. Never strip the field and retry. An older client can still explicitly join or leave on a new router. Closing the host, releasing a binding or losing a lease preserves the membership choice.
 
 ## Local nicknames
 

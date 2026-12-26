@@ -110,7 +110,7 @@ copilot --experimental --plugin-dir $plugin
 <details>
 <summary>Use Qoder CLI instead of Claude Code (experimental)</summary>
 
-With Qoder CLI installed and signed in, start a separate SDK session. It joins automatically and prints its short code. This example pre-approves only the Sesswire reply tool in this terminal.
+With Qoder CLI installed and signed in, check that [automatic joining](docs/adapter-contract.md#starting-and-reconnecting) is enabled for Qoder before starting a separate SDK session. The startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
@@ -123,7 +123,7 @@ A local Codex → Qoder → Codex test on December 24, 2026 verified the reply t
 
 ### 3. Join both sessions
 
-Use the prompts below and keep both sessions open. If you chose Qoder, only run the Codex prompt. Qoder joins automatically.
+Interactive Claude Code sessions and Copilot extensions can receive messages on startup when automatic joining is enabled. For manual setups and Codex, use the prompts below. If you chose Qoder, check that it prints `joined as` and a short code before sending from Codex. Keep both sessions open.
 
 | Session | Prompt |
 | --- | --- |
@@ -187,7 +187,7 @@ The router resolves the target when it accepts the message. Unknown names never 
 ## Design principles
 
 - **Agents decide when to act.** Sesswire delivers messages. The receiving product and agent decide whether to interrupt work, prioritize a request or reply.
-- **Identity survives a disconnect.** With the same database, the same product, namespace and native session ID keep the same short code, even after `leave` and `join`. Leaving explicitly cancels uncommitted deliveries and disables sending and receiving until the session rejoins.
+- **Identity survives a disconnect.** With the same database, the same product, namespace and native session ID keep the same short code, even after `leave` and `join`. Leaving explicitly cancels uncommitted deliveries and blocks automatic joining until you join again. Closing the window preserves membership.
 - **One address space, many independent routers.** IP and port locate a network endpoint; they are not session identity. A shortcode is unique on its home node, so collisions across nodes are shown explicitly and require a node-qualified target.
 - **Changing a role affects future messages only.** If a review is queued when a new reviewer takes over, the original question still goes to the first reviewer.
 
