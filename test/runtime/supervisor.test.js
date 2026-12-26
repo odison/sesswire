@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { createCodexMcp } from '../../src/adapters/codex-mcp.js'
 import { register } from '../../src/adapters/claude-code/hooks/register.js'
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer, request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -220,7 +220,10 @@ test('Windows background startup waits for its own router, reuses it and stops i
 })
 
 test('Windows stop retains the PID on timeout and can stop a supervisor between router starts', { skip: process.platform !== 'win32' }, async t => {
-  const { local, env, cleanup } = await fixture(t)
+  const { local: tempDir, env, cleanup } = await fixture(t)
+  // PowerShell expands 8.3 paths in $PSScriptRoot. Match that spelling in the supervisor command line.
+  const local = await realpath(tempDir)
+  env.LOCALAPPDATA = local
   // Hold a real process in the childless state without racing the supervisor's restart timer.
   const runtime = join(local, 'src', 'runtime')
   const scripts = join(local, 'scripts')
