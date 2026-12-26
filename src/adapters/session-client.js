@@ -392,7 +392,7 @@ export function createSessionClient({
     if (session.joined) joined.add(nativeId)
     ensurePolling()
     let result
-    if (name === 'sesswire_identity') result = { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, online: session.online }
+    if (name === 'sesswire_identity') result = { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, left: session.left ?? null, online: session.online }
     else if (name === 'sesswire_rename' || name === 'sesswire_transfer_nickname') {
       result = await nicknameRequest(post, identity(nativeId), name, args)
     } else if (name === 'sesswire_join') {

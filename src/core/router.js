@@ -6,8 +6,8 @@ export class Router {
 
   observe(input) { return this.store.observeSession(input) }
 
-  join(address) { return this.store.setJoined(address, true) }
-  leave(address) { return this.store.setJoined(address, false) }
+  join(address, options) { return this.store.setJoined(address, true, options) }
+  leave(address, options) { return this.store.setJoined(address, false, options) }
 
   listSessions(callerAddress, shortcode = null) {
     const caller = this.store.getSessionByAddress(callerAddress)

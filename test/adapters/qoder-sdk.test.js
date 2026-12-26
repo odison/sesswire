@@ -232,6 +232,7 @@ test('Qoder nickname tools work before joining and identity reflects transfers w
   assert.match(harness.toolDefinitions.get('sesswire_transfer_nickname').description, /explicit/i)
   assert.equal((await call('rename', { nickname: '始皇' })).shortcode, ready.shortcode)
   assert.equal((await call('identity')).nickname, '始皇')
+  assert.equal((await call('identity')).left, false)
   assert.equal((await call('rename', { nickname: null })).nickname, null)
   await call('rename', { nickname: '始皇' })
   assert.equal((await call('join')).nickname, '始皇')

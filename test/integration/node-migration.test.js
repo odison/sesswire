@@ -30,6 +30,7 @@ function checkDatabase(path, version, violations = 0) {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     assert.equal(db.prepare('SELECT version FROM schema_meta').get().version, version)
+    assert.equal(db.prepare('PRAGMA table_info(sessions)').all().some(column => column.name === 'left_at'), version >= 9)
     assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, violations)
     assert.equal(db.prepare('SELECT body FROM messages WHERE reply_to=?').get(messageId).body, 'PONG')
     assert.equal(db.prepare('SELECT phase FROM handoffs').get().phase, 'started')
@@ -52,7 +53,7 @@ test('v4 upgrade preserves session addresses, delivery history and reply IDs aft
   const store = new Store(path, { nodeId, now: () => sentAt })
   try { assert.equal(store.nodeId, nodeId) } finally { store.close() }
   checkDatabase(path + '.v4.bak', 4)
-  checkDatabase(path, 8)
+  checkDatabase(path, 9)
 
   const reopened = new Store(path, { now: () => sentAt })
   try {
@@ -66,6 +67,7 @@ test('v4 upgrade preserves session addresses, delivery history and reply IDs aft
       assert.equal(session.address, address)
       assert.equal(session.shortcode, code)
       assert.equal(session.joined, joined)
+      assert.equal(session.left, false)
       assert.deepEqual(reopened.getEndpoint(address), { homeNodeId: nodeId, address, shortcode: code })
     }
     // Both senders supplied the same request ID. Only the stored message IDs identify the two origins.
@@ -86,8 +88,42 @@ test('v4 upgrade preserves session addresses, delivery history and reply IDs aft
   } finally { reopened.close() }
 })
 
+test('v8 migration honors leave history while preserving nicknames, messages and joined sessions', t => {
+  const path = fixture(t)
+  const store = new Store(path)
+  const fresh = store.observeSession({ product: 'copilot', namespace: 'v8', nativeId: 'fresh', runtimeId: 'r' })
+  const exited = store.getSessionByShortcode('@KBCPJ')
+  const member = store.getSessionByShortcode('@3BYXD')
+  try { store.renameSession(fresh, '始皇') } finally { store.close() }
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('ALTER TABLE sessions DROP COLUMN left_at; UPDATE schema_meta SET version=8')
+    db.prepare('INSERT INTO membership_epochs VALUES(?,1),(?,2)').run(exited.address, member.address)
+  } finally { db.close() }
+  for (let i = 0; i < 2; i++) {
+    const upgraded = new Store(path)
+    try {
+      assert.equal(upgraded.getSessionByShortcode(fresh.shortcode).nickname, '始皇')
+      assert.equal(upgraded.getSessionByAddress(fresh.address).left, false)
+      assert.equal(upgraded.getSessionByAddress(member.address).left, false)
+      assert.equal(upgraded.getSessionByAddress(member.address).joined, true)
+      assert.equal(upgraded.getSessionByAddress(exited.address).left, true)
+      assert.equal(upgraded.setJoined(exited.address, true, { automatic: true }).joined, false)
+      assert.equal(upgraded.membershipEpoch(exited.address), 1)
+      assert.equal(upgraded.pendingFor(member.address)[0].id, replyId)
+    } finally { upgraded.close() }
+  }
+  const saved = new DatabaseSync(path + '.v8.bak', { readOnly: true })
+  try {
+    assert.equal(saved.prepare('SELECT version FROM schema_meta').get().version, 8)
+    assert.equal(saved.prepare('SELECT display_name FROM nicknames').get().display_name, '始皇')
+    assert.equal(saved.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'left_at'), false)
+  } finally { saved.close() }
+})
+
 function downgradeToV7(db) {
-  db.exec(`DROP TABLE nickname_audit;
+  db.exec(`ALTER TABLE sessions DROP COLUMN left_at;
+    DROP TABLE nickname_audit;
     DROP TABLE nicknames;
     ALTER TABLE messages DROP COLUMN resolution_kind;
     UPDATE schema_meta SET version=7;`)
@@ -130,7 +166,7 @@ for (const version of [5, 6]) {
       assert.equal(unconfirmed.detail, 'remote-grant-expired')
       assert.equal(upgraded.publicationSessions().find(item => item.address === localAddress).epoch, version === 5 ? 0 : 3)
     } finally { upgraded.close() }
-    checkDatabase(path, 8)
+    checkDatabase(path, 9)
     const backupPath = path + `.v${version}.bak`
     checkDatabase(backupPath, version)
     const backup = new DatabaseSync(backupPath, { readOnly: true })
@@ -161,7 +197,7 @@ test('v7 upgrade preserves queued remote grants and display names without inferr
     assert.equal(upgraded.getSessionByShortcode('@3BYXD').displayName, '始皇')
     assert.equal(upgraded.nextRemoteDelivery(remoteKey).id, messageId)
   } finally { upgraded.close() }
-  checkDatabase(path, 8)
+  checkDatabase(path, 9)
   checkDatabase(path + '.v7.bak', 7)
   for (const file of [path, path + '.v7.bak']) {
     const saved = new DatabaseSync(file, { readOnly: true })

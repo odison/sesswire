@@ -3,7 +3,7 @@ import { closeSync, fsyncSync, linkSync, openSync, readSync, unlinkSync } from '
 import { normalizeNodeId } from './identity.js'
 import { PRODUCT_ID_MAX_LENGTH } from './products.js'
 
-export const SCHEMA_VERSION = 8
+export const SCHEMA_VERSION = 9
 
 const membershipSchema = `CREATE TABLE membership_epochs (
   address TEXT PRIMARY KEY NOT NULL REFERENCES sessions(address),
@@ -77,6 +77,7 @@ const tables = {
   generation INTEGER NOT NULL DEFAULT 0,
   online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0,1)),
   seen_at TEXT NOT NULL,
+  left_at TEXT,
   UNIQUE(product, namespace, native_id)
 )`,
   messages: `(
@@ -225,6 +226,7 @@ function install(db, version, nodeId) {
   // v1 limited products to two; v2+ already has the open product constraint.
   if (version < 2) createOrReplace(db, 'sessions', version &&
     'address,product,namespace,native_id,shortcode,display_name,project_path,joined,runtime_id,binding_id,generation,online,seen_at')
+  else db.exec('ALTER TABLE sessions ADD COLUMN left_at TEXT')
   db.prepare('INSERT INTO endpoints(endpoint_key,home_node_id,address,shortcode) SELECT address,?,address,shortcode FROM sessions').run(nodeId)
 
   const hasDirectory = version >= 4
@@ -284,6 +286,13 @@ export function initializeSchema(db, requestedNodeId) {
         if (version < 8) {
           db.exec('ALTER TABLE messages ADD COLUMN resolution_kind TEXT')
           db.exec(nicknameSchema)
+        }
+        if (version < 9) {
+          // The epoch proves a leave, but its time was not recorded. Use the
+          // migration time only for sessions that have not since rejoined.
+          db.exec(`ALTER TABLE sessions ADD COLUMN left_at TEXT;
+            UPDATE sessions SET left_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE joined=0 AND address IN (SELECT address FROM membership_epochs)`)
         }
         if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Database migration failed foreign key check')
         db.prepare('UPDATE schema_meta SET version=?').run(SCHEMA_VERSION)

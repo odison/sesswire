@@ -208,7 +208,7 @@ export class Store {
       address: row.address, product: row.product, namespace: row.namespace, nativeId: row.native_id,
       nickname: this.#nicknames.get(row.address)?.display_name ?? null,
       runtimeId: row.runtime_id, shortcode: row.shortcode, displayName: row.display_name, projectPath: row.project_path,
-      joined: Boolean(row.joined), online: Boolean(row.online), bindingId: row.binding_id, generation: row.generation
+      joined: Boolean(row.joined), left: row.left_at != null, online: Boolean(row.online), bindingId: row.binding_id, generation: row.generation
     }
   }
 
@@ -262,14 +262,17 @@ export class Store {
       .map(item => ({ ...item, homeNodeId: item.homeNodeId ?? this.#nodeId, nameReserved: reserved.has(item.name) }))
   }
 
-  setJoined(address, joined) {
+  setJoined(address, joined, { automatic = false, caller } = {}) {
     return this.#transaction(() => {
+      const current = caller ? this.#currentSession(caller) : this.getSessionByAddress(address)
+      if (!current || current.address !== address) throw new Error('Session not found')
+      if (joined && automatic && (current.left || current.joined)) return current
       // A rapid leave/rejoin between two directory polls must fence old grants.
       if (!joined) this.#db.prepare(`INSERT INTO membership_epochs(address,epoch)
         SELECT address,1 FROM sessions WHERE address=? AND joined=1
         ON CONFLICT(address) DO UPDATE SET epoch=epoch+1`).run(address)
-      const result = this.#db.prepare('UPDATE sessions SET joined=? WHERE address=?').run(joined ? 1 : 0, address)
-      if (!Number(result.changes)) throw new Error('Session not found')
+      this.#db.prepare('UPDATE sessions SET joined=?,left_at=? WHERE address=?')
+        .run(joined ? 1 : 0, joined ? null : new Date(this.#now()).toISOString(), address)
       if (!joined) {
         const prepared = this.#db.prepare(`SELECT h.attempt_id,a.message_id FROM handoffs h JOIN attempts a ON a.id=h.attempt_id
           WHERE h.recipient_address=? AND h.phase='prepared'`).all(address)

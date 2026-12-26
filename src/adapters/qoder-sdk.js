@@ -350,7 +350,7 @@ export function createQoderSdkSession({
     if (name === 'sesswire_identity') {
       // A transfer can change this session's nickname between heartbeats.
       const session = await observe(id)
-      return { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, online: session.online }
+      return { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, left: session.left ?? null, online: session.online }
     }
     if (!observed.has(id)) await observe(id)
     const address = identity(id)

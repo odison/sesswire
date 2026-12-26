@@ -221,9 +221,11 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       }
 
       if (path === '/v1/session/join' || path === '/v1/session/leave') {
-        requireKeys(identityKeys)
+        const joining = path.endsWith('/join')
+        const automatic = joining && body.automatic === true
+        requireKeys(automatic ? [...identityKeys, 'automatic'] : identityKeys)
         const caller = resolveCurrent()
-        const session = path.endsWith('/join') ? router.join(caller.address) : router.leave(caller.address)
+        const session = joining ? router.join(caller.address, { caller, automatic }) : router.leave(caller.address, { caller })
         return finish(200, { session })
       }
 

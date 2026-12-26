@@ -50,7 +50,7 @@ test('fresh schema separates all known product identities and keeps product regi
     assert.throws(() => store.observeSession({ product, namespace: 'same-space', nativeId: 'rejected', runtimeId: 'runtime' }), /Invalid session identity/)
   }
   const db = raw()
-  assert.equal(db.prepare('SELECT version FROM schema_meta').get().version, 8)
+  assert.equal(db.prepare('SELECT version FROM schema_meta').get().version, 9)
   const insert = db.prepare(`INSERT INTO sessions (address,product,namespace,native_id,shortcode,seen_at) VALUES (?,?,?,?,?,?)`)
   insert.run('future', 'future-product', 'space', 'native', '@DDDDD', new Date(now).toISOString())
   assert.throws(() => insert.run('too-long', 'x'.repeat(65), 'space', 'native', '@EEEEE', new Date(now).toISOString()), /CHECK constraint failed/)
@@ -81,7 +81,8 @@ test('version 1 migration preserves sessions, bindings, fixed recipients, replie
   original.close()
   const store = open()
   const migrated = raw()
-  assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 8)
+  assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 9)
+  for (const row of before.sessions) row.left_at = null
   assert.equal(migrated.prepare('SELECT count(*) AS n FROM nicknames').get().n, 0)
   assert.deepEqual(snapshot(migrated), before)
   assert.deepEqual(migrated.prepare('PRAGMA foreign_key_check').all(), [])

@@ -35,6 +35,40 @@ function call(service, method, path, body, { tokenValue = token, headers = {} } 
 }
 const identity = (product, namespace, nativeId, runtimeId) => ({ product, namespace, nativeId, runtimeId })
 
+test('automatic joining never overrides an explicit leave, even before joining or during a race', async t => {
+  const { service, store } = fixture(t)
+  await listen(service)
+  const who = identity('copilot', 'local', 'first', 'extension')
+  const post = (path, extra = {}) => call(service, 'POST', '/v1/session/' + path, { ...who, ...extra })
+  const observe = async () => (await post('observe', { displayName: null, projectPath: null })).body.session
+  const fresh = await observe()
+  assert.equal(fresh.left, false)
+  assert.equal((await post('leave')).body.session.left, true)
+  const automatic = { automatic: true }
+  const skipped = (await post('join', automatic)).body.session
+  assert.equal(skipped.joined, false)
+  assert.equal(skipped.left, true)
+  assert.equal(store.membershipEpoch(fresh.address), 0)
+  for (const value of [false, null, 'true', 1]) assert.equal((await post('join', { automatic: value })).status, 400)
+  assert.equal((await post('leave', automatic)).status, 400)
+  assert.equal((await post('join', { ...automatic, extra: true })).status, 400)
+  assert.equal((await post('join', { ...automatic, runtimeId: 'stale' })).status, 409)
+  assert.equal((await observe()).left, true)
+  const explicit = (await post('join')).body.session
+  assert.equal(explicit.joined, true)
+  assert.equal(explicit.left, false)
+  for (const result of await Promise.all([post('join', automatic), post('leave'), post('join', automatic)])) {
+    assert.equal(result.status, 200)
+  }
+  const left = await observe()
+  assert.equal(left.joined, false)
+  assert.equal(left.left, true)
+  assert.equal(store.membershipEpoch(fresh.address), 1)
+  who.nativeId = 'another'
+  await observe()
+  assert.equal((await post('join', automatic)).body.session.joined, true)
+})
+
 test('nickname endpoints use the live caller, reject extra fields, and only explicit null clears', async t => {
   const { service } = fixture(t)
   await listen(service)
