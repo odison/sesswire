@@ -59,8 +59,10 @@ async function privateFiles(directory, filename) {
   if (windows) {
     const root = process.env.SystemRoot || 'C:\\Windows'
     const shell = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    // A cold PowerShell start can exceed 10 seconds. Publishing is not retried,
+    // so a timeout disables Sesswire until the OpenCode service restarts.
     const { stdout } = await execute(shell, ['-NoProfile', '-NonInteractive', '-Command', permissions], {
-      env: { SystemRoot: root, SW_DIR: directory, SW_FILE: filename ?? '' }, windowsHide: true, timeout: 10000
+      env: { SystemRoot: root, SW_DIR: directory, SW_FILE: filename ?? '' }, windowsHide: true, timeout: 30000
     })
     return stdout.trim().split(/\r?\n/).filter(Boolean)
   }
