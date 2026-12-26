@@ -178,6 +178,36 @@ test('a competing extension cannot take over a live Copilot session', async t =>
   assert.deepEqual(a.current(), initial)
 })
 
+test('Copilot rechecks ownership after the disconnect watch is lost before enqueue', async t => {
+  const { connect, store, send, delivery } = await fixture(t)
+  let started = false
+  let replacement
+  let fenced = false
+  const a = await connect({ heartbeatIntervalMs: 60_000, fetchImpl: async (url, options) => {
+    if (url.endsWith('/session/watch')) {
+      if (!started || replacement) throw new Error('watch unavailable')
+      // The router sees the connection close before the adapter receives the headers.
+      const response = await fetch(url, options)
+      await response.body.cancel()
+      await waitFor(() => !a.current().online, 'router did not release the disconnected binding')
+      replacement = store.observeSession({ product: 'copilot', namespace, nativeId: a.sessionId, runtimeId: randomUUID() })
+      throw new Error('watch acknowledgement lost')
+    }
+    const response = await fetch(url, options)
+    if (url.endsWith('/adapter/start') && response.ok) started = true
+    if (replacement && response.status === 409 && url.endsWith('/session/observe')) fenced = true
+    return response
+  } })
+  const { shortcode } = await a.call('join')
+  const id = send(shortcode, 'ownership changes while reconnecting')
+  await waitFor(() => fenced || a.inputs.length > 0, 'handoff did not reach the ownership check')
+  assert.ok(replacement, 'expected another runtime to acquire the session')
+  assert.equal(a.inputs.length, 0, 'stale runtime submitted a native message')
+  assert.equal(delivery(id, replacement.address).state, 'unknown')
+  await a.close()
+  assert.deepEqual(a.current(), replacement)
+})
+
 test('heartbeat starts polling after a successful join response was lost', async t => {
   const { connect, send, delivery } = await fixture(t)
   const a = await connect({ fetchImpl: async (url, options) => {

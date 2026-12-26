@@ -160,6 +160,9 @@ export function createSessionClient({
 
   async function heartbeat(nativeId, session = observed.get(nativeId)) {
     if (!session?.bindingId || !Number.isSafeInteger(session.generation)) throw new Error('Observed binding is unavailable')
+    // A dropped watch handshake can release this binding. Renew afterwards so
+    // the final ownership check still immediately precedes native submission.
+    if (watchDisconnect) await ensureWatch(nativeId, session)
     try {
       const value = await post('/v1/session/heartbeat', {
         ...identity(nativeId), bindingId: session.bindingId, generation: session.generation
@@ -172,7 +175,6 @@ export function createSessionClient({
         if (next.joined) joined.add(nativeId)
         else joined.delete(nativeId)
         ensurePolling()
-        await ensureWatch(nativeId, next)
       }
       return observed.get(nativeId)
     } catch (error) {

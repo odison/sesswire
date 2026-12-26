@@ -74,7 +74,7 @@ test('runtime leases expire, allow one new binding, and fence stale disconnects'
   assert.equal(current.online, true)
 })
 
-test('a disconnect watch can only release its own authenticated binding and generation', async t => {
+test('a disconnect watch can only release its own authenticated binding and generation', { timeout: 5000 }, async t => {
   let now = Date.now()
   const store = new Store(':memory:', { now: () => now, leaseMs: 1000 })
   const router = new Router(store)
@@ -95,7 +95,16 @@ test('a disconnect watch can only release its own authenticated binding and gene
   assert.equal(store.getSessionByAddress(original.address).online, true)
   now += 1001
   const next = router.observe(identity('next'))
+  const released = Promise.withResolvers()
+  const setOffline = store.setOffline.bind(store)
+  t.mock.method(store, 'setOffline', (...args) => {
+    const changed = setOffline(...args)
+    released.resolve({ args, changed })
+    return changed
+  })
   await watched.body.cancel()
-  await request(service, '/v1/health', {})
+  assert.deepEqual(await released.promise, {
+    args: [original.address, original.bindingId, original.generation], changed: false
+  })
   assert.deepEqual(store.getSessionByAddress(original.address), next)
 })
