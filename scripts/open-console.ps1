@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'resolve-install.ps1')
+$repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
 Set-Location $repo
 $url = if ($env:SESSWIRE_URL) { $env:SESSWIRE_URL.TrimEnd('/') } else { 'http://127.0.0.1:43129' }
 $token = $env:SESSWIRE_TOKEN

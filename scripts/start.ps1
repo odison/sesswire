@@ -1,7 +1,8 @@
 param([switch]$Wait)
 
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'resolve-install.ps1')
+$repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
 $supervisorScript = Join-Path $repo 'src\runtime\supervisor.js'
 $dataDir = Join-Path $env:LOCALAPPDATA 'Sesswire'
 $pidPath = Join-Path $dataDir 'supervisor.pid'
@@ -48,7 +49,7 @@ try {
 
   $node = Get-Command node -ErrorAction Stop
   # A moved checkout or a reused PID alone cannot establish ownership.
-  & $node.Source --disable-warning=ExperimentalWarning (Join-Path $PSScriptRoot 'check-start.js')
+  & $node.Source --disable-warning=ExperimentalWarning (Join-Path $repo 'scripts\check-start.js')
   if ($LASTEXITCODE -ne 0) { throw 'Cannot start Sesswire. Stop the previous instance from its original directory before upgrading.' }
 
   $process = Start-Process -FilePath $node.Source -ArgumentList @('"' + $supervisorScript + '"') -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errorLogPath -PassThru

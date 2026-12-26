@@ -33,7 +33,8 @@ function Open-SesswireProcess($info, $scriptPath) {
 
 $processes = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 try {
-  $repo = Split-Path -Parent $PSScriptRoot
+  . (Join-Path $PSScriptRoot 'resolve-install.ps1')
+  $repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
   $info = Get-CimInstance Win32_Process -Filter "ProcessId=$supervisorPid"
   $supervisor = Open-SesswireProcess $info (Join-Path $repo 'src\runtime\supervisor.js')
   if ($supervisor) {
