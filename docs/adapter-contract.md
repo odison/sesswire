@@ -73,11 +73,11 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 ## Tool surface
 
-Codex CLI, GitHub Copilot CLI and the Qoder SDK use the same nine tool names. Claude Code registers eight tools and returns the session identity on join. Use the spelling and argument names for the receiving product when replying.
+All four adapters expose nine tools. Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
 
 | Operation | Codex CLI / Copilot CLI / Qoder SDK | Claude Code |
 | --- | --- | --- |
-| Inspect identity | `sesswire_identity` | Returned by join |
+| Inspect identity | `sesswire_identity` | `mcp__sesswire__identity` |
 | Set or clear a nickname | `sesswire_rename(nickname)` | `mcp__sesswire__rename(nickname)` |
 | Give a nickname to another session | `sesswire_transfer_nickname(recipient)` | `mcp__sesswire__transfer_nickname(recipient)` |
 | Join | `sesswire_join` | `mcp__sesswire__join` |
@@ -87,7 +87,7 @@ Codex CLI, GitHub Copilot CLI and the Qoder SDK use the same nine tool names. Cl
 | Reply | `sesswire_reply(message_id, body)` | `mcp__sesswire__reply(replyTo, body)` |
 | Check status | `sesswire_status(message_id)` | `mcp__sesswire__status(messageId)` |
 
-Identity and join report `shortcode`, `nickname` and `joined`. Identity also reports `online`. Local directory entries include the nickname when available. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. The Qoder session launcher joins automatically. Allow its reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
+Identity and join report `shortcode`, `nickname` and `joined`. The identity tool also reports `online` and `left`. An older router yields `left: null` because it cannot distinguish a previous exit. Local directory entries include the nickname when available. Directory tools accept an optional exact `shortcode`. No lookup is required before sending. Allow Qoder's reply tool as `mcp__sesswire__sesswire_reply` when a test requires a reply.
 
 Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` to clear it. Report the router’s actual nickname. Only transfer it on an explicit user request, using the recipient’s local shortcode. If the router predates nickname support, report that it needs an upgrade and keep other tools available.
 

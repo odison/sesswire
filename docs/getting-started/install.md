@@ -90,10 +90,21 @@ claude
 在 Claude Code 中输入：
 
 ```text
-调用 mcp__sesswire__join，报告短码和 joined 状态。收到下一条带 SW-TEST 标记的测试消息后，用 mcp__sesswire__reply 回复一次，replyTo 填原消息 ID，body 按消息要求填写。
+先调用 mcp__sesswire__identity 查询当前身份。若 joined 为 false，再调用 mcp__sesswire__join 加入。报告短码和 joined 状态。收到下一条带 SW-TEST 标记的测试消息后，用 mcp__sesswire__reply 回复一次，replyTo 填原消息 ID，body 按消息要求填写。
 ```
 
-Claude 的 `join` 直接返回短码，不需要单独查询身份。列出会话用 `mcp__sesswire__sessions`，发送用 `mcp__sesswire__send`，查询状态用 `mcp__sesswire__status`，参数为 `messageId`。
+配套新版 Claude Code 适配器提供九个工具。
+
+| 用途 | 工具 |
+| --- | --- |
+| 只读查询身份和连接状态 | `mcp__sesswire__identity` |
+| 加入或退出 | `mcp__sesswire__join`、`mcp__sesswire__leave` |
+| 设置、清除或转让昵称 | `mcp__sesswire__rename(nickname)`、`mcp__sesswire__transfer_nickname(recipient)` |
+| 列出已加入的会话 | `mcp__sesswire__sessions` |
+| 发送或关联回复 | `mcp__sesswire__send(target, body)`、`mcp__sesswire__reply(replyTo, body)` |
+| 查询投递状态 | `mcp__sesswire__status(messageId)` |
+
+`identity` 不会触发加入。它返回短码 `shortcode`、昵称 `nickname`、加入状态 `joined`、是否主动退出 `left` 和在线状态 `online`。旧路由器无法判断是否主动退出时，`left` 为 `null`。`join` 也会返回短码、昵称和加入状态。
 
 ### 选择 B：Qoder CLI SDK（实验性）
 
