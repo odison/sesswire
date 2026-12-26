@@ -50,13 +50,27 @@ test('fresh schema separates all known product identities and keeps product regi
     assert.throws(() => store.observeSession({ product, namespace: 'same-space', nativeId: 'rejected', runtimeId: 'runtime' }), /Invalid session identity/)
   }
   const db = raw()
-  assert.equal(db.prepare('SELECT version FROM schema_meta').get().version, 7)
+  assert.equal(db.prepare('SELECT version FROM schema_meta').get().version, 8)
   const insert = db.prepare(`INSERT INTO sessions (address,product,namespace,native_id,shortcode,seen_at) VALUES (?,?,?,?,?,?)`)
   insert.run('future', 'future-product', 'space', 'native', '@DDDDD', new Date(now).toISOString())
   assert.throws(() => insert.run('too-long', 'x'.repeat(65), 'space', 'native', '@EEEEE', new Date(now).toISOString()), /CHECK constraint failed/)
   assert.throws(() => insert.run('malformed', 'bad_product', 'space', 'native', '@EEEEE', new Date(now).toISOString()), /CHECK constraint failed/)
   assert.throws(() => insert.run('nul', 'good\0bad', 'space', 'native', '@EEEEE', new Date(now).toISOString()), /CHECK constraint failed/)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('only local sessions can own nicknames and both owner and normalized name are unique', t => {
+  const { open, raw } = fixture(t)
+  const store = open()
+  const addresses = ['codex', 'claude'].map(product => store.observeSession({ product, namespace: 'local', nativeId: 'one', runtimeId: 'one' }).address)
+  const remote = store.rememberRemoteEndpoint({ homeNodeId: randomUUID(), address: randomUUID(), shortcode: '@ABCDE' })
+  const db = raw()
+  const insert = db.prepare('INSERT INTO nicknames(address,name,display_name,requested_name,updated_at) VALUES(?,?,?,?,?)')
+  const assign = (address, name) => insert.run(address, name, name, name, new Date(now).toISOString())
+  assign(addresses[0], 'leader')
+  assert.throws(() => assign(addresses[0], 'another'), /UNIQUE constraint failed/)
+  assert.throws(() => assign(addresses[1], 'leader'), /UNIQUE constraint failed/)
+  assert.throws(() => assign(remote, 'remote'), /FOREIGN KEY constraint failed/)
 })
 
 test('version 1 migration preserves sessions, bindings, fixed recipients, replies and every delivery attempt', t => {
@@ -67,7 +81,8 @@ test('version 1 migration preserves sessions, bindings, fixed recipients, replie
   original.close()
   const store = open()
   const migrated = raw()
-  assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 7)
+  assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 8)
+  assert.equal(migrated.prepare('SELECT count(*) AS n FROM nicknames').get().n, 0)
   assert.deepEqual(snapshot(migrated), before)
   assert.deepEqual(migrated.prepare('PRAGMA foreign_key_check').all(), [])
   const recipient = store.getSessionByAddress('recipient')

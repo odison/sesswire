@@ -43,14 +43,14 @@
 
 ## 数据
 
-数据库升级到 v8，新增两张表：
+数据库升级到 v8，新增两张表。
 
-- `nicknames`：`address` 主键、唯一的规范化名称、显示名称、规范化的请求名称、更新时间
-- `nickname_audit`：操作、名称、原地址、新地址、操作来源、时间
+- `nicknames` 以本机会话地址 `address` 为主键，保存唯一的规范化昵称 `name`、显示昵称 `display_name`、规范化的请求名称 `requested_name` 和更新时间 `updated_at`。
+- `nickname_audit` 以 `id` 为主键，记录操作 `action`、名称 `name`、原地址 `from_address`、新地址 `to_address`、操作来源 `actor` 和时间 `changed_at`。
 
-升级沿用现有的事务、外键检查和升级前备份。现有迁移代码把所有 v5 及以上版本都当作缺少 v7 字段处理，必须改为按版本分步执行，避免 v7 重复添加列。升级不从 `display_name` 推断昵称。
+`messages` 新增可空列 `resolution_kind`，记录消息受理时的寻址方式。昵称转让或幂等记录过期后，历史和状态查询仍能区分昵称与共享名片。旧消息保留空值，查询时沿用原有判断逻辑。
 
-`display_name` 继续由适配器维护，两者互不覆盖。
+升级沿用现有的事务、外键检查和升级前备份。v5 和 v6 按顺序补齐缺少的结构，升级 v7 时保留已有授权和待发消息。`sessions.display_name` 继续由适配器维护，与昵称互不覆盖。升级时不从显示名推断昵称。
 
 ## 接口
 

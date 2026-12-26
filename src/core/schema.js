@@ -3,11 +3,29 @@ import { closeSync, fsyncSync, linkSync, openSync, readSync, unlinkSync } from '
 import { normalizeNodeId } from './identity.js'
 import { PRODUCT_ID_MAX_LENGTH } from './products.js'
 
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 const membershipSchema = `CREATE TABLE membership_epochs (
   address TEXT PRIMARY KEY NOT NULL REFERENCES sessions(address),
   epoch INTEGER NOT NULL CHECK(epoch > 0)
+);`
+
+const nicknameSchema = `
+CREATE TABLE nicknames (
+  address TEXT PRIMARY KEY NOT NULL REFERENCES sessions(address),
+  name TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  requested_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE nickname_audit (
+  id INTEGER PRIMARY KEY,
+  action TEXT NOT NULL,
+  name TEXT NOT NULL,
+  from_address TEXT REFERENCES sessions(address),
+  to_address TEXT REFERENCES sessions(address),
+  actor TEXT NOT NULL,
+  changed_at TEXT NOT NULL
 );`
 
 // Only local sessions have a runtime and a native identity. A remote endpoint
@@ -69,7 +87,7 @@ const tables = {
   reply_to TEXT REFERENCES messages(id),
   fingerprint TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  resolution_scope TEXT, resolution_version INTEGER, resolution_mode TEXT
+  resolution_scope TEXT, resolution_version INTEGER, resolution_mode TEXT, resolution_kind TEXT
 )`,
   deliveries: `(
   message_id TEXT NOT NULL REFERENCES messages(id),
@@ -219,6 +237,7 @@ function install(db, version, nodeId) {
   db.exec(otherSchema)
   db.exec(identitySchema)
   db.exec(membershipSchema)
+  db.exec(nicknameSchema)
   db.prepare('INSERT INTO message_origins(local_message_id,origin_node_id,origin_message_id) SELECT id,?,id FROM messages').run(nodeId)
   if (count(db, 'sessions') !== count(db, 'endpoints') || count(db, 'messages') !== count(db, 'message_origins')) {
     throw new Error('Incomplete migration of local identities')
@@ -250,16 +269,22 @@ export function initializeSchema(db, requestedNodeId) {
       backup(db, version)
       writeTransaction(db, () => {
         if (before !== db.prepare('PRAGMA data_version').get().data_version) throw new Error('Database changed during backup; retry migration')
-        if (version === 5) db.exec(membershipSchema)
-        db.exec(`ALTER TABLE deliveries ADD COLUMN remote_grant_id TEXT;
-          ALTER TABLE deliveries ADD COLUMN peer_grant_id TEXT;
-          ALTER TABLE deliveries ADD COLUMN sender_epoch INTEGER;`)
-        // Older queues did not persist the original grants. Never send under a
-        // replacement grant, or claim failure when the previous ACK may be lost.
-        db.prepare(`UPDATE deliveries SET state='unknown',detail='remote-grant-expired'
-          WHERE state='pending' AND recipient_address IN (
-            SELECT endpoint_key FROM endpoints WHERE home_node_id<>?
-          )`).run(nodeId)
+        if (version < 6) db.exec(membershipSchema)
+        if (version < 7) {
+          db.exec(`ALTER TABLE deliveries ADD COLUMN remote_grant_id TEXT;
+            ALTER TABLE deliveries ADD COLUMN peer_grant_id TEXT;
+            ALTER TABLE deliveries ADD COLUMN sender_epoch INTEGER;`)
+          // Older queues did not persist the original grants. Never send under a
+          // replacement grant, or claim failure when the previous ACK may be lost.
+          db.prepare(`UPDATE deliveries SET state='unknown',detail='remote-grant-expired'
+            WHERE state='pending' AND recipient_address IN (
+              SELECT endpoint_key FROM endpoints WHERE home_node_id<>?
+            )`).run(nodeId)
+        }
+        if (version < 8) {
+          db.exec('ALTER TABLE messages ADD COLUMN resolution_kind TEXT')
+          db.exec(nicknameSchema)
+        }
         if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Database migration failed foreign key check')
         db.prepare('UPDATE schema_meta SET version=?').run(SCHEMA_VERSION)
       })

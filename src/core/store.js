@@ -5,11 +5,20 @@ import { isKnownProduct } from './products.js'
 import { canonicalTarget, parseTarget, RoutingError } from './addressing.js'
 import { buildRoster, matchCard } from './roster.js'
 import { Directory } from './directory.js'
+import { Nicknames } from './nicknames.js'
 import { normalizeNodeId, rememberRemoteEndpoint } from './identity.js'
 import { initializeSchema, SCHEMA_VERSION, writeTransaction } from './schema.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const shortcode = () => '@' + [...randomBytes(5)].slice(0, 5).map(byte => alphabet[byte & 31]).join('')
+
+function readResolution(row, targets) {
+  if (!row.resolution_mode) return null
+  // Before v8 only scope, reply and the original spelling were recorded.
+  const kind = row.resolution_kind ?? (row.resolution_scope ? 'name' : row.reply_to ? 'reply'
+    : row.original_target.includes('@') ? 'shortcode' : 'public-name')
+  return { kind, scope: row.resolution_scope, version: row.resolution_version, mode: row.resolution_mode, targets }
+}
 
 export class Store {
   #db
@@ -17,10 +26,11 @@ export class Store {
   #now
   #leaseMs
   #directory
+  #nicknames
   #readCards = () => ({})
   #peerGrant = () => null
 
-  constructor(path, { nodeId, now = Date.now, leaseMs = 30_000 } = {}) {
+  constructor(path, { nodeId, now = Date.now, leaseMs = 30_000, nicknameSuffix } = {}) {
     if (typeof now !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new TypeError('Invalid binding lease')
     this.#now = now
     this.#leaseMs = leaseMs
@@ -29,6 +39,7 @@ export class Store {
       this.#db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 250;')
       this.#nodeId = initializeSchema(this.#db, nodeId)
       this.#directory = new Directory(this.#db, this.#now)
+      this.#nicknames = new Nicknames(this.#db, this.#now, nicknameSuffix)
     } catch (error) {
       this.#db.close()
       throw error
@@ -195,6 +206,7 @@ export class Store {
   #publicSession(row) {
     return {
       address: row.address, product: row.product, namespace: row.namespace, nativeId: row.native_id,
+      nickname: this.#nicknames.get(row.address)?.display_name ?? null,
       runtimeId: row.runtime_id, shortcode: row.shortcode, displayName: row.display_name, projectPath: row.project_path,
       joined: Boolean(row.joined), online: Boolean(row.online), bindingId: row.binding_id, generation: row.generation
     }
@@ -277,6 +289,25 @@ export class Store {
   setName(input) { return this.#transaction(() => this.#directory.setName(input)) }
   deleteName(input) { return this.#transaction(() => this.#directory.deleteName(input)) }
 
+  #currentSession(caller) {
+    const current = this.getSessionByAddress(caller.address)
+    if (!current?.online || current.runtimeId !== caller.runtimeId || current.bindingId !== caller.bindingId ||
+        current.generation !== caller.generation) throw new RoutingError(409, 'stale-runtime-binding')
+    return current
+  }
+
+  renameSession(caller, nickname) {
+    return this.#transaction(() => this.#nicknames.rename(this.#currentSession(caller), nickname, this.#readCards()))
+  }
+
+  transferNickname(caller, recipient) {
+    return this.#transaction(() => this.#nicknames.give(this.#currentSession(caller), recipient))
+  }
+
+  adminTransferNickname(input) {
+    return this.#transaction(() => this.#nicknames.adminTransfer(input))
+  }
+
   acceptMessage({ requestId, senderAddress, target = null, body, replyTo = null, operation = replyTo === null ? 'send' : 'reply' }) {
     if (typeof requestId !== 'string' || requestId.length < 1 || requestId.length > 128 || !validText(body)) throw new TypeError('Invalid message request')
     if (!['send', 'reply'].includes(operation) || (operation === 'send' && replyTo !== null) || (operation === 'reply' && (typeof replyTo !== 'string' || !replyTo.length))) throw new TypeError('Invalid message operation')
@@ -319,28 +350,10 @@ export class Store {
             targets = [{ address: original.sender_address, joined: true, remote: true, homeNodeId: endpoint.homeNodeId }]
             resolution = { kind: 'reply', target: endpoint.shortcode, mode: 'unicast', targets: [endpoint.address] }
           }
-        } else if (parsed.kind !== 'name' || (!parsed.scope && !this.#directory.reservedNames(senderAddress).has(parsed.name))) {
-          const cards = this.#readCards()
-          const local = parsed.kind === 'name' ? this.listSessions() : this.listSessions(parsed.code)
-          const recipient = matchCard(buildRoster(local, cards), parsed)
-          if (!recipient) {
-            if ((parsed.kind === 'shortcode' || parsed.node === '.') && this.getSessionByShortcode(parsed.code)) {
-              throw new RoutingError(409, 'recipient-left')
-            }
-            throw new RoutingError(404, 'target-not-found')
-          }
-          if (recipient.remote) {
-            const address = rememberRemoteEndpoint(this.#db, this.#nodeId,
-              { homeNodeId: recipient.homeNodeId, address: recipient.address, shortcode: recipient.shortcode })
-            targets = [{ address, joined: true, remote: true, homeNodeId: recipient.homeNodeId, grantId: cards.remote.find(card => card.homeNodeId === recipient.homeNodeId && card.address === recipient.address).grantId }]
-          } else targets = [{ address: recipient.address, joined: true }]
-          resolution = { kind: parsed.kind === 'name' ? 'public-name' : 'shortcode', target: canonical, mode: 'unicast', targets: [recipient.address] }
         } else {
-          const route = this.#directory.resolve(senderAddress, parsed)
-          targets = route.targets
-          resolution = { kind: 'name', target: canonical, scope: route.scope, name: route.name, mode: route.mode, version: route.version, targets: targets.map(item => item.address) }
-          if (route.mode === 'unicast' && !targets[0].joined) throw new RoutingError(409, 'recipient-left')
-          if (route.mode === 'group' && !targets.some(item => item.joined)) throw new RoutingError(409, 'empty-group')
+          const resolved = this.#resolveTarget(senderAddress, parsed, canonical)
+          targets = resolved.targets
+          resolution = resolved.resolution
         }
         for (const recipient of targets) {
           if (!recipient.remote) continue
@@ -352,8 +365,8 @@ export class Store {
         const resolutionScope = resolution.scope ?? null
         const resolutionVersion = resolution.version ?? null
         const resolutionMode = resolution.mode
-        this.#db.prepare(`INSERT INTO messages(id,sender_address,original_target,body,reply_to,fingerprint,created_at,resolution_scope,resolution_version,resolution_mode)
-          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, senderAddress, operation === 'reply' ? resolution.target : target, body, replyTo, digest, now, resolutionScope, resolutionVersion, resolutionMode)
+        this.#db.prepare(`INSERT INTO messages(id,sender_address,original_target,body,reply_to,fingerprint,created_at,resolution_scope,resolution_version,resolution_mode,resolution_kind)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id, senderAddress, operation === 'reply' ? resolution.target : target, body, replyTo, digest, now, resolutionScope, resolutionVersion, resolutionMode, resolution.kind)
         const insertDelivery = this.#db.prepare(`INSERT INTO deliveries(message_id,recipient_address,state,detail,participant,remote_grant_id,peer_grant_id,sender_epoch)
           VALUES(?,?,?,?,?,?,?,?)`)
         for (const recipient of targets) {
@@ -374,6 +387,40 @@ export class Store {
     })
     if (result?.error) throw new RoutingError(result.error.status, result.error.code)
     return result
+  }
+
+  #resolveTarget(senderAddress, parsed, target) {
+    const cards = parsed.scope ? null : this.#readCards()
+    if (parsed.kind === 'name') {
+      const reserved = parsed.scope || this.#directory.reservedNames(senderAddress).has(parsed.name)
+      if (!parsed.scope) {
+        const address = this.#nicknames.resolve(parsed.name, reserved, cards)
+        if (address) return { targets: [{ address, joined: true }],
+          resolution: { kind: 'nickname', target, mode: 'unicast', targets: [address] } }
+      }
+      if (reserved) {
+        const { scope, name, mode, version, targets } = this.#directory.resolve(senderAddress, parsed)
+        if (mode === 'unicast' && !targets[0].joined) throw new RoutingError(409, 'recipient-left')
+        if (mode === 'group' && !targets.some(item => item.joined)) throw new RoutingError(409, 'empty-group')
+        return { targets, resolution: { kind: 'name', target, scope, name, mode, version, targets: targets.map(item => item.address) } }
+      }
+    }
+    const recipient = matchCard(buildRoster(this.listSessions(parsed.code), cards), parsed)
+    if (!recipient) {
+      if ((parsed.kind === 'shortcode' || parsed.node === '.') && this.getSessionByShortcode(parsed.code)) {
+        throw new RoutingError(409, 'recipient-left')
+      }
+      throw new RoutingError(404, 'target-not-found')
+    }
+    const destination = { address: recipient.address, joined: true }
+    if (recipient.remote) {
+      destination.address = rememberRemoteEndpoint(this.#db, this.#nodeId, recipient)
+      destination.remote = true
+      destination.homeNodeId = recipient.homeNodeId
+      destination.grantId = cards.remote.find(card => card.homeNodeId === recipient.homeNodeId && card.address === recipient.address).grantId
+    }
+    const kind = parsed.kind === 'name' ? 'public-name' : 'shortcode'
+    return { targets: [destination], resolution: { kind, target, mode: 'unicast', targets: [recipient.address] } }
   }
 
   // The caller revokes membership or replaces the binding in this transaction.
@@ -417,8 +464,7 @@ export class Store {
       const messageView = row => ({
         id: row.id, senderAddress: row.sender_address, senderShortcode: row.sender_shortcode, target: row.original_target,
         body: row.body, replyTo: row.reply_to, createdAt: row.created_at,
-        resolution: row.resolution_mode ? { kind: row.resolution_scope ? 'name' : row.reply_to ? 'reply' : 'shortcode', scope: row.resolution_scope, version: row.resolution_version, mode: row.resolution_mode,
-          targets: this.#db.prepare('SELECT recipient_address FROM deliveries WHERE message_id=? ORDER BY recipient_address').all(row.id).map(item => item.recipient_address) } : null,
+        resolution: readResolution(row, this.#db.prepare('SELECT recipient_address FROM deliveries WHERE message_id=? ORDER BY recipient_address').all(row.id).map(item => item.recipient_address)),
         deliveries: this.#db.prepare(`SELECT d.*,s.shortcode AS recipient_shortcode FROM deliveries d JOIN endpoints s ON s.endpoint_key=d.recipient_address
           WHERE d.message_id=? ORDER BY d.recipient_address`).all(row.id).map(delivery => ({
             recipientAddress: delivery.recipient_address, recipientShortcode: delivery.recipient_shortcode, state: delivery.state,
@@ -611,8 +657,7 @@ export class Store {
     const recipients = this.#db.prepare('SELECT recipient_address,state,attempt_count,last_attempt_id,detail,participant FROM deliveries WHERE message_id=?').all(messageId)
     if (message.sender_address !== participantAddress && !recipients.some(row => row.recipient_address === participantAddress && row.participant)) throw new Error('Not a message participant')
     return { id: message.id, senderAddress: message.sender_address, target: message.original_target, replyTo: message.reply_to, createdAt: message.created_at,
-      resolution: message.resolution_mode ? { kind: message.resolution_scope ? 'name' : message.reply_to ? 'reply' : message.original_target.includes('@') ? 'shortcode' : 'public-name', scope: message.resolution_scope, version: message.resolution_version, mode: message.resolution_mode,
-        targets: recipients.map(row => row.recipient_address) } : null,
+      resolution: readResolution(message, recipients.map(row => row.recipient_address)),
       deliveries: recipients.map(row => ({ recipientAddress: row.recipient_address, state: row.state, attemptCount: row.attempt_count, attemptId: row.last_attempt_id, detail: row.detail })) }
   }
 

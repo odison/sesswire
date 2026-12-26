@@ -141,7 +141,8 @@ for (const version of [2, 3]) {
     assert.equal(store.claimDelivery({ ...binding, requestId: randomUUID() }), null)
     const migrated = new DatabaseSync(path, { readOnly: true })
     try {
-      assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 7)
+      assert.equal(migrated.prepare('SELECT version FROM schema_meta').get().version, 8)
+      assert.equal(migrated.prepare('SELECT count(*) AS n FROM nicknames').get().n, 0)
       assert.deepEqual(migrated.prepare('PRAGMA foreign_key_check').all(), [])
     } finally { migrated.close() }
   })
