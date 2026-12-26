@@ -124,7 +124,7 @@ export function reconnectDelay(attempt, conflict, random = Math.random()) {
 
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
-  product, enqueue, streamInput, onObserved, canClaim, autoJoinOnTool = true,
+  product, enqueue, streamInput, onObserved, canClaim, canAutoJoin, autoJoinOnTool = true,
   displayName = null, projectPath = null, watchDisconnect = false,
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
@@ -228,7 +228,6 @@ export function createSessionClient({
     if (closed || retries.has(nativeId)) return
     const conflict = error?.status === 409 && error.message === 'active-runtime-binding'
     const timer = setTimeout(() => {
-      retries.delete(nativeId)
       if (!closed) void observe(nativeId, attempt + 1).catch(() => {})
     }, retryDelay(attempt, conflict))
     retries.set(nativeId, { timer, conflict })
@@ -237,7 +236,7 @@ export function createSessionClient({
   async function start(nativeId, { autoJoin = readAutoJoin(env, product), explicitJoin = false } = {}) {
     // A tool may already be observing without permission to join. Wait for
     // that observation to finish so it cannot swallow a display request.
-    if (!autoJoinOnTool && autoJoin && observing.has(nativeId)) await observing.get(nativeId).catch(() => {})
+    if (!autoJoinOnTool && autoJoin && observing.has(nativeId)) await observing.get(nativeId).pending.catch(() => {})
     if (closed) return null
     if (explicitJoin === true) joinModes.set(nativeId, 'explicit')
     else if (autoJoin === true) joinModes.set(nativeId, 'automatic')
@@ -247,8 +246,9 @@ export function createSessionClient({
 
   async function observe(nativeId, attempt = 0, allowAutoJoin = true) {
     const retry = retries.get(nativeId)
-    if (retry) throw new Error(retry.conflict ? 'active-runtime-binding' : 'router-unavailable')
-    if (observing.has(nativeId)) return observing.get(nativeId)
+    if (retry && !attempt) throw new Error(retry.conflict ? 'active-runtime-binding' : 'router-unavailable')
+    if (retry) retries.delete(nativeId)
+    if (observing.has(nativeId)) return observing.get(nativeId).pending
     const pending = (async () => {
       let { session } = await post('/v1/session/observe', {
         ...identity(nativeId), displayName, projectPath
@@ -266,7 +266,8 @@ export function createSessionClient({
           observed.set(nativeId, session)
         }
         joinModes.delete(nativeId)
-      } else if (!closed && allowAutoJoin && mode === 'automatic' && !upgradeRequired && !session.joined && !session.left) {
+      } else if (!closed && allowAutoJoin && mode === 'automatic' && !upgradeRequired &&
+          !session.joined && !session.left && (!canAutoJoin || canAutoJoin(nativeId))) {
         try {
           const value = await post('/v1/session/join', { ...identity(nativeId), automatic: true })
           session = value.session
@@ -290,7 +291,8 @@ export function createSessionClient({
       if (!error?.status || error.status >= 500) throw new Error('router-unavailable')
       throw error
     }).finally(() => observing.delete(nativeId))
-    observing.set(nativeId, pending)
+    // Preserve the reason for retry until this observation actually completes.
+    observing.set(nativeId, { pending, retry })
     return pending
   }
 
@@ -555,7 +557,7 @@ export function createSessionClient({
   }
 
   function snapshot(nativeId) {
-    const retry = retries.get(nativeId)
+    const retry = retries.get(nativeId) ?? observing.get(nativeId)?.retry
     return { session: observed.get(nativeId), retrying: !!retry, conflict: !!retry?.conflict, upgradeRequired }
   }
 

@@ -24,6 +24,8 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
       retryDelay: (attempt, conflict) => conflict ? 2000 : reconnectDelay(attempt, false),
       // Codex can kill the old MCP outright on /resume, without closing stdin.
       watchDisconnect: true, ...options, env, product: 'codex', enqueue, autoJoinOnTool: false,
+      // Tool metadata can identify a child while observe or a retry is in flight.
+      canAutoJoin: id => !threads.get(id).child,
       canClaim: id => {
         const thread = threads.get(id)
         return !thread.paused && (!thread.displayed || thread === display?.thread)

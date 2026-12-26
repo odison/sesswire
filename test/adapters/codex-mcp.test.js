@@ -861,6 +861,68 @@ test('Codex tools never borrow display identity or auto-join background and exec
   assert.equal(current().joined, true)
 })
 
+for (const retry of [false, true]) {
+  test('a subagent identified during ' + (retry ? 'a conflict retry' : 'initial observation') + ' requires explicit join', async t => {
+    const resume = deferred()
+    let attempts = 0
+    let held = false
+    const { adapter, current, requests } = await displayFixture(t, {
+      retryDelay: () => 10,
+      async fetchImpl(url, init) {
+        if (url.endsWith('/observe')) {
+          attempts++
+          if (retry && attempts === 1) return Response.json({ error: 'active-runtime-binding' }, { status: 409 })
+          held = true
+          await resume.promise
+        }
+        return fetch(url, init)
+      }
+    })
+    let tool
+    try {
+      await readStatus(adapter)
+      await waitFor(() => held, 'observation did not start')
+      const req = toolRequest(1, 'sesswire_identity', {}, threadA, 'params')
+      req.params._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
+      tool = adapter.handle(req)
+      await tick()
+    } finally { resume.resolve() }
+    await tool
+    await waitFor(() => current()?.online, 'not observed')
+    assert.equal(requests.some(x => x.path.endsWith('/join')), false)
+    assert.equal(current().joined, false)
+    await adapter.handle(toolRequest(2, 'sesswire_join'))
+    assert.equal(current().joined, true)
+    assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [undefined])
+  })
+}
+
+test('a pending router retry keeps the previous binding offline until observation succeeds', async t => {
+  const resume = deferred()
+  let attempts = 0
+  let completed = 0
+  const { adapter } = await displayFixture(t, {
+    retryDelay: () => 10, onObserved: () => completed++,
+    async fetchImpl(url, init) {
+      if (url.endsWith('/observe')) {
+        attempts++
+        if (attempts === 2) throw new Error('offline')
+        if (attempts === 3) await resume.promise
+      }
+      return fetch(url, init)
+    }
+  })
+  try {
+    await readStatus(adapter)
+    await waitFor(() => completed === 1, 'initial observation failed')
+    await adapter.handle(toolRequest(1, 'sesswire_identity'))
+    await waitFor(() => attempts === 3, 'retry did not start')
+    assert.match(JSON.stringify(await readStatus(adapter)), /已断开/)
+  } finally { resume.resolve() }
+  await waitFor(() => completed === 2, 'retry did not finish')
+  assert.doesNotMatch(JSON.stringify(await readStatus(adapter)), /已断开/)
+})
+
 test('a foreground resume with no known subagent call may join, then leave survives another process', async t => {
   const { adapter, current, requests, open } = await displayFixture(t)
   await readStatus(adapter, threadB)
