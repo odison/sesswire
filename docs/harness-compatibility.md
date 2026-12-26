@@ -21,6 +21,7 @@ Status in this document is current as of December 26, 2026.
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI queued the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
+| OpenCode CLI | TUI and server plugins | Experimental | Explicit join. Shared tabs affect background availability. Installer integration is pending. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -38,6 +39,18 @@ A test result should state which layer was proven:
 4. **Agent processed**: the agent produced an explicit reply or other application-level result.
 
 Only the first two layers can be inferred from a normal `accepted` delivery record. The third and fourth layers require product-specific evidence.
+
+### OpenCode CLI verification
+
+The [adapter design](archive/engineering-history/specs/2026-12-26-opencode-adapter-design.md) covers the local interactive CLI. The server plugin registers all nine shared tools. The TUI plugin maintains a separate binding for each root session opened in this process. Use `sesswire_join` to join explicitly. Closing the window preserves membership. Use `sesswire_leave` to opt out. A child session or a one-shot run cannot create its own binding.
+
+Windows tests with OpenCode 2.5.1, a temporary router and a scripted local model exercised all nine tools, linked replies in both directions, zero delivery attempts while the recipient window was closed, and recovery of the original shortcode on reopen. Run the [isolated acceptance check](../tools/acceptance/opencode/smoke.py) from the repository root with Python, pywinpty, OpenCode CLI and Node.js 24 on PATH. The check loads both plugin entry points in a disposable profile. The installer does not configure these plugins yet.
+
+Three limits apply.
+
+- Windows that share a tab list can remove each other's background tabs. A visited root stays bound while its tab exists or the window shows that root or one of its child pages. Reopening a shared tab elsewhere does not restore this window's released binding.
+- An accepted message has entered the native queue. After a service restart, an item can remain there until the next prompt. In the tested version a new queued prompt let the older item run first. Reopening the window alone did not wake it within five seconds.
+- Upgrade all peers receiving or forwarding the directory before sharing an OpenCode card. Older nodes can reject the complete directory snapshot, preventing updates for other products as well.
 
 ### GitHub Copilot CLI verification
 
