@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Store } from '../../src/core/store.js'
 import { Router } from '../../src/core/router.js'
 import { createSessionClient } from '../../src/adapters/session-client.js'
+import { runNetwork } from '../../src/cli/network.js'
+import { localPaths } from '../../src/runtime/config.js'
 
 const token = 'local-test-token-with-enough-entropy-0123456789'
 function fixture(t) {
@@ -238,6 +240,8 @@ test('the adapter can read a 500-session directory and a complete 256-member gro
       const peer = router.observe({ ...identity('copilot', 'test', 'peer-' + i, 'runtime-' + i), ...metadata })
       router.join(peer.address)
       codes.push(peer.shortcode)
+      // Synchronous setup must not starve the client's own request deadline.
+      if (i % 20 === 0) await new Promise(resolve => setImmediate(resolve))
     }
     const directory = await client.callTool('sender', 'sesswire_directory')
     assert.equal(directory.sessions.length, 500)
@@ -256,6 +260,24 @@ test('the adapter can read a 500-session directory and a complete 256-member gro
     assert.deepEqual(receipt.deliveries.map(d => d.recipientAddress).sort(), addresses.sort())
     assert.equal(store.observe({ sessionLimit: 1, messageLimit: 1, messageId: null }).counts.messages, 1)
   } finally { await client.close() }
+})
+
+test('a slow first network activation outlives the idle limit for both the router and the CLI', async t => {
+  const { router, store, dir } = fixture(t)
+  const adminToken = 'a'.repeat(64)
+  const view = { nodeId: randomUUID(), interfaces: [], pending: [], peers: [] }
+  const service = createRouterServer({ router, store, token, adminToken, network: {
+    execute: async () => { await new Promise(resolve => setTimeout(resolve, 6000)); return view }
+  } })
+  t.after(() => service.close())
+  const { port } = await listen(service)
+  const env = { LOCALAPPDATA: dir, SESSWIRE_URL: 'http://127.0.0.1:' + port }
+  const { adminTokenPath } = localPaths(env)
+  mkdirSync(dirname(adminTokenPath), { recursive: true })
+  writeFileSync(adminTokenPath, adminToken)
+  let output = ''
+  await runNetwork(['enable', '127.0.0.1', '--json'], { env, stdout: { write: text => { output += text } } })
+  assert.deepEqual(JSON.parse(output), view)
 })
 
 test('unauthorized or malformed requests do not observe sessions or mutate data', async t => {

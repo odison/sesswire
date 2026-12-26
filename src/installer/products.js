@@ -1,0 +1,343 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { addCodex, removeCodex, validateCodex } from './codex.js'
+import { atomicWrite, readOptional } from './files.js'
+import { addKey, removeKey, readJson } from './json.js'
+import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
+
+const launcher = 'sesswire-qoder.mjs'
+const qoderCommand = "import '../app/current/tools/sessions/qoder-sdk.js'\n"
+const names = {
+  codex: ['config.toml'], claude: ['settings.json', known, installed],
+  copilot: ['settings.json'], qoder: [launcher]
+}
+
+function directories(root, env) {
+  return {
+    codex: resolve(env.CODEX_HOME || join(homedir(), '.codex')),
+    claude: resolve(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')),
+    copilot: resolve(env.COPILOT_HOME || join(homedir(), '.copilot')),
+    qoder: join(root, 'bin')
+  }
+}
+
+async function readFile(path) {
+  try {
+    if (!(await lstat(path)).isFile()) throw new Error('Expected a regular product configuration file')
+    return await readOptional(path)
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+}
+
+export async function integrations(root) {
+  const path = join(root, 'integrations.json')
+  const original = await readFile(path)
+  let data
+  try {
+    data = original === undefined ? { version: 1, products: {}, changes: [] } : JSON.parse(original)
+    if (data.version === 1 && Array.isArray(data.changes) && data.products && !Array.isArray(data.products) &&
+        typeof data.products === 'object' && Object.entries(data.products).every(([key, value]) =>
+          Object.hasOwn(names, key) && typeof value.autoJoin === 'boolean') && data.changes.every(change =>
+          Object.hasOwn(data.products, change.product) && names[change.product].includes(change.file) && Array.isArray(change.edits))) {
+      return { path, original, data }
+    }
+  } catch { /* Do not expose configuration data in parse errors. */ }
+  throw new Error('Invalid or unsupported integrations.json. No product configuration was changed.')
+}
+
+// Only new registrations get this ID. A user can uninstall and reinstall an
+// identical entry, so matching the product name and settings alone is unsafe.
+export function migrationChanges(record, selection) {
+  const plan = { installationId: randomUUID(), added: [], autoJoin: {}, updated: {}, priorIds: {} }
+  for (const [product, { autoJoin }] of Object.entries(selection.install)) {
+    const prior = record.data.products[product]
+    if (!prior) {
+      plan.added.push(product)
+      plan.autoJoin[product] = autoJoin
+    } else if (prior.autoJoin !== autoJoin) {
+      plan.updated[product] = { before: prior.autoJoin, after: autoJoin }
+      plan.priorIds[product] = record.data.changes.find(item => item.product === product)?.installationId ?? null
+    }
+  }
+  selection.installationId = plan.installationId
+  return plan
+}
+
+export function reverseMigration(record, plan, warn = console.warn) {
+  const selection = { install: {}, remove: [] }
+  if (!plan) return selection
+  const { products, changes } = record.data
+  for (const product of [...plan.added, ...Object.keys(plan.updated)]) {
+    if (!Object.hasOwn(products, product)) continue
+    const added = plan.added.includes(product)
+    const expected = added ? plan.autoJoin[product] : plan.updated[product].after
+    const id = added ? plan.installationId : plan.priorIds[product]
+    const entries = changes.filter(item => item.product === product)
+    if (products[product].autoJoin !== expected || (added && !id) || (id && !entries.length) ||
+        (!added && typeof plan.updated[product].before !== 'boolean') ||
+        entries.some(item => (item.installationId ?? null) !== id)) {
+      warn('Preserved a changed or reinstalled ' + product + ' integration.')
+      continue
+    }
+    if (added) selection.remove.push(product)
+    else selection.install[product] = { autoJoin: plan.updated[product].before }
+  }
+  return selection
+}
+
+async function loadFiles(product, directory) {
+  const files = {}
+  for (const name of names[product]) {
+    const path = join(directory, name)
+    const original = await readFile(path)
+    files[name] = { product, name, path, original, text: original ?? '', edits: [] }
+  }
+  return files
+}
+
+function undoFile(product, file, change, warn) {
+  if (file.path !== change.path) throw new Error('Product profile changed. Use the original ' + product + ' directory to uninstall.')
+  for (let index = change.edits.length - 1; index >= 0; index--) {
+    const edit = change.edits[index]
+    let result
+    if (product === 'codex') result = removeCodex(file.text, edit)
+    else if (product === 'qoder') result = file.text === qoderCommand ? { text: '' } : { modified: true }
+    else if (change.file === installed && edit.keys[0] === 'version' && Object.keys(readJson(file.text).plugins ?? {}).length) continue
+    else result = removeKey(file.text, edit)
+    if (result.modified) { warn('Preserved a changed or missing ' + product + ' setting in ' + change.file); continue }
+    file.text = result.text
+    // Remember only the keys that were actually removed, not ones the user changed.
+    file.removed ??= []
+    file.removed.unshift(index)
+  }
+  if (file.original === undefined || (!change.existed && file.text === '')) file.text = undefined
+}
+
+async function validate({ product, files, run, current, removing }) {
+  if (product === 'codex') {
+    await isolated(home => validateCodex({ text: files['config.toml'].text ?? '', home, run }))
+  } else if (product !== 'qoder') {
+    await validatePlugin({ product, files, run, current, removing })
+  }
+}
+
+async function replace(file, value, expected) {
+  if (await readFile(file.path) !== expected) throw new Error('Product configuration changed during installation. Please retry.')
+  if (value === undefined) await rm(file.path, { force: true })
+  else await atomicWrite(file.path, value)
+}
+
+function digest(text) {
+  return text === undefined ? null : createHash('sha256').update(text).digest('hex')
+}
+
+// Include registration IDs so an identical-looking later installation belongs
+// to the user. Do not copy unrelated product settings into the recovery plan.
+function registration(data, product) {
+  return digest(JSON.stringify([data.products[product], data.changes.filter(item => item.product === product)]))
+}
+
+async function saveProducts(root, pending, before, after) {
+  const parent = join(root, 'backups')
+  await mkdir(parent, { recursive: true, mode: 0o700 })
+  if (!(await lstat(parent)).isDirectory()) throw new Error('Invalid backup directory')
+  const backup = await mkdtemp(join(parent, 'products-'))
+  const files = []
+  for (const [index, file] of pending.entries()) {
+    if (file.original !== undefined) await atomicWrite(join(backup, String(index) + '.bak'), file.original)
+    const { product, name, path, edits, removed } = file
+    files.push({ product, name, path, edits, removed, before: digest(file.original), after: digest(file.text) })
+  }
+  const products = {}
+  for (const product of Object.keys(names)) {
+    const expected = registration(after, product)
+    if (registration(before, product) !== expected) products[product] = expected
+  }
+  const manifest = JSON.stringify({ files, products })
+  await atomicWrite(join(backup, 'files.json'), manifest)
+  await atomicWrite(join(backup, 'writing'), '-1')
+  return { backup: basename(backup), digest: digest(manifest) }
+}
+
+// A user can edit unrelated settings after an interrupted uninstall. Re-add
+// only missing keys, using the original registration from the private backup.
+async function restoreRemoved(root, file, text, before, warn) {
+  const change = before.changes.find(item => item.product === file.product && item.file === file.name)
+  const current = join(await realpath(root), 'app', 'current')
+  for (const index of file.removed) {
+    const edit = change.edits[index]
+    try {
+      if (file.product === 'codex') text = addCodex(text, current).text
+      else text = addKey(text, edit.keys, edit.after, { replace: edit.before === false }).text
+    } catch (error) {
+      if (!/conflict/i.test(error.message)) throw error
+      warn('Preserved a changed ' + file.product + ' setting in ' + file.name)
+    }
+  }
+  return text
+}
+
+async function readProductBackup(root, plan, env, record) {
+  if (!/^products-[a-zA-Z0-9]+$/.test(plan?.backup)) throw new Error('Invalid product backup')
+  const parent = join(root, 'backups')
+  const dir = join(parent, plan.backup)
+  for (const path of [parent, dir]) {
+    let entry
+    try { entry = await lstat(path) }
+    catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error }
+    if (!entry?.isDirectory()) throw new Error('Invalid product backup directory')
+  }
+  const manifest = await readFile(join(dir, 'files.json'))
+  if (!manifest || digest(manifest) !== plan.digest) throw new Error('Damaged product backup manifest')
+  const { files, products } = JSON.parse(manifest)
+  const writing = await readFile(join(dir, 'writing'))
+  const last = Number(writing)
+  if (String(last) !== writing || !Number.isSafeInteger(last) || last < -1 || last >= files.length) {
+    throw new Error('Invalid product backup progress')
+  }
+  if (last === -1) return
+  const homes = directories(root, env)
+  // Check every path and backup before reverting any file. Never take a
+  // destination path directly from a journal or follow a profile change.
+  for (const [index, file] of files.entries()) {
+    const { product, name } = file
+    const path = index === files.length - 1 ? record.path
+      : Object.hasOwn(products, product) && names[product]?.includes(name) && join(homes[product], name)
+    if (file.path !== path) throw new Error('Product profile changed. Retry with the original configuration directories.')
+    file.original = await readFile(join(dir, String(index) + '.bak'))
+    if (digest(file.original) !== file.before) throw new Error('Damaged product backup')
+  }
+  const registry = files.pop()
+  return { registry, products, attempted: files.slice(0, last + 1), registryAttempted: last === files.length }
+}
+
+function restoreRegistrations(registry, products, before, record, warn) {
+  const actual = digest(record.original)
+  const keep = new Set()
+  let restored = registry.original
+  if (actual !== registry.before && actual !== registry.after) {
+    // Merge only registrations that still match what this transaction wrote.
+    const data = structuredClone(record.data)
+    for (const [product, expected] of Object.entries(products)) {
+      const registered = registration(data, product)
+      if (registered === registration(before, product)) continue
+      if (registered !== expected) {
+        warn('Preserved a changed or reinstalled ' + product + ' integration.')
+        keep.add(product)
+        continue
+      }
+      if (before.products[product] && data.products[product]) {
+        data.products[product].autoJoin = before.products[product].autoJoin
+      } else if (before.products[product]) {
+        data.products[product] = before.products[product]
+        data.changes.push(...before.changes.filter(item => item.product === product))
+      } else {
+        delete data.products[product]
+        data.changes = data.changes.filter(item => item.product !== product)
+      }
+    }
+    restored = JSON.stringify(data) === JSON.stringify(record.data) ? record.original : JSON.stringify(data, null, 2) + '\n'
+  }
+  return { restored, keep }
+}
+
+// The integration record is always written last. An interrupted install may
+// have changed any prefix of the files, with no new registration visible yet.
+export async function recoverProducts(root, plan, { env = process.env, warn = console.warn } = {}) {
+  const record = await integrations(root)
+  const backup = await readProductBackup(root, plan, env, record)
+  if (!backup) return
+  const { registry, products, attempted, registryAttempted } = backup
+  const before = registry.original === undefined ? { products: {}, changes: [] } : JSON.parse(registry.original)
+  const { restored, keep } = restoreRegistrations(registry, products, before, record, warn)
+  for (const file of attempted) {
+    if (keep.has(file.product)) continue
+    const current = await readFile(file.path)
+    if (current === file.original) continue
+    let text = file.original
+    if (digest(current) !== file.after) {
+      if (!current || file.product === 'qoder') {
+        warn('Preserved a changed or missing ' + file.product + ' file.')
+        continue
+      }
+      if (file.removed) text = await restoreRemoved(root, file, current, before, warn)
+      else {
+        const edited = { path: file.path, original: current, text: current }
+        undoFile(file.product, edited, { ...file, file: file.name, existed: file.original !== undefined }, warn)
+        text = edited.text
+      }
+    }
+    if (text !== current) await replace(file, text, current)
+  }
+  if (registryAttempted && restored !== record.original) await replace(record, restored, record.original)
+}
+
+// Validate all proposed files before the first replacement. Keep the rollback
+// function available until the router health check and release commit finish.
+export async function configure({ root, current, selection, record, prepare, env = process.env, run = runProduct, warn = console.warn }) {
+  const { install, remove, experimental } = selection
+  const data = structuredClone(record.data)
+  const homes = directories(root, env)
+  const pending = []
+  for (const product of [...remove, ...Object.keys(install)]) {
+    const removing = remove.includes(product)
+    if (removing && !data.products[product]) continue
+    if (!removing && data.products[product]) { data.products[product].autoJoin = install[product].autoJoin; continue }
+    const directory = homes[product]
+    const files = await loadFiles(product, directory)
+    if (removing) {
+      for (const change of data.changes.filter(item => item.product === product)) {
+        undoFile(product, files[change.file], change, warn)
+      }
+      delete data.products[product]
+      data.changes = data.changes.filter(item => item.product !== product)
+    } else {
+      if (product === 'codex') {
+        const file = files['config.toml']
+        const added = addCodex(file.text, current)
+        file.text = added.text
+        file.edits.push(added.change)
+      } else if (product === 'qoder') {
+        const file = files[launcher]
+        if (file.original !== undefined) throw new Error('Qoder launcher conflict')
+        file.text = qoderCommand
+        file.edits.push({ key: launcher, before: null, after: qoderCommand })
+      } else await addPlugin({ product, files, directory, current, run, experimental })
+      data.products[product] = install[product]
+      const installationId = selection.installationId ?? randomUUID()
+      for (const [name, file] of Object.entries(files)) {
+        data.changes.push({ product, installationId, file: name, path: file.path, existed: file.original !== undefined, edits: file.edits })
+      }
+    }
+    const changed = Object.values(files).filter(file => file.original !== file.text)
+    if (changed.length) await validate({ product, files, current, run, removing })
+    pending.push(...changed)
+  }
+  if (JSON.stringify(data) !== JSON.stringify(record.data)) {
+    pending.push({ ...record, text: JSON.stringify(data, null, 2) + '\n' })
+  }
+  const done = []
+  const undo = async () => {
+    for (const file of done.toReversed()) await replace(file, file.original, file.text)
+  }
+  if (pending.length) {
+    const saved = await saveProducts(root, pending, record.data, data)
+    await prepare?.(saved)
+    const progress = join(root, 'backups', saved.backup, 'writing')
+    try {
+      for (const [index, file] of pending.entries()) {
+        // Bound recovery to attempted files, including a crash during atomic rename.
+        await atomicWrite(progress, String(index))
+        await replace(file, file.text, file.original)
+        done.push(file)
+      }
+    } catch (error) {
+      // A failed compare-and-replace did not write the concurrent editor's file.
+      await atomicWrite(progress, String(done.length - 1))
+      await undo()
+      throw error
+    }
+  }
+  return undo
+}

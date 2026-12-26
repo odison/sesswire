@@ -265,7 +265,9 @@ test('Windows stop retains the PID on timeout and can stop a supervisor between 
   await mkdir(runtime, { recursive: true })
   await mkdir(scripts)
   await mkdir(join(local, 'Sesswire'))
-  await copyFile(new URL('../../scripts/stop.ps1', import.meta.url), join(scripts, 'stop.ps1'))
+  for (const script of ['stop.ps1', 'resolve-install.ps1']) {
+    await copyFile(new URL('../../scripts/' + script, import.meta.url), join(scripts, script))
+  }
   const script = join(runtime, 'supervisor.js')
   await writeFile(script, 'process.send("ready"); process.on("disconnect", () => process.exit())')
   const owner = spawn(process.execPath, [script], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
@@ -290,7 +292,13 @@ test('Windows stop retains the PID on timeout and can stop a supervisor between 
   assert.match(timedOut.output, /timed out/i)
   assert.equal(await readFile(pidPath, 'utf8'), String(owner.pid))
   assert.equal(owner.exitCode, null)
-  const stopped = await run(stop)
+  // Windows keeps a dead parent's PID, which may now belong to the supervisor.
+  // Report this older test process as such an orphan. It must not be stopped or block shutdown.
+  const orphan = `function Get-CimInstance($ClassName, $Filter) {
+    CimCmdlets\\Get-CimInstance $ClassName -Filter $Filter
+    if ($Filter -like 'ParentProcessId=*') { CimCmdlets\\Get-CimInstance $ClassName -Filter 'ProcessId=${process.pid}' }
+  }; function taskkill.exe { if ($args -contains '/T') { throw 'Must not stop a tree by parent PID' }; & "$env:SystemRoot\\System32\\taskkill.exe" @args }; `
+  const stopped = await run(orphan + stop)
   assert.equal(stopped.code, 0, stopped.output)
   assert.ok(Array.isArray(await deadline(exited)), 'supervisor still running after stop')
   await assert.rejects(stat(pidPath), { code: 'ENOENT' })

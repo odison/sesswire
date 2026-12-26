@@ -147,6 +147,9 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new HttpError(415, 'json-required')
       const body = await readJson(req)
       if (!isObject(body)) throw new HttpError(400, 'object-required')
+      // The first activation loads certificate modules, which can exceed the
+      // idle limit on a cold disk. The body is complete, so allow the work to finish.
+      if (isNetwork || (isAdmin && req.url.startsWith('/v1/admin/network/'))) res.setTimeout(60_000)
       if (isNetwork) return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
       if (isAdmin) {
         if (req.url === '/v1/admin/nickname/transfer') {

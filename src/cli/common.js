@@ -20,14 +20,14 @@ export function localEndpoint(env) {
   return `http://127.0.0.1:${port}`
 }
 
-export async function adminRequest(env, path, body) {
+export async function adminRequest(env, path, body, timeoutMs = 5000) {
   const endpoint = localEndpoint(env)
   let token
   try { token = (await readFile(localPaths(env).adminTokenPath, 'utf8')).trim() }
   catch { throw new CliError('Local admin.token was not found. Start Sesswire from this data directory first.') }
   if (!/^[0-9a-f]{64}$/i.test(token)) throw new CliError('Local admin.token is invalid.')
   let response
-  try { response = await fetch(endpoint + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) }) }
+  try { response = await fetch(endpoint + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) }) }
   catch { throw new CliError('Could not reach the local Sesswire management endpoint.') }
   let result
   try { result = await response.json() } catch { throw new CliError('Sesswire returned an invalid management response.') }
