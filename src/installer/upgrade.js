@@ -9,6 +9,7 @@ import { readOptional, writeJson } from './files.js'
 import { activate, preparePrevious } from './releases.js'
 import { verifyPrevious } from './legacy.js'
 import { writeRouterSettings } from './router-settings.js'
+import { recoverProducts } from './products.js'
 
 export async function offline(root, run) {
   const path = join(root, 'router.sqlite')
@@ -74,6 +75,27 @@ function candidateIdentity(journal, paths, current) {
   return candidate
 }
 
+// With no release switch, removing the journal commits the product changes.
+// Never restore a live database for a product-only operation.
+export async function applyProducts(root, paths, apply, finish) {
+  const marker = join(paths.app, 'restore.json')
+  let products, undo
+  try {
+    undo = await apply(async saved => {
+      await writeJson(marker, { phase: 'products', products: saved })
+      products = saved
+    })
+    await finish?.()
+  } catch (error) {
+    if (products) {
+      await recoverProducts(root, products)
+      await rm(marker)
+    } else await undo?.()
+    throw error
+  }
+  if (products) await rm(marker)
+}
+
 export async function upgrade({ root, paths, state, id, values, port, namespace, service, apply,
   previous, migration, previousSettings }) {
   const target = join(paths.versions, id)
@@ -85,11 +107,10 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   const before = await inspect(root)
   const changed = id !== state.current || previousPort !== port || state.namespace !== namespace
   if (!changed) {
-    const undo = await apply()
-    try {
+    await applyProducts(root, paths, apply, async () => {
       await writeRouterSettings(root, { port, namespace })
       await service?.('start', port)
-    } catch (error) { await undo?.(); throw error }
+    })
     return state
   }
   if (!values.rollback && (wasRunning || before.version) && !values['confirm-upgrade']) {
@@ -110,7 +131,7 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   const marker = join(paths.app, 'restore.json')
   let saved, undo
   const journal = { previous: state.current ?? previous ?? null, previousPort, previousNamespace,
-    release: id, port, namespace, restart: wasRunning, phase: 'prepared', candidate: null, migration }
+    release: id, port, namespace, restart: wasRunning, phase: 'prepared', candidate: null, products: null, migration }
   try {
     saved = await offline(root, async () => {
       if (service) await checkPort(previousPort)
@@ -141,7 +162,10 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
       await verify(root, baseline)
       await writeRouterSettings(root, { port, namespace })
     })
-    undo = await apply()
+    undo = await apply(async products => {
+      journal.products = products
+      await writeJson(marker, journal)
+    })
     if (service) {
       journal.phase = 'starting'
       await writeJson(marker, journal)
@@ -160,6 +184,10 @@ export async function recoverDatabase(root, paths, state, current, service, loss
   const data = await readOptional(marker)
   if (!data) return
   const journal = JSON.parse(data)
+  if (journal.phase === 'products') return async () => {
+    await recoverProducts(root, journal.products)
+    await rm(marker)
+  }
   const { backup, release, port, namespace, restart, previous, previousPort, previousNamespace } = journal
   const committed = state.current === release && (port === undefined || port === state.port) &&
     (namespace === undefined || namespace === state.namespace)
@@ -191,11 +219,10 @@ export async function recoverDatabase(root, paths, state, current, service, loss
       state = await activate(paths, state, previous, { metadata: { port: previousPort, namespace: previousNamespace } })
     }
     if (state.current && state.current.startsWith('previous-')) await writeRouterSettings(root, state)
-    try { await undoProducts?.(journal.migration) }
-    finally {
-      await rm(marker)
-      if (restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
-    }
+    if (journal.products) await recoverProducts(root, journal.products)
+    else await undoProducts?.(journal.products === undefined ? journal.migration : undefined)
+    await rm(marker)
+    if (restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
     return state
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { configure, integrations, migrationChanges, reverseMigration } from '../../src/installer/products.js'
+import { configure, integrations, migrationChanges, recoverProducts, reverseMigration } from '../../src/installer/products.js'
 import { known, installed } from '../../src/installer/plugins.js'
 import { readJson } from '../../src/installer/json.js'
 
@@ -47,7 +47,7 @@ async function fixture(t) {
   }
   const apply = async (install, remove = [], options = {}) => configure({ root, current, record: await integrations(root),
     env, run, warn: message => warnings.push(message), selection: { install, remove, experimental: true }, ...options })
-  return { root, apply, codex, copilot, claude, launcher, calls, warnings }
+  return { root, env, apply, codex, copilot, claude, launcher, calls, warnings }
 }
 
 test('selected products, private backups, repeated install, single and complete removal preserve exact input', async t => {
@@ -179,4 +179,144 @@ test('migration rollback works with older integration records and retains unrela
   const selection = reverseMigration(await integrations(root), plan)
   await apply({}, [], { selection })
   assert.deepEqual((await integrations(root)).data, data)
+})
+
+test('a partial write before integrations.json can be undone without a running product CLI', async t => {
+  const { apply, root, env, codex, copilot, launcher, warnings } = await fixture(t)
+  const original = '# private-value\r\n[tui]'
+  await writeFile(codex, original)
+  let saved
+  await apply(install, [], { prepare: async plan => {
+    saved = plan
+    assert.equal(await readFile(codex, 'utf8'), original)
+    assert.equal((await integrations(root)).original, undefined)
+  } })
+  assert.ok(saved)
+  const registry = await integrations(root)
+  await rm(registry.path)
+  await rm(launcher)
+  const changed = readJson(await readFile(copilot, 'utf8'))
+  changed.enabledPlugins[plugin] = { custom: true }
+  changed.theme = 'dark'
+  await writeFile(copilot, JSON.stringify(changed))
+  const manifest = join(root, 'backups', saved.backup, 'files.json')
+  assert.doesNotMatch(await readFile(manifest, 'utf8'), /private-value/)
+  const restore = () => recoverProducts(root, saved, { env, warn: message => warnings.push(message) })
+  await restore()
+  await restore()
+  assert.equal(await readFile(codex, 'utf8'), original)
+  assert.deepEqual(readJson(await readFile(copilot, 'utf8')), { theme: 'dark', enabledPlugins: changed.enabledPlugins })
+  assert.ok(warnings.some(warning => warning.includes('copilot')))
+  for (const path of [join(env.CLAUDE_CONFIG_DIR, 'settings.json'), join(env.CLAUDE_CONFIG_DIR, known),
+    join(env.CLAUDE_CONFIG_DIR, installed), registry.path, launcher]) {
+    await assert.rejects(readFile(path), { code: 'ENOENT' })
+  }
+})
+
+test('a damaged product backup or a different profile prevents recovery before any replacement', async t => {
+  const { apply, root, env, codex, launcher } = await fixture(t)
+  await writeFile(codex, '# before')
+  let saved
+  await apply({ qoder: enabled, codex: enabled }, [], { prepare: plan => { saved = plan } })
+  assert.ok(saved)
+  const after = await readFile(codex, 'utf8')
+  const other = { ...env, CODEX_HOME: join(root, 'other') }
+  await assert.rejects(recoverProducts(root, saved, { env: other }), /profile/i)
+  const file = join(root, 'backups', saved.backup, '1.bak')
+  await writeFile(file, 'private-value')
+  await assert.rejects(recoverProducts(root, saved, { env }), /backup/i)
+  assert.equal(await readFile(codex, 'utf8'), after)
+  assert.ok(await readFile(launcher))
+  await writeFile(file, '# before')
+  await recoverProducts(root, saved, { env })
+  assert.equal(await readFile(codex, 'utf8'), '# before')
+})
+
+test('recovery respects a later registration and restores only unchanged auto-join choices', async t => {
+  const { apply, root, env, launcher } = await fixture(t)
+  await apply({ codex: { autoJoin: false }, claude: enabled })
+  let saved
+  await apply({ codex: enabled, claude: { autoJoin: false }, qoder: enabled }, [], { prepare: plan => { saved = plan } })
+  assert.ok(saved)
+  await apply({ claude: enabled }, ['qoder'])
+  await apply({ qoder: enabled })
+  const latest = await integrations(root)
+  await recoverProducts(root, saved, { env, warn: () => {} })
+  const result = await integrations(root)
+  assert.deepEqual(result.data.products, { codex: { autoJoin: false }, claude: enabled, qoder: enabled })
+  assert.deepEqual(result.data.changes, latest.data.changes)
+  assert.ok(await readFile(launcher))
+})
+
+test('interrupted removal restores the original integration and launcher byte for byte', async t => {
+  const { apply, root, env, launcher } = await fixture(t)
+  await apply({ qoder: enabled })
+  const before = await integrations(root)
+  const command = await readFile(launcher)
+  let saved
+  await apply({}, ['qoder'], { prepare: plan => { saved = plan } })
+  assert.ok(saved)
+  await recoverProducts(root, saved, { env })
+  assert.equal((await integrations(root)).original, before.original)
+  assert.deepEqual(await readFile(launcher), command)
+})
+
+test('partial writes are still undone when the user changed a different integration', async t => {
+  const { apply, root, env, launcher } = await fixture(t)
+  await apply({ codex: enabled })
+  const before = await integrations(root)
+  let saved
+  await apply({ qoder: enabled }, [], { prepare: plan => { saved = plan } })
+  before.data.products.codex.autoJoin = false
+  await writeFile(before.path, JSON.stringify(before.data))
+  await recoverProducts(root, saved, { env })
+  await assert.rejects(readFile(launcher), { code: 'ENOENT' })
+  assert.deepEqual((await integrations(root)).data, before.data)
+})
+
+test('interrupted removal reinstates missing entries alongside newer user settings', async t => {
+  const { apply, root, env, codex, copilot, warnings } = await fixture(t)
+  await writeFile(codex, '# before\n')
+  await apply({ codex: enabled, copilot: enabled })
+  const before = await integrations(root)
+  let saved
+  await apply({}, ['codex', 'copilot'], { prepare: plan => { saved = plan } })
+  await writeFile(codex, '# user\n# before\n')
+  await writeFile(copilot, '{"theme":"dark","experimental":false}')
+  await recoverProducts(root, saved, { env, warn: message => warnings.push(message) })
+  assert.equal((await integrations(root)).original, before.original)
+  assert.match(await readFile(codex, 'utf8'), /^# user\n# before\n\[mcp_servers\.sesswire\]/)
+  const settings = readJson(await readFile(copilot, 'utf8'))
+  assert.equal(settings.enabledPlugins[plugin], true)
+  assert.equal(settings.theme, 'dark')
+  assert.equal(settings.experimental, false)
+  assert.ok(warnings.some(warning => warning.includes('copilot')))
+  await apply({}, ['codex', 'copilot'])
+  assert.equal(await readFile(codex, 'utf8'), '# user\n# before\n')
+  assert.deepEqual(readJson(await readFile(copilot, 'utf8')), { theme: 'dark', experimental: false })
+})
+
+test('a prepared transaction cannot undo user edits to a file it never reached', async t => {
+  const { root, apply, env, copilot } = await fixture(t)
+  let saved
+  await assert.rejects(apply(install, [], { prepare: plan => {
+    saved = plan
+    throw new Error('interrupted before any replacement')
+  } }), /interrupted/)
+  const user = '{"experimental":true,"theme":"dark"}'
+  await writeFile(copilot, user)
+  await recoverProducts(root, saved, { env })
+  assert.equal(await readFile(copilot, 'utf8'), user)
+})
+
+test('a replacement refused after a concurrent edit leaves the other writer in control', async t => {
+  const { root, apply, env, copilot } = await fixture(t)
+  let saved
+  const user = '{"experimental":true,"theme":"dark"}'
+  await assert.rejects(apply({ copilot: enabled }, [], { prepare: async plan => {
+    saved = plan
+    await writeFile(copilot, user)
+  } }), /changed during installation/)
+  await recoverProducts(root, saved, { env })
+  assert.equal(await readFile(copilot, 'utf8'), user)
 })

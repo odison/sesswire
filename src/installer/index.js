@@ -5,7 +5,7 @@ import { configure, integrations, migrationChanges, reverseMigration } from './p
 import { selectProducts } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
-import { offline, previousRelease, recoverDatabase, upgrade } from './upgrade.js'
+import { applyProducts, offline, previousRelease, recoverDatabase, upgrade } from './upgrade.js'
 import { readOptional } from './files.js'
 import { checkRouterEnvironment, readUserEnvironment, routerSettings } from './router-settings.js'
 import { removeStartup } from './startup.js'
@@ -74,13 +74,13 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     } finally { terminal?.close() }
     if (values.rollback && state.migration) selection = reverseMigration(record, state.migration)
     const migration = migrationChanges(record, selection)
-    const apply = () => configure({ root, current: paths.current, selection, record })
+    const apply = prepare => configure({ root, current: paths.current, selection, record, prepare })
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {
         if (windows) windowsScript(source, 'stop', port)
         await offline(root, () => {})
       }
-      await apply()
+      await applyProducts(root, paths, apply)
       if (selection.all) removeStartup(root, { startupDirectory })
       console.log('Removed selected integrations. Program and data retained.')
       return

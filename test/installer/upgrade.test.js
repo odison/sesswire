@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -15,8 +16,10 @@ const one = '1.0.0-123456789abc'
 const two = '2.0.0-123456789abc'
 
 async function setup(t) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'sesswire-upgrade-')))
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  const local = await realpath(await mkdtemp(join(tmpdir(), 'sesswire-upgrade-')))
+  const root = join(local, 'Sesswire')
+  await mkdir(root, { mode: 0o700 })
+  t.after(() => rm(local, { recursive: true, force: true, maxRetries: 3 }))
   const server = createServer().listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address()
@@ -188,3 +191,88 @@ test('first migration records the verified program before switching and restores
   await run(previous, { rollback: true })
   assert.equal(await realpath(join(app, 'current')), old)
 })
+
+// Exit the installer process directly so neither catch/finally nor the in-memory
+// undo callback can help. The simulated product needs no external CLI or profile.
+const interrupt = `
+  import { dirname, join } from 'node:path'
+  import { startSesswire } from './src/runtime/main.js'
+  import { readFile } from 'node:fs/promises'
+  import { configure, integrations, migrationChanges } from './src/installer/products.js'
+  import { withInstallation } from './src/installer/releases.js'
+  import { upgrade } from './src/installer/upgrade.js'
+  const [root, id, port, stage] = process.argv.slice(1)
+  const record = await integrations(root)
+  const selection = { install: { codex: { autoJoin: true }, qoder: { autoJoin: false } }, remove: [] }
+  const migration = migrationChanges(record, selection)
+  await withInstallation(root, (paths, state) => upgrade({
+    root, paths, state, id, port: Number(port), namespace: 'test', migration, values: { 'confirm-upgrade': true },
+    apply: async prepare => {
+      if (stage === 'marker') {
+        await readFile(join(paths.app, 'restore.json'))
+        process.exit(73)
+      }
+      const undo = await configure({ root, selection, record, current: paths.current, prepare,
+        run: () => '[{"name":"sesswire"}]' })
+      if (stage === 'applied') process.exit(73)
+      return undo
+    },
+    service: async action => {
+      if (action !== 'start' || stage !== 'starting') throw new Error('unexpected service command')
+      const router = await startSesswire({ env: { LOCALAPPDATA: dirname(root) }, port: Number(port) })
+      if (router.databasePath !== join(root, 'router.sqlite')) throw new Error('unexpected database')
+      process.exit(73)
+    }
+  }))
+`
+
+for (const stage of ['marker', 'applied', 'starting', 'repeat']) {
+  test('a new installer reverses interrupted product configuration at ' + stage, async t => {
+    const { root, run, port } = await setup(t)
+    if (stage === 'repeat') await run(one, { 'confirm-upgrade': true })
+    const before = await inspect(root)
+    const marker = join(root, 'app', 'restore.json')
+    const config = join(root, 'config.toml')
+    const original = '# private-value\r\n[tui]\r\n'
+    await writeFile(config, original)
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', interrupt, root, one, String(port),
+      stage === 'repeat' ? 'applied' : stage], { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8',
+      env: { ...process.env, LOCALAPPDATA: root, CODEX_HOME: root, CLAUDE_CONFIG_DIR: root, COPILOT_HOME: root } })
+    assert.equal(child.status, 73, child.stderr)
+    const journal = await readFile(marker, 'utf8')
+    assert.doesNotMatch(journal, /private-value/)
+    if (stage === 'starting') {
+      assert.equal(JSON.parse(journal).phase, 'starting')
+      assert.ok(await readFile(join(root, 'router.token')))
+    }
+    const actual = await readFile(config, 'utf8')
+    assert.equal(actual.includes('[mcp_servers.sesswire]'), stage !== 'marker')
+    // The next invocation must also keep a user's unrelated comment.
+    await writeFile(config, '# user\r\n' + actual)
+    const recover = () => withInstallation(root, (paths, state) => assert.equal(state.current, stage === 'repeat' ? one : null),
+      (paths, state, current) => recoverDatabase(root, paths, state, current))
+    const home = process.env.CODEX_HOME
+    try {
+      process.env.CODEX_HOME = root
+      if (stage === 'applied') {
+        const manifest = join(root, 'backups', JSON.parse(journal).products.backup, 'files.json')
+        const contents = await readFile(manifest)
+        await writeFile(manifest, 'damaged')
+        await assert.rejects(recover(), /Damaged product backup/)
+        assert.ok(await readFile(marker))
+        assert.equal(await readFile(config, 'utf8'), '# user\r\n' + actual)
+        await writeFile(manifest, contents)
+      }
+      await recover()
+      await recover()
+    } finally {
+      if (home === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = home
+    }
+    assert.equal(await readFile(config, 'utf8'), '# user\r\n' + original)
+    for (const file of [marker, join(root, 'bin', 'sesswire-qoder.mjs'), join(root, 'integrations.json')]) {
+      await assert.rejects(readFile(file), { code: 'ENOENT' })
+    }
+    assert.deepEqual(await inspect(root), before)
+  })
+}
