@@ -51,7 +51,7 @@ foreach ($item in $root.EnumerateFiles($filter)) {
 }
 `
 
-async function privateFiles(directory, filename) {
+async function privateFiles(directory, filename, signal) {
   if (!isAbsolute(directory)) throw unavailable()
   const parent = dirname(directory)
   if (!filename) await mkdir(parent, { recursive: true, mode: 0o700 })
@@ -62,7 +62,7 @@ async function privateFiles(directory, filename) {
     // A cold PowerShell start can exceed 10 seconds. Publishing is not retried,
     // so a timeout disables Sesswire until the OpenCode service restarts.
     const { stdout } = await execute(shell, ['-NoProfile', '-NonInteractive', '-Command', permissions], {
-      env: { SystemRoot: root, SW_DIR: directory, SW_FILE: filename ?? '' }, windowsHide: true, timeout: 30000
+      env: { SystemRoot: root, SW_DIR: directory, SW_FILE: filename ?? '' }, windowsHide: true, timeout: 30000, signal
     })
     return stdout.trim().split(/\r?\n/).filter(Boolean)
   }
@@ -129,11 +129,13 @@ export async function publishEndpoint(directory, endpoint) {
   } catch { throw unavailable() }
 }
 
-export async function readEndpoint(directory, instance) {
+export async function readEndpoint(directory, instance, signal) {
   try {
+    signal?.throwIfAborted()
     if (!validInstance(instance)) throw unavailable()
     const name = instance + '.json'
-    if (!(await privateFiles(directory, name)).includes(name)) throw unavailable()
+    if (!(await privateFiles(directory, name, signal)).includes(name)) throw unavailable()
+    signal?.throwIfAborted()
     const { value } = await load(join(directory, name), instance)
     if (gone(value.pid)) throw unavailable()
     return { instance, port: value.port, secret: value.secret }
