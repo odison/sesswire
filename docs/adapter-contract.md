@@ -83,11 +83,11 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 ## Tool surface
 
-Codex CLI, GitHub Copilot CLI and the Qoder SDK use the same nine tool names. Claude Code registers eight tools and returns the session identity on join. Use the spelling and argument names for the receiving product when replying.
+All four adapters expose nine tools. Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
 
 | Operation | Codex CLI / Copilot CLI / Qoder SDK | Claude Code |
 | --- | --- | --- |
-| Inspect identity | `sesswire_identity` | Returned by join |
+| Inspect identity | `sesswire_identity` | `mcp__sesswire__identity` |
 | Set or clear a nickname | `sesswire_rename(nickname)` | `mcp__sesswire__rename(nickname)` |
 | Give a nickname to another session | `sesswire_transfer_nickname(recipient)` | `mcp__sesswire__transfer_nickname(recipient)` |
 | Join | `sesswire_join` | `mcp__sesswire__join` |

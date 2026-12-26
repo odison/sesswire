@@ -294,6 +294,11 @@ const tool = (name, description, inputSchema, isReadOnly = false) => ({
   name, description, inputSchema, isDeferred: false, ...(isReadOnly ? { isReadOnly: true } : {})
 })
 
+function sessionResult(session, includeNickname = true) {
+  const { shortcode, joined, online, left = null, nickname = null } = session
+  return { result: JSON.stringify({ shortcode, joined, online, left, ...(includeNickname ? { nickname } : {}) }) }
+}
+
 async function registerTool($, on, state, name, path, schema, { method, readOnly = false, validate, description } = {}) {
   const fullName = 'mcp__sesswire__' + name
   await $.tool.register(tool(name, description ?? 'Route an explicit Sesswire request using the current Claude Code session identity.', schema, readOnly))
@@ -324,13 +329,13 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
       if ($shadowed !== undefined || (eventTool !== undefined && eventTool !== fullName)) return { deny: 'Invalid Sesswire tool envelope' }
       const invalid = validate?.(args)
       if (invalid) return { deny: invalid }
+      if (method === 'identity') return sessionResult(session)
       if (method === 'session') {
         const result = await request($call, state, path, caller)
         if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
         if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
         state.bindings.set(nativeId, result.session)
-        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, left: result.session.left, online: result.session.online,
-          ...(name === 'join' ? { nickname: result.session.nickname ?? null } : {}) }) }
+        return sessionResult(result.session, name === 'join')
       }
       if (method === 'nickname') {
         const payload = name === 'rename' ? { ...caller, nickname: args.nickname } : { ...caller, recipient: args.recipient }
@@ -631,6 +636,10 @@ export function register(on) {
       await configure($, state, event)
       state.runtimeId = 'claude-' + newId()
 
+      await registerTool($, on, state, 'identity', null, obj(), {
+        method: 'identity', readOnly: true, description: 'Show this Claude Code session’s Sesswire shortcode, nickname, membership and online state without joining.',
+        validate: args => Object.keys(args).length ? 'Identity takes no arguments' : null
+      })
       await registerTool($, on, state, 'join', '/v1/session/join', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Join takes no arguments' : null })
       await registerTool($, on, state, 'leave', '/v1/session/leave', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Leave takes no arguments' : null })
       await registerTool($, on, state, 'rename', '/v1/session/rename', {

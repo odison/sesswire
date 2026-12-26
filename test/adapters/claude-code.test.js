@@ -197,7 +197,10 @@ function host() {
   host.call = async (name, args = {}) => hooks.get('mcp__sesswire__' + name)($, args)
   host.start = async (event = {}) => hooks.get('session.start')($, event, async value => value)
   host.end = async (sessionId = ids.a, reason = 'exit') => hooks.get('session.end')($, { sessionId, reason }, async value => value)
-  function ok(value) { return { ok: true, status: 200, text: JSON.stringify(value) } }
+  function ok(value) {
+    const omitLeft = host.legacy ? (key, field) => key === 'left' ? undefined : field : undefined
+    return { ok: true, status: 200, text: JSON.stringify(value, omitLeft) }
+  }
   function fail(status, error) { return { ok: false, status, text: JSON.stringify({ error }) } }
   return host
 }
@@ -264,7 +267,7 @@ test('Claude reads only the local token and install preference when env is absen
   fake.files.set(root + 'integrations.json', enabled)
   await fake.start(interactive)
   await settle()
-  assert.equal(fake.registered.length, 8)
+  assert.equal(fake.registered.length, 9)
   assert.deepEqual(fake.reads, [root + 'integrations.json', root + 'router.token'])
   assert.equal(fake.calls.length, 0)
   fake.files.set(root + 'router.token', 'x'.repeat(40) + '\n')
@@ -317,7 +320,7 @@ test('Claude reports a damaged or inaccessible router.json once and sends no req
     if (contents === 'unknown') fake.$.fs.exists = async () => { throw new Error('never-include') }
     assert.equal(await fake.start(interactive), interactive)
     await settle()
-    assert.equal(fake.registered.length, 8)
+    assert.equal(fake.registered.length, 9)
     for (const tool of ['join', 'sessions']) assert.equal((await fake.call(tool)).deny, 'router-config-invalid')
     assert.equal(fake.warnings.length, 1)
     assert.match(fake.warnings[0], /router-config-invalid/)
@@ -339,7 +342,55 @@ test('Claude stops automatic join on legacy invalid-fields and warns once withou
   assert.equal(fake.warnings.length, 1)
   assert.match(fake.warnings[0], /router-upgrade-required/)
   assert.equal(fake.calls.some(call => call.path === 'prompt.submit'), false)
-  assert.equal(JSON.parse((await fake.call('join')).result).joined, true)
+  assert.equal(JSON.parse((await fake.call('identity')).result).left, null)
+  const joined = JSON.parse((await fake.call('join')).result)
+  assert.equal(joined.joined, true)
+  assert.equal(joined.left, null)
+  fake.tick()
+  await settle()
+  assert.equal(fake.pollCount(), 1)
+  assert.equal(JSON.parse((await fake.call('leave')).result).left, null)
+  assert.equal(JSON.parse((await fake.call('identity')).result).left, null)
+  assert.equal(fake.warnings.length, 1)
+})
+
+test('Claude keeps retrying automatic joins after a different 400 response', async () => {
+  const fake = installed()
+  const fetch = fake.$.http.fetch
+  let rejected = false
+  fake.$.http.fetch = (url, init) => {
+    if (!rejected && url.endsWith('/join')) {
+      rejected = true
+      return { ok: false, status: 400, text: JSON.stringify({ error: 'invalid-identity' }) }
+    }
+    return fetch(url, init)
+  }
+  await fake.start(interactive)
+  await settle()
+  assert.equal(rejected, true)
+  assert.equal(fake.pollCount(), 0)
+  fake.tick()
+  await settle()
+  assert.deepEqual(fake.warnings, [])
+  assert.equal(fake.calls.find(call => call.path.endsWith('/join')).payload.automatic, true)
+  assert.equal(fake.pollCount(), 1)
+})
+
+test('Claude honors a successful automatic response reporting a prior exit without starting claims', async () => {
+  const fake = installed()
+  const blocked = fake.barrier('/v1/session/join')
+  await fake.start(interactive)
+  await blocked.arrived
+  fake.sessions.get(ids.a).left = true
+  blocked.release()
+  await settle()
+  fake.tick()
+  await settle()
+  assert.equal(fake.pollCount(), 0)
+  assert.equal(fake.calls.filter(call => call.path.endsWith('/join')).length, 1)
+  assert.deepEqual(JSON.parse((await fake.call('identity')).result), {
+    shortcode: target, nickname: null, online: true, joined: false, left: true
+  })
 })
 
 test('Claude starts without a router, backs off without blocking tools, and retries within 30 seconds', async () => {
@@ -386,7 +437,7 @@ test('Claude never claims after a delayed auto-join response races explicit leav
 test('tools derive sender from current native identity and keep /clear identity unjoined', async t => {
   const fake = host()
   await fake.start()
-  assert.deepEqual(fake.registered.map(item => item.name), ['join', 'leave', 'rename', 'transfer_nickname', 'sessions', 'send', 'reply', 'status'])
+  assert.deepEqual(fake.registered.map(item => item.name), ['identity', 'join', 'leave', 'rename', 'transfer_nickname', 'sessions', 'send', 'reply', 'status'])
   for (const item of fake.registered) assert.equal(Object.hasOwn(item.inputSchema.properties, 'from'), false)
 
   const joined = await fake.call('join')
@@ -435,6 +486,10 @@ test('Claude can name, clear and transfer only its current session nickname befo
     return { ok: response.ok, status: response.status, text: await response.text() }
   }
   await fake.start()
+  const identity = fake.registered.find(item => item.name === 'identity')
+  assert.equal(identity?.isReadOnly, true)
+  assert.deepEqual(identity.inputSchema, { type: 'object', properties: {}, additionalProperties: false })
+  assert.ok((await fake.call('identity', { nativeId: ids.b })).deny)
   const rename = fake.registered.find(item => item.name === 'rename')
   const transfer = fake.registered.find(item => item.name === 'transfer_nickname')
   assert.deepEqual(rename.inputSchema.required, ['nickname'])
@@ -454,11 +509,17 @@ test('Claude can name, clear and transfer only its current session nickname befo
     assert.ok((await fake.call('transfer_nickname', args)).deny)
   }
   assert.equal(store.getSessionByShortcode(named.shortcode).joined, false)
+  const initial = { shortcode: named.shortcode, nickname: '始皇', joined: false, left: false, online: true }
+  assert.deepEqual(await call('identity', { tool: 'mcp__sesswire__identity', agentId: ids.b }), initial)
+  assert.equal(store.getSessionByShortcode(named.shortcode).joined, false)
   assert.equal((await call('join')).nickname, '始皇')
+  assert.deepEqual(await call('identity'), { ...initial, joined: true })
   assert.equal((await call('sessions')).sessions[0].nickname, '始皇')
   await call('leave')
+  assert.deepEqual(await call('identity'), { ...initial, left: true })
   assert.equal((await call('transfer_nickname', { recipient: peer.shortcode })).holder, named.shortcode)
   assert.equal(store.getSessionByAddress(peer.address).nickname, '始皇')
+  assert.deepEqual(await call('identity'), { ...initial, nickname: null, left: true })
   assert.equal((await call('join')).nickname, null)
 })
 

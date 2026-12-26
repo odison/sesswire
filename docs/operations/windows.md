@@ -107,6 +107,8 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 Qoder 启动命令在自动加入关闭时会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因并退出。要明确加入，请运行 `npm run qoder:session -- --join`，或在安装后的启动命令末尾加 `--join`。此选项只对本次启动生效，不会改写安装设置。
 
+调用 `sesswire_identity`（Claude Code 用 `mcp__sesswire__identity`）可查看短码、昵称、在线状态和加入状态。`left` 为 `true` 表示会话已主动退出，旧版路由器无法判断时返回 `null`。
+
 调用 `sesswire_leave`（Claude Code 用 `mcp__sesswire__leave`）后，即使重新打开、断线重连或路由器重启，也不会自动加入。要恢复收发，请在原会话明确调用 `sesswire_join` 或 `mcp__sesswire__join`。只关闭窗口会保留加入状态和离线队列。
 
 路由器不可用时仍可启动产品。适配器在后台重试，间隔从约 1 秒逐次翻倍，最长 30 秒，带随机偏移。重试期间发起工具调用会提示路由器不可用。两个窗口打开同一会话时，后开的窗口会等原绑定释放或过期。若提示 `router-upgrade-required`，请升级路由器并重新启动适配器。升级前仍可手动加入。

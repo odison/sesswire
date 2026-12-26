@@ -237,9 +237,53 @@ test('Copilot respects a leave across restart, disconnection and reopen until an
   assert.deepEqual(joins.map(payload => payload.automatic), [true, undefined])
 })
 
-test('legacy routers cannot trigger an implicit ordinary join or repeated automatic requests', async t => {
+test('Copilot honors a leave between observation and automatic join without claiming messages', async t => {
+  const { connect } = await fixture(t, enabled)
+  const observations = [], joins = []
+  let claims = 0, heartbeats = 0
+  const a = await connect({ onObserved: session => observations.push(session), fetchImpl: async (url, init) => {
+    if (url.endsWith('/claim')) claims++
+    if (url.endsWith('/join')) {
+      const { automatic, ...identity } = JSON.parse(init.body)
+      const leave = await fetch(url.replace('/join', '/leave'), { ...init, body: JSON.stringify(identity) })
+      await leave.text()
+      const response = await fetch(url, init)
+      joins.push([automatic, leave.status, response.status])
+      return response
+    }
+    const response = await fetch(url, init)
+    if (url.endsWith('/heartbeat') && response.ok) heartbeats++
+    return response
+  } })
+  await waitFor(() => heartbeats >= 2, 'left session stopped renewing its binding')
+  assert.equal(observations[0].joined, false)
+  assert.equal(observations[0].left, true)
+  assert.equal((await a.call('identity')).left, true)
+  assert.deepEqual(joins, [[true, 200, 200]])
+  assert.equal(claims, 0)
+  assert.equal(a.inputs.length, 0)
+})
+
+test('Copilot retries automatic join after a 400 unrelated to legacy field validation', async t => {
   const { connect } = await fixture(t, enabled)
   const joins = [], warnings = []
+  const a = await connect({ retryDelay: () => 10, onWarning: warning => warnings.push(warning), fetchImpl(url, init) {
+    if (url.endsWith('/join')) {
+      joins.push(JSON.parse(init.body).automatic)
+      if (joins.length === 1) return Response.json({ error: 'invalid-identity' }, { status: 400 })
+    }
+    return fetch(url, init)
+  } })
+  await waitFor(() => a.current()?.joined, 'automatic join did not recover')
+  assert.deepEqual(joins, [true, true])
+  assert.deepEqual(warnings, [])
+  assert.equal(a.inputs.length, 0)
+})
+
+test('legacy routers disable only automatic joins and explicit members can still receive', async t => {
+  const { connect, send, delivery } = await fixture(t, enabled)
+  const joins = [], warnings = []
+  let renewed = false
   const a = await connect({ onWarning: warning => warnings.push(warning), fetchImpl: async (url, init) => {
     if (url.endsWith('/join')) {
       const payload = JSON.parse(init.body)
@@ -247,6 +291,7 @@ test('legacy routers cannot trigger an implicit ordinary join or repeated automa
       if ('automatic' in payload) return Response.json({ error: 'invalid-fields' }, { status: 400 })
     }
     const response = await fetch(url, init)
+    if (url.endsWith('/heartbeat') && response.ok) renewed = true
     if (!url.endsWith('/observe')) return response
     const data = await response.json()
     delete data.session.left
@@ -254,11 +299,17 @@ test('legacy routers cannot trigger an implicit ordinary join or repeated automa
   } })
   await waitFor(() => warnings.length, 'missing router upgrade warning')
   assert.match(warnings[0], /router-upgrade-required/)
+  await waitFor(() => renewed, 'legacy router stopped receiving heartbeats')
   assert.equal((await a.call('identity')).left, null)
   assert.equal((await a.call('identity')).joined, false)
   assert.deepEqual(joins.map(payload => payload.automatic), [true])
   assert.equal(a.inputs.length, 0)
   assert.equal((await a.call('join')).joined, true)
+  const { shortcode, address } = a.current()
+  const id = send(shortcode, 'after explicit join')
+  await waitFor(() => delivery(id, address).state === 'accepted', 'legacy router did not deliver')
+  assert.equal(a.inputs.length, 1)
+  assert.equal(warnings.length, 1)
   assert.deepEqual(joins.map(payload => payload.automatic), [true, undefined])
 })
 
