@@ -1,14 +1,36 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { statSync } from 'node:fs'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { normalizeNodeId, UUID } from '../core/identity.js'
 
 export { UUID }
 
-export function localPaths(env = process.env) {
-  const root = env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Sesswire') : join(homedir(), 'AppData', 'Local', 'Sesswire')
+function defaultRoot(env, platform, home, inspect) {
+  if (platform === 'win32') return win32.join(home, 'AppData', 'Local', 'Sesswire')
+  let root
+  if (platform === 'darwin') root = posix.join(home, 'Library', 'Application Support', 'Sesswire')
+  else if (env.XDG_DATA_HOME && posix.isAbsolute(env.XDG_DATA_HOME)) root = posix.join(env.XDG_DATA_HOME, 'Sesswire')
+  else root = posix.join(home, '.local', 'share', 'Sesswire')
+
+  // Only fall back on absence. An inaccessible new directory must not switch node identities.
+  if (inspect(root, { throwIfNoEntry: false })) return root
+  const legacy = posix.join(home, 'AppData', 'Local', 'Sesswire')
+  return inspect(legacy, { throwIfNoEntry: false })?.isDirectory() ? legacy : root
+}
+
+export function localPaths(env = process.env, { platform = process.platform, home, stat: inspect = statSync } = {}) {
+  const { join } = platform === 'win32' ? win32 : posix
+  const root = env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Sesswire') : defaultRoot(env, platform, home ?? homedir(), inspect)
   return { root, tokenPath: join(root, 'router.token'), observerTokenPath: join(root, 'console.token'), adminTokenPath: join(root, 'admin.token'), nodeIdPath: join(root, 'node.id'), databasePath: join(root, 'router.sqlite') }
+}
+
+export async function ensureDataDirectory(root) {
+  const created = await mkdir(root, { recursive: true, mode: 0o700 })
+  if (process.platform !== 'win32' && !created && ((await stat(root)).mode & 0o077)) {
+    process.stderr.write('Warning: the Sesswire data directory allows group or other access. Check its permissions (recommended 0700).\n')
+  }
 }
 
 async function readOrCreate(path, generate, valid) {
@@ -40,7 +62,7 @@ export async function ensureNodeId(path, nodeId) {
 
 export async function loadLocalConfig(env = process.env) {
   const paths = localPaths(env)
-  await mkdir(paths.root, { recursive: true })
+  await ensureDataDirectory(paths.root)
   const token = await readOrCreateToken(paths.tokenPath)
   const observerToken = await readOrCreateToken(paths.observerTokenPath)
   const adminToken = await readOrCreateToken(paths.adminTokenPath)

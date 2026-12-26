@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { createCodexMcp } from '../../src/adapters/codex-mcp.js'
 import { register } from '../../src/adapters/claude-code/hooks/register.js'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer, request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { acquireSupervisorLock } from '../../src/runtime/instance-lock.js'
 import { startSesswire } from '../../src/runtime/main.js'
 import { startSupervisor } from '../../src/runtime/supervisor.js'
 import { isRouterPort } from '../../src/runtime/port.js'
@@ -166,6 +167,39 @@ test('supervision never stops a preexisting router owning the same data director
   await supervisor.close()
   assert.equal(await httpStatus(original.consoleUrl), 200)
 })
+
+for (const [entry, linked, signal] of [
+  ['supervisor', false, 'SIGINT'],
+  ['supervisor', true, 'SIGINT'],
+  ['main', true, 'SIGTERM']
+]) {
+  test(`foreground ${entry} started ${linked ? 'via symlink' : 'directly'} releases its process group, port and locks on ${signal}`, { skip: process.platform === 'win32' }, async t => {
+    const { local, env, port, cleanup } = await fixture(t)
+    const script = fileURLToPath(new URL(`../../src/runtime/${entry}.js`, import.meta.url))
+    const path = linked ? join(local, 'linked entry.js') : script
+    if (linked) await symlink(script, path)
+    // A separate POSIX process group lets us simulate Ctrl+C without signalling the test runner.
+    const child = spawn(process.execPath, [path], {
+      env: { ...env, SESSWIRE_PORT: String(port) }, detached: true, stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const exited = once(child, 'close')
+    cleanup.push(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await exited
+    })
+    let output = ''
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk })
+    const ready = (entry === 'supervisor' ? 'Sesswire router healthy at ' : 'Sesswire listening at ') + 'http://127.0.0.1:' + port
+    await until(() => output.includes(ready) || child.exitCode !== null || child.signalCode !== null, 'foreground startup timed out')
+    assert.ok(output.includes(ready), 'entry exited before readiness: ' + output)
+    process.kill(-child.pid, signal)
+    assert.deepEqual(await deadline(exited), [0, null], output)
+    assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' })
+    const reopened = await startSesswire({ env, port })
+    cleanup.push(() => reopened.close())
+    if (entry === 'supervisor') acquireSupervisorLock(reopened.databasePath).close()
+  })
+}
 
 async function windowsScript(name, env, ...args) {
   const path = fileURLToPath(new URL(`../../scripts/${name}.ps1`, import.meta.url))

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,9 +47,9 @@ function seed(app) {
   } finally { store.close() }
 }
 
-function child(args, env) {
+function child(args, env, script = cliPath) {
   return new Promise((resolve, reject) => {
-    const process = spawn(globalThis.process.execPath, [cliPath, ...args], { env, windowsHide: true })
+    const process = spawn(globalThis.process.execPath, [script, ...args], { env, windowsHide: true })
     let stdout = ''
     let stderr = ''
     process.stdout.on('data', chunk => { stdout += chunk })
@@ -67,6 +67,23 @@ test('status queries a running local router from a separate CLI process', async 
   assert.equal(view.node.id, app.nodeId)
   assert.equal(view.counts.sessions, 0)
   assert.equal(view.counts.messages, 0)
+})
+
+test('the linked CLI and startup check find a router in the legacy POSIX directory', { skip: process.platform === 'win32' }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'sesswire-legacy-'))
+  const app = await startSesswire({ env: { LOCALAPPDATA: join(home, 'AppData', 'Local') }, port: 0 })
+  t.after(async () => { await app.close(); await rm(home, { recursive: true, force: true }) })
+  const env = { ...process.env, HOME: home, SESSWIRE_URL: app.endpoint }
+  delete env.LOCALAPPDATA
+  delete env.XDG_DATA_HOME
+  const link = join(home, 'linked cli.js')
+  await symlink(cliPath, link)
+  const status = await child(['status', '--json'], env, link)
+  assert.equal(status.code, 0, status.stderr)
+  assert.equal(JSON.parse(status.stdout).node.id, app.nodeId)
+  const check = await child([], env, fileURLToPath(new URL('../../scripts/check-start.js', import.meta.url)))
+  assert.equal(check.code, 1)
+  assert.match(check.stderr, /another Sesswire router/i)
 })
 
 test('human queries display session membership, leases, replies, deliveries and attempts safely', async t => {

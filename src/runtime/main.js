@@ -1,13 +1,11 @@
-import { mkdir } from 'node:fs/promises'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { NetworkService } from '../network/service.js'
 import { Router } from '../core/router.js'
 import { Store } from '../core/store.js'
 import { createRouterServer } from '../transport/server.js'
-import { ensureNodeId, loadLocalConfig, localPaths, readNodeId, readOrCreateToken } from './config.js'
+import { ensureDataDirectory, ensureNodeId, loadLocalConfig, localPaths, readNodeId, readOrCreateToken } from './config.js'
 import { isRouterPort } from './port.js'
 import { acquireInstanceLock } from './instance-lock.js'
+import { isMain } from './is-main.js'
 
 export const SHUTDOWN_MESSAGE = Object.freeze({ type: 'sesswire:shutdown' })
 export const READY_MESSAGE = Object.freeze({ type: 'sesswire:ready' })
@@ -43,7 +41,7 @@ export async function startSesswire({ env = process.env, port = Number(env.SESSW
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+if (isMain(import.meta)) {
   const args = process.argv.slice(2)
   const printToken = args.includes('--print-token')
   if (args.some(arg => arg !== '--print-token') || args.filter(arg => arg === '--print-token').length > 1) {
@@ -56,7 +54,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(
       // without editing or reusing any provider credential.
       if (printToken) {
         const paths = localPaths(process.env)
-        await mkdir(paths.root, { recursive: true })
+        await ensureDataDirectory(paths.root)
         const token = await readOrCreateToken(paths.tokenPath)
         process.stdout.write(token + '\n')
       } else {

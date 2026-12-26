@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
@@ -47,6 +49,20 @@ async function waitFor(check, message) {
   }
   assert.fail(message)
 }
+
+test('Codex MCP responds to initialize when launched through a linked directory', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sesswire-mcp-link-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const link = join(dir, 'linked adapters')
+  symlinkSync(fileURLToPath(new URL('../../src/adapters', import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir')
+  const result = spawnSync(process.execPath, [join(link, 'codex-mcp.js')], {
+    env: { ...process.env, ...envFor('http://127.0.0.1:1234') }, encoding: 'utf8', timeout: 5000,
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) + '\n'
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(result.stdout, 'MCP exited without replying to initialize')
+  assert.equal(JSON.parse(result.stdout).result.serverInfo.name, 'sesswire-codex')
+})
 
 test('Codex adapter requires explicit namespace and validates local router URL', () => {
   assert.throws(() => createCodexMcp({ env: {}, fetchImpl: fetch }), /SESSWIRE_URL/)
@@ -155,10 +171,9 @@ test('joined adapter dispatches once to its exact native thread and treats exit 
   assert.equal(f.store.getDelivery(original.id, recipient.address).delivery.detail, 'codex-queue-exit-zero')
 })
 
-async function queueFixture(t, platform) {
+async function queueFixture(t, platform, command) {
   const f = await fixture(t)
   const calls = []
-  const command = 'C:\\Program Files\\🚀\\codex.exe'
   const adapter = createCodexMcp({
     env: { ...envFor(f.url), CODEX_COMMAND: command }, platform, spawnProcess: makeChild(calls), pollIntervalMs: 5
   })
@@ -174,7 +189,20 @@ async function queueFixture(t, platform) {
     await waitFor(() => ['accepted', 'failed'].includes(delivery().state), 'queue did not report a definite outcome')
     return delivery()
   }
-  return { calls, command, deliver }
+  return { calls, deliver }
+}
+
+for (const [platform, command, expected] of [
+  ['win32', undefined, 'codex.exe'],
+  ['darwin', undefined, 'codex'],
+  ['linux', undefined, 'codex'],
+  ['darwin', '/Applications/Custom CLI/codex', '/Applications/Custom CLI/codex']
+]) {
+  test('Codex queue uses ' + (command ? 'CODEX_COMMAND' : 'the default executable') + ' on ' + platform, async t => {
+    const { calls, deliver } = await queueFixture(t, platform, command)
+    assert.equal((await deliver('hello')).state, 'accepted')
+    assert.equal(calls[0].command, expected)
+  })
 }
 
 test('Windows counts UTF-16 units and doubles trailing backslashes only inside quotes', () => {
@@ -199,8 +227,10 @@ test('Windows rejects overlong escaped queue arguments before spawn and continue
 })
 
 test('Windows counts the quoted executable and full queue envelope in the 32767 UTF-16 units including NUL', async t => {
-  const { calls, command, deliver } = await queueFixture(t, 'win32')
+  const command = 'C:\\Program Files\\🚀\\codex.exe'
+  const { calls, deliver } = await queueFixture(t, 'win32', command)
   assert.equal((await deliver('x')).state, 'accepted')
+  assert.equal(calls[0].command, command)
   // Measure the fixed envelope with a one-unit body. Each backslash-quote pair consumes four units.
   const text = calls[0].args[4].replaceAll('"', '\\"')
   const line = '"' + command + '" queue --thread ' + threadA + ' --message "' + text + '"'

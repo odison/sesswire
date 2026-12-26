@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { localPaths, UUID } from '../runtime/config.js'
+import { isMain } from '../runtime/is-main.js'
 import { CliError, adminRequest, localEndpoint, safeJson, terminalText } from './common.js'
 import { runNetwork } from './network.js'
 
@@ -197,6 +197,6 @@ export async function runCli(args, { env = process.env, stdout = process.stdout,
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+if (isMain(import.meta)) {
   process.exitCode = await runCli(process.argv.slice(2))
 }

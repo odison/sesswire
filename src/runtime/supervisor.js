@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { request } from 'node:http'
-import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadLocalConfig } from './config.js'
+import { isMain } from './is-main.js'
 import { isRouterPort } from './port.js'
 import { acquireSupervisorLock } from './instance-lock.js'
 import { READY_MESSAGE, SHUTDOWN_MESSAGE } from './main.js'
@@ -202,7 +202,7 @@ export async function startSupervisor({
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+if (isMain(import.meta)) {
   if (process.argv.length !== 2) {
     process.stderr.write('Usage: node src/runtime/supervisor.js\n')
     process.exitCode = 2

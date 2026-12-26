@@ -1,7 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isMain } from '../runtime/is-main.js'
 import { createSessionClient, sessionTools } from './session-client.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -36,7 +35,7 @@ export function windowsCommandLineLength(argv) {
 }
 
 export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, platform = process.platform, ...options } = {}) {
-  const command = env.CODEX_COMMAND || 'codex.exe'
+  const command = env.CODEX_COMMAND || (platform === 'win32' ? 'codex.exe' : 'codex')
   const client = createSessionClient({ ...options, env, product: 'codex', enqueue })
 
   function enqueue(nativeId, text, signal) {
@@ -87,7 +86,7 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
   return { handle, close: client.close }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()) {
+if (isMain(import.meta)) {
   let adapter
   try { adapter = createCodexMcp() } catch { process.exitCode = 1 }
   if (adapter) {
