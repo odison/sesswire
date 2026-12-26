@@ -133,3 +133,69 @@ test('replacing the service invalidates the old window before a tool can act', a
   await until(async () => next.call(a, 'join').catch(() => null))
   await assert.rejects(call(a, 'identity'), /no-open-window/)
 })
+
+for (const [name, status, error] of [['unreachable', 503, 'router-unavailable'], ['legacy', 400, 'router-upgrade-required']]) {
+  test(name + ' router leaves the host alive and returns a diagnostic', async t => {
+    const { open, call, get } = await fixture(t)
+    const w = open({ fetchImpl: async () => Response.json({ error: 'invalid-identity' }, { status }) })
+    w.show(a, [a]); await w.refresh()
+    await until(async () => call(a, 'join').then(() => false, e => e.message === error))
+    assert.ok(!get(a))
+  })
+}
+
+for (const phase of ['before', 'after', 'timeout']) {
+  test('close and submission boundary: ' + phase, async t => {
+    const { open, call, get, store } = await fixture(t)
+    const gate = Promise.withResolvers()
+    let started = false
+    const w = open({ queueTimeoutMs: phase === 'timeout' ? 400 : 5000, async prompt() {
+      started = true
+      await gate.promise
+    } })
+    w.show(a, [a]); await w.refresh()
+    const recipient = await until(async () => call(a, 'join').catch(() => null))
+    w.show(b, [a, b]); await until(async () => call(b, 'join').catch(() => null))
+    if (phase === 'before') {
+      const rpc = w.client.rpc
+      w.client.rpc = () => ({ async inspect(input) {
+        if (store.observe({ sessionLimit: 3, messageLimit: 3, messageId: null }).messages.length) {
+          started = true
+          await gate.promise
+        }
+        return rpc().inspect(input)
+      } })
+    }
+    const { messageId } = await call(b, 'send', { target: recipient.shortcode, body: phase })
+    const delivery = () => store.getDelivery(messageId, get(a).address).delivery
+    await until(() => started)
+    if (phase !== 'timeout') w.show(b, [b])
+    if (phase === 'timeout') await until(() => delivery().detail?.includes('timeout'))
+    gate.resolve()
+    if (phase !== 'timeout') await until(() => !get(a).online)
+    assert.equal(delivery().state, { before: 'failed', after: 'accepted', timeout: 'unknown' }[phase])
+    assert.equal(delivery().attemptCount, 1)
+    assert.equal(w.prompts.length, phase === 'before' ? 0 : 1)
+  })
+}
+
+test('one group send can be consumed independently by two OpenCode roots', async t => {
+  const { open, store, get, call } = await fixture(t)
+  const w = open()
+  const ids = [a, b, 'ses_Sender']
+  const members = []
+  for (const id of ids) {
+    w.show(id, ids)
+    await w.refresh()
+    const joined = await until(async () => call(id, 'join').catch(() => null))
+    members.push(joined.shortcode)
+  }
+  store.setScope({ scope: 'project', members, defaults: [], expectedVersion: 0 })
+  store.setName({ scope: 'project', name: 'targets', mode: 'group', targets: members.slice(0, 2), expectedVersion: 0 })
+  const sent = await call(ids[2], 'send', { target: 'project/targets', body: '中文组消息' })
+  assert.equal(sent.queuedCount, 2)
+  await until(() => [a, b].every(id => store.getDelivery(sent.messageId, get(id).address).delivery.state === 'accepted'))
+  assert.deepEqual(w.prompts.map(p => p.sessionID).sort(), [a, b])
+  assert.notEqual(w.prompts[0].id, w.prompts[1].id)
+  for (const prompt of w.prompts) assert.ok(prompt.text.includes(sent.messageId))
+})
