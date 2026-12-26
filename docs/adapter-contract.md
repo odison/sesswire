@@ -40,7 +40,7 @@ Resolve `SESSWIRE_URL` and `SESSWIRE_NAMESPACE` independently. When either is mi
 
 An unreadable file, malformed JSON or an invalid required setting produces `router-config-invalid`. Leave the host and tools running without contacting a router. Reopen the session or restart the adapter after repairing the file. Connection retries do not reload settings. Use HTTP on `127.0.0.1` only, with `SESSWIRE_TOKEN` or the existing `router.token`. Never create credentials or forward them on a redirect.
 
-The host can start while the router is offline. Failed observations retry after roughly 1, 2, 4, 8 and 16 seconds, then every 30 seconds at most, with jitter. A competing live binding uses the slow retry interval. Tools report unavailability during backoff. Recovery observes the same native identity and keeps the original shortcode, nickname and pending deliveries. It never replays a failed tool invocation. Shut down retries and release the exact binding on host exit.
+The host can start while the router is offline. Failed observations retry after roughly 1, 2, 4, 8 and 16 seconds, then every 30 seconds at most, with jitter. A competing live binding uses the slow retry interval, except in Codex where a window switch needs a two-second retry. Tools report unavailability during backoff. Recovery observes the same native identity and keeps the original shortcode, nickname and pending deliveries. It never replays a failed tool invocation. Shut down retries and release the exact binding on host exit.
 
 ## Normalized delivery envelope
 
@@ -105,7 +105,7 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 
 ## Current adapter mappings
 
-- **Codex CLI** obtains the native thread ID on an MCP tool call. It retries observation for known threads. Automatic joining remains disabled until the status provider can identify the active thread.
+- **Codex CLI** uses the native `threadId` on each MCP tool call. Only a status resource read can initiate automatic joining. See [Codex display and delivery](#codex-display-and-delivery).
 - **Claude Code** registers tools at `session.start` and uses the current session ID. Only interactive sessions with the `claude` switch enabled can automatically join. A one-shot `-p` invocation cannot. Subagents share the main session identity.
 - **GitHub Copilot CLI** starts background observation when `joinSession` returns and reads the `copilot` switch. It checks every tool invocation against that session ID, including subagent calls. The CLI normally skips extensions with `-p`. If a user forces the extension to load there, it cannot reliably identify that mode. A nonempty message ID from `session.send({ prompt, mode: 'enqueue' })` confirms queue acceptance only. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
 - **Qoder** uses the SDK's `system/init` session ID and an input queue. Direct calls to `createQoderSdkSession` default to `autoJoin: false` regardless of installation settings. Pass `autoJoin: true` for a guarded automatic request. Directly opened Qoder CLI and desktop sessions are outside this integration.
@@ -124,6 +124,18 @@ Run `npm run qoder:session -- --join` or append `--join` to the installed comman
 During a router outage the launcher keeps the SDK running and retries the binding without sending READY again. It checks membership before retrying an interrupted join. Once membership is confirmed, a later disconnect cannot replay the explicit join or undo a subsequent leave.
 
 The SDK's `ready` promise can resolve while the router is offline. The launcher waits for `firstBinding` to report the first successful observation, including after a retry, before reporting membership. Closing the session before that observation resolves `firstBinding` to `null`.
+
+## Codex display and delivery
+
+The MCP server advertises `sesswire_statusline` for use by the Codex status line. Only a read of `ui://sesswire/codex-statusline` with a valid UUID in `params._meta["com.openai/codex-statusline-state"].thread.id` can start display tracking. The provider returns cached status while the adapter checks the queue backend and connects. The user-facing tools always use their own native identity.
+
+With automatic joining enabled, only the first displayed ID in a process qualifies. Background subagents and `exec` did not read the resource in Windows Codex 0.177.4 tests. A child opened in the foreground qualifies unless this process already saw a tool call for that ID marked `thread_source=subagent`. Existing members can reconnect and users can explicitly join other threads.
+
+The adapter releases the old display binding on a thread switch or after ten seconds without a read. It stops taking new work and finishes any submission already started. Membership and pending messages survive. A disconnect watch also releases the binding if Codex kills the adapter abruptly. Tool-only sessions that have never appeared on the display have no display timeout.
+
+Before the first turn, the adapter checks whether its direct parent is a managed Codex app server. Pass a custom `CODEX_HOME` through to the MCP server so the queue uses the same home. When the parent check is inconclusive, or Codex runs the server directly as observed with `--no-daemon` and command-line provider overrides, the adapter waits for token usage or a tool call on that thread and a status read. No test message or model request is generated.
+
+If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
 ## Adding a new adapter
 

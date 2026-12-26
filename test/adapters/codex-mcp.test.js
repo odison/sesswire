@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { EventEmitter } from 'node:events'
+import { spawn, spawnSync } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -767,4 +767,424 @@ test('incomplete successful HTTP responses cannot authorize queue or discard the
   assert.deepEqual(requests.start[0], requests.start[1])
   assert.deepEqual(requests.result[0], requests.result[1])
   assert.equal(calls.length, 1)
+})
+
+const statusUri = 'ui://sesswire/codex-statusline'
+function statusRead(id = threadA, usage = { context: {} }) {
+  return { jsonrpc: '2.0', id: 10, method: 'resources/read', params: { uri: statusUri, _meta: {
+    'com.openai/codex-statusline-state': { thread: { id, usage } }
+  } } }
+}
+
+async function displayFixture(t, options = {}, autoJoin = true) {
+  const f = await fixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'sesswire-codex-display-'))
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }))
+  mkdirSync(join(home, 'Sesswire'))
+  writeFileSync(join(home, 'Sesswire', 'integrations.json'), JSON.stringify({ version: 1, products: { codex: { autoJoin } } }))
+  const current = (id = threadA) => f.store.getSessionByNative('codex', 'test-profile', id)
+  const requests = []
+  const calls = []
+  function open(overrides = {}) {
+    const adapter = createCodexMcp({
+      env: { ...envFor(f.url), LOCALAPPDATA: home }, isDaemon: async () => true,
+      pollIntervalMs: 10, spawnProcess: makeChild(calls), ...options, ...overrides,
+      fetchImpl(url, init) {
+        requests.push({ path: new URL(url).pathname, ...JSON.parse(init.body) })
+        return (overrides.fetchImpl ?? options.fetchImpl ?? fetch)(url, init)
+      }
+    })
+    t.after(() => adapter.close())
+    return adapter
+  }
+  const sender = f.router.observe({ product: 'claude', namespace: 'test', nativeId: 'sender', runtimeId: 'sender-runtime' })
+  f.router.join(sender.address)
+  const send = (body, recipient = current()) => {
+    const message = f.router.send({ senderAddress: sender.address, target: recipient.shortcode, body })
+    return () => f.store.getDelivery(message.id, recipient.address).delivery
+  }
+  return { ...f, adapter: open(), open, current, send, calls, requests }
+}
+
+const readStatus = async (adapter, ...args) => {
+  const result = (await adapter.handle(statusRead(...args))).result
+  assert.equal(result.contents[0].uri, statusUri)
+  return JSON.parse(result.contents[0].text)
+}
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+test('Codex only accepts display IDs from the advertised resource and never blocks the read on I/O', async t => {
+  const probe = deferred()
+  const router = deferred()
+  const { adapter, requests, current } = await displayFixture(t, {
+    isDaemon: () => probe.promise,
+    async fetchImpl(url, init) { await router.promise; return fetch(url, init) }
+  })
+  const rpc = async method => (await adapter.handle({ jsonrpc: '2.0', id: 5, method })).result
+  assert.ok((await rpc('initialize')).capabilities.resources)
+  const tool = (await rpc('tools/list')).tools.find(x => x.name === 'sesswire_statusline')
+  assert.deepEqual(tool._meta['openai/ui'].entrypoints, [{ type: 'statusline', resourceUri: statusUri }])
+  assert.equal((await rpc('resources/list')).resources[0].uri, statusUri)
+  assert.deepEqual((await rpc('resources/templates/list')).resourceTemplates, [])
+  const wrong = statusRead()
+  wrong.params.uri = 'ui://elsewhere'
+  assert.ok((await adapter.handle(wrong)).error)
+  for (const invalid of [null, '', 'bad', [threadB]]) assert.ok(await readStatus(adapter, invalid))
+  await tick()
+  assert.equal(requests.length, 0)
+  try {
+    assert.ok(await readStatus(adapter))
+    assert.equal(requests.length, 0)
+    probe.resolve(true)
+    await waitFor(() => requests.length, 'no background observation')
+    assert.ok(await readStatus(adapter))
+    assert.equal(requests.length, 1)
+  } finally { probe.resolve(true); router.resolve() }
+  await waitFor(() => current()?.joined, 'did not automatically join')
+  assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
+})
+
+test('Codex tools never borrow display identity or auto-join background and exec threads', async t => {
+  const { adapter, current, requests } = await displayFixture(t)
+  for (const [id, source] of [[threadA, { thread_source: 'subagent' }], [threadB, { turn_trigger: 'exec' }]]) {
+    const req = toolRequest(1, 'sesswire_identity', {}, id, 'params')
+    req.params._meta['x-codex-turn-metadata'] = source
+    assert.equal(JSON.parse((await adapter.handle(req)).result.content[0].text).joined, false)
+  }
+  await readStatus(adapter)
+  await waitFor(() => requests.filter(x => x.path.endsWith('/observe')).length >= 3, 'known child not observed')
+  assert.equal(requests.filter(x => x.path.endsWith('/join')).length, 0)
+  await adapter.handle(toolRequest(2, 'sesswire_join', {}, threadB))
+  assert.equal(current(threadB).joined, true)
+  assert.equal(current().joined, false)
+  await adapter.handle(toolRequest(3, 'sesswire_join'))
+  assert.equal(current().joined, true)
+})
+
+test('a foreground resume with no known subagent call may join, then leave survives another process', async t => {
+  const { adapter, current, requests, open } = await displayFixture(t)
+  await readStatus(adapter, threadB)
+  await waitFor(() => current(threadB)?.joined, 'foreground thread did not join')
+  await adapter.handle(toolRequest(1, 'sesswire_leave', {}, threadB))
+  await adapter.close()
+  const next = open()
+  await readStatus(next, threadB)
+  await waitFor(() => current(threadB)?.online, 'not resumed')
+  assert.equal(current(threadB).left, true)
+  assert.equal(current(threadB).joined, false)
+  assert.equal(requests.filter(x => x.path.endsWith('/join')).length, 1)
+})
+
+test('disabled Codex automatic joining observes without joining and resumes persisted members', async t => {
+  const { adapter, current, requests, open } = await displayFixture(t, {}, false)
+  await readStatus(adapter)
+  await waitFor(() => current()?.online, 'not observed')
+  assert.equal(current().joined, false)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  await readStatus(open())
+  await waitFor(() => current()?.online && current().joined, 'manual membership not restored')
+  assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [undefined])
+})
+
+test('legacy router rejection of automatic cannot fall back to unguarded Codex join', async t => {
+  const warnings = []
+  const { adapter, current, requests } = await displayFixture(t, {
+    onWarning: message => warnings.push(message),
+    fetchImpl: (url, init) => url.endsWith('/join') ? Response.json({ error: 'invalid-fields' }, { status: 400 }) : fetch(url, init)
+  })
+  await readStatus(adapter)
+  await waitFor(() => warnings.length, 'upgrade warning missing')
+  await readStatus(adapter)
+  await adapter.handle(toolRequest(1, 'sesswire_identity'))
+  assert.match(warnings[0], /upgrade/)
+  assert.equal(current().joined, false)
+  assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
+})
+
+for (const mode of ['direct', 'unavailable']) {
+  test('Codex ' + mode + ' parent waits for real first-turn evidence before binding', async t => {
+    const { adapter, requests, current } = await displayFixture(t, {
+      isDaemon: async () => { if (mode === 'unavailable') throw new Error('unavailable'); return false }
+    })
+    await readStatus(adapter)
+    await tick()
+    await readStatus(adapter, threadA, { total: { total_input_tokens: 0 } })
+    await tick()
+    assert.equal(requests.length, 0)
+    await readStatus(adapter, threadA, { total: { total_input_tokens: 4 } })
+    await waitFor(() => current()?.joined, 'did not join a ready TUI')
+  })
+}
+
+test('same connection switches only after draining a queue, preserving membership and pending deliveries', async t => {
+  const child = new EventEmitter()
+  let started = false
+  const { adapter, current, send, requests } = await displayFixture(t, { spawnProcess() { started = true; return child } })
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'no binding')
+  const first = send('in flight')
+  await waitFor(() => started, 'no queue')
+  const second = send('pending')
+  await readStatus(adapter, threadB)
+  await tick()
+  assert.ok(!current(threadB))
+  child.emit('close', 0)
+  await waitFor(() => current(threadB)?.online, 'new ID not observed')
+  assert.equal(current().online, false)
+  assert.equal(current().joined, true)
+  assert.equal(current(threadB).joined, false)
+  assert.equal(first().state, 'accepted')
+  assert.equal(second().state, 'pending')
+  const offline = requests.findIndex(x => x.path.endsWith('/offline'))
+  assert.ok(offline > 0 && offline < requests.findIndex(x => x.nativeId === threadB))
+  assert.ok(!requests.some(x => x.path.endsWith('/leave')))
+})
+
+test('two windows never steal the binding and the second takes over within five seconds of release', async t => {
+  const { adapter, open, current, requests, send, calls } = await displayFixture(t)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'not joined')
+  const before = current()
+  const other = open()
+  await readStatus(other)
+  await waitFor(() => requests.filter(x => x.path.endsWith('/observe')).length === 2, 'second window did not try')
+  const first = send('one copy')
+  await waitFor(() => first().state === 'accepted', 'not delivered')
+  assert.equal(current().bindingId, before.bindingId)
+  await adapter.close()
+  const start = Date.now()
+  while (!current().online && Date.now() - start < 4800) await new Promise(resolve => setTimeout(resolve, 25))
+  assert.ok(current().online && Date.now() - start < 5000, 'slow conflict retry')
+  assert.notEqual(current().runtimeId, before.runtimeId)
+  assert.equal(current().shortcode, before.shortcode)
+  assert.equal(calls.length, 1)
+})
+
+for (const idle of [10000, 30000]) {
+  test('idle display releases after ' + idle + ' ms and a new read reconnects without affecting tool-only members', async t => {
+    const { adapter, current } = await displayFixture(t, idle === 10000 ? {} : { idleMs: idle })
+    await adapter.handle(toolRequest(1, 'sesswire_join', {}, threadB))
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const until = async fn => {
+      for (let i = 0; i < 1000 && !fn(); i++) await tick()
+      assert.ok(fn())
+    }
+    try {
+      await readStatus(adapter)
+      await until(() => current()?.joined)
+      const before = current()
+      t.mock.timers.tick(idle - 1)
+      assert.equal(current().online, true)
+      await adapter.handle(toolRequest(2, 'sesswire_identity'))
+      t.mock.timers.tick(1)
+      for (let i = 0; i < 100 && current().online; i++) { await tick(); t.mock.timers.tick(5) }
+      assert.equal(current().online, false)
+      assert.equal(current().joined, true)
+      assert.equal(current(threadB).online, true)
+      await readStatus(adapter)
+      await until(() => current().online)
+      assert.equal(current().shortcode, before.shortcode)
+      assert.notEqual(current().bindingId, before.bindingId)
+    } finally { t.mock.timers.reset() }
+  })
+}
+
+const noRollout = id => 'Error: failed to queue session message: thread/queue/add failed: failed to read thread: invalid thread-store request: no rollout found for thread id ' + id + ' (code -32603)\n'
+function queueWithStderr(text, code = 1) {
+  return () => {
+    const child = new EventEmitter()
+    child.stderr = new EventEmitter()
+    setImmediate(() => {
+      child.emit('spawn')
+      child.stderr.emit('data', Buffer.from(text.slice(0, 40)))
+      child.stderr.emit('data', Buffer.from(text.slice(40)))
+      child.emit('close', code)
+    })
+    return child
+  }
+}
+
+test('exact no-rollout rejection pauses further claims until activity on that thread, never retries the failure', async t => {
+  let queued = 0
+  const { adapter, current, send, requests } = await displayFixture(t, {
+    spawnProcess: () => ++queued === 1 ? queueWithStderr(noRollout(threadA))() : makeChild([])()
+  })
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'no member')
+  const first = send('first')
+  const next = send('next')
+  await waitFor(() => first().state === 'failed', 'no definite failure')
+  assert.equal(first().detail, 'codex-thread-not-ready')
+  await readStatus(adapter)
+  await adapter.handle(toolRequest(1, 'sesswire_identity', {}, threadB))
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(next().state, 'pending')
+  assert.equal(queued, 1)
+  await readStatus(adapter, threadA, { total: { total_input_tokens: 2 } })
+  await waitFor(() => next().state === 'accepted', 'queue never resumed')
+  assert.equal(queued, 2)
+  assert.equal(first().attemptCount, 1)
+  assert.doesNotMatch(JSON.stringify(requests), /no rollout/)
+})
+
+test('a different ID, unrelated error, truncated stderr or signal cannot prove non-submission', async t => {
+  const outputs = [[noRollout(threadB)], ['private text ' + noRollout(threadA)], ['x'.repeat(10000) + noRollout(threadA)],
+    [noRollout(threadA) + 'x'.repeat(10000)], [noRollout(threadA), null], [noRollout(threadA), 0]]
+  let index = 0
+  const { adapter, current, send, requests } = await displayFixture(t, { spawnProcess: () => queueWithStderr(...outputs[index++])() })
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'no member')
+  for (const [, code] of outputs) {
+    const result = send('check')
+    await waitFor(() => result().detail === (code === 0 ? 'codex-queue-exit-zero' : 'codex-queue-result-unknown'), 'wrong evidence')
+    assert.equal(result().state, code === 0 ? 'accepted' : 'unknown')
+  }
+  assert.doesNotMatch(JSON.stringify(requests), /private text|no rollout/)
+})
+
+test('a tool arriving during the parent check needs another status read before automatic join', async t => {
+  const probe = deferred()
+  const { adapter, current, requests } = await displayFixture(t, { isDaemon: () => probe.promise })
+  await readStatus(adapter)
+  await tick()
+  await adapter.handle(toolRequest(1, 'sesswire_identity'))
+  probe.resolve(false)
+  await tick()
+  assert.equal(requests.filter(x => x.path.endsWith('/observe')).length, 1)
+  assert.equal(current().joined, false)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'display did not observe first tool activity')
+})
+
+test('a late tool on a previously displayed thread cannot leave a permanent offscreen binding', async t => {
+  const { adapter, current } = await displayFixture(t)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'initial binding missing')
+  await readStatus(adapter, threadB)
+  const result = (await adapter.handle(toolRequest(1, 'sesswire_identity'))).result
+  assert.equal(JSON.parse(result.content[0].text).shortcode, current().shortcode)
+  await waitFor(() => current(threadB)?.online && !current().online, 'old binding survived')
+})
+
+test('a display switch drains a started handoff even when start acknowledgment arrives late', async t => {
+  const release = deferred()
+  let started = false
+  const { adapter, current, calls, send } = await displayFixture(t, { async fetchImpl(url, init) {
+    const response = await fetch(url, init)
+    if (url.endsWith('/adapter/start')) { started = true; await release.promise }
+    return response
+  } })
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'initial binding missing')
+  const first = send('delayed start')
+  await waitFor(() => started, 'start missing')
+  const second = send('next')
+  await readStatus(adapter, threadB)
+  await tick()
+  release.resolve()
+  await waitFor(() => current(threadB)?.online, 'no switch')
+  assert.equal(first().state, 'accepted')
+  assert.equal(second().state, 'pending')
+  assert.equal(calls.length, 1)
+})
+
+test('first-turn activity while queue is running survives a late no-rollout result', async t => {
+  const child = new EventEmitter()
+  child.stderr = new EventEmitter()
+  let calls = 0
+  const { adapter, current, send } = await displayFixture(t, { spawnProcess: () => ++calls === 1 ? child : makeChild([])() })
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'initial binding missing')
+  const first = send('not ready')
+  await waitFor(() => calls, 'queue missing')
+  const next = send('will be ready')
+  child.stderr.emit('data', Buffer.from(noRollout(threadA)))
+  await readStatus(adapter, threadA, { total: { total_input_tokens: 3 } })
+  child.emit('close', 1)
+  await waitFor(() => first().state === 'failed' && next().state === 'accepted', 'new activity ignored')
+  assert.equal(calls, 2)
+})
+
+test('abrupt loss of a Codex MCP releases its binding without waiting for lease expiry', async t => {
+  const f = await fixture(t)
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../src/adapters/codex-mcp.js', import.meta.url))], {
+    env: { ...process.env, ...envFor(f.url) }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
+  })
+  const done = once(child, 'exit')
+  t.after(() => { if (child.exitCode == null && !child.signalCode) child.kill(); return done })
+  const response = once(child.stdout, 'data')
+  child.stdin.write(JSON.stringify(toolRequest(1, 'sesswire_join')) + '\n')
+  const [line] = await response
+  assert.ok(!JSON.parse(line).result.isError)
+  const current = () => f.store.getSessionByNative('codex', 'test-profile', threadA)
+  assert.equal(current().online, true)
+  child.kill('SIGKILL')
+  await done
+  await waitFor(() => !current().online, 'dead client kept a live binding')
+  assert.equal(current().joined, true)
+})
+
+test('Codex display switch cancels a pending daemon check and never binds the old ID', async t => {
+  const probe = deferred()
+  const { adapter, current } = await displayFixture(t, { isDaemon: () => probe.promise })
+  await readStatus(adapter)
+  await tick()
+  await readStatus(adapter, threadB)
+  probe.resolve(true)
+  await waitFor(() => current(threadB)?.online, 'second thread not observed')
+  assert.equal(current(), null)
+  assert.equal(current(threadB).joined, false)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'did not restore first displayed ID')
+  assert.equal(current(threadB).online, false)
+})
+
+test('Codex backoff for a display that has been released does not keep observing', async t => {
+  const { adapter, current, requests } = await displayFixture(t, {
+    retryDelay: () => 25,
+    fetchImpl(url, init) {
+      if (JSON.parse(init.body).nativeId === threadA) throw new Error('unavailable')
+      return fetch(url, init)
+    }
+  })
+  await readStatus(adapter)
+  await waitFor(() => requests.length > 1, 'no retry')
+  await readStatus(adapter, threadB)
+  await waitFor(() => current(threadB)?.online, 'second ID not observed')
+  const attempts = () => requests.filter(x => x.nativeId === threadA).length
+  const before = attempts()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(attempts(), before)
+})
+
+test('a display read during the first tool watch handshake still authorizes automatic joining', async t => {
+  const release = deferred()
+  let watching = false
+  const { adapter, current } = await displayFixture(t, { async fetchImpl(url, init) {
+    if (url.endsWith('/session/watch')) { watching = true; await release.promise }
+    return fetch(url, init)
+  } })
+  const first = adapter.handle(toolRequest(1, 'sesswire_identity'))
+  await waitFor(() => watching, 'watch handshake did not start')
+  await readStatus(adapter)
+  await tick()
+  release.resolve()
+  await first
+  await waitFor(() => current()?.joined, 'first read was lost during the watch handshake')
+})
+
+test('a tool cannot repeat the automatic request after an unjoined response', async t => {
+  let attempted = 0
+  const { adapter, current } = await displayFixture(t, { async fetchImpl(url, init) {
+    if (!url.endsWith('/join')) return fetch(url, init)
+    attempted++
+    return Response.json({ session: current() })
+  } })
+  await readStatus(adapter)
+  await waitFor(() => attempted, 'missing initial automatic attempt')
+  await waitFor(() => current()?.online, 'not online')
+  await adapter.handle(toolRequest(1, 'sesswire_identity'))
+  assert.equal(attempted, 1)
+  assert.equal(current().joined, false)
 })

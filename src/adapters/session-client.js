@@ -124,7 +124,8 @@ export function reconnectDelay(attempt, conflict, random = Math.random()) {
 
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
-  product, enqueue, streamInput, onObserved, displayName = null, projectPath = null, watchDisconnect = false,
+  product, enqueue, streamInput, onObserved, canClaim, autoJoinOnTool = true,
+  displayName = null, projectPath = null, watchDisconnect = false,
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
 }) {
@@ -234,6 +235,9 @@ export function createSessionClient({
   }
 
   async function start(nativeId, { autoJoin = readAutoJoin(env, product), explicitJoin = false } = {}) {
+    // A tool may already be observing without permission to join. Wait for
+    // that observation to finish so it cannot swallow a display request.
+    if (!autoJoinOnTool && autoJoin && observing.has(nativeId)) await observing.get(nativeId).catch(() => {})
     if (closed) return null
     if (explicitJoin === true) joinModes.set(nativeId, 'explicit')
     else if (autoJoin === true) joinModes.set(nativeId, 'automatic')
@@ -241,7 +245,7 @@ export function createSessionClient({
     try { return await observe(nativeId) } catch { return null }
   }
 
-  async function observe(nativeId, attempt = 0) {
+  async function observe(nativeId, attempt = 0, allowAutoJoin = true) {
     const retry = retries.get(nativeId)
     if (retry) throw new Error(retry.conflict ? 'active-runtime-binding' : 'router-unavailable')
     if (observing.has(nativeId)) return observing.get(nativeId)
@@ -262,7 +266,7 @@ export function createSessionClient({
           observed.set(nativeId, session)
         }
         joinModes.delete(nativeId)
-      } else if (!closed && mode === 'automatic' && !upgradeRequired && !session.joined && !session.left) {
+      } else if (!closed && allowAutoJoin && mode === 'automatic' && !upgradeRequired && !session.joined && !session.left) {
         try {
           const value = await post('/v1/session/join', { ...identity(nativeId), automatic: true })
           session = value.session
@@ -378,7 +382,7 @@ export function createSessionClient({
       return true
     }
     const session = observed.get(nativeId)
-    if (!session?.joined) return
+    if (!session?.joined || (!handoff && canClaim && !canClaim(nativeId))) return
     const current = await heartbeat(nativeId, session)
     if (closed || !current?.joined) return
     if (!handoff) {
@@ -421,8 +425,8 @@ export function createSessionClient({
       throw error
     }
     // A start acknowledgement can arrive after a lease expired or the user left.
-    const active = !closed && await heartbeat(nativeId)
-    if (closed || !active?.joined || active.bindingId !== handoff.attempt.bindingId || active.generation !== handoff.attempt.generation) {
+    const active = !shutdown.signal.aborted && await heartbeat(nativeId)
+    if (shutdown.signal.aborted || !active?.joined || active.bindingId !== handoff.attempt.bindingId || active.generation !== handoff.attempt.generation) {
       handoff.outcome = { outcome: 'unknown', evidence: closed ? 'adapter-closed-before-queue' : 'binding-changed-before-queue' }
     } else {
       // Save the outcome before posting it. Lost result responses may be retried,
@@ -497,7 +501,7 @@ export function createSessionClient({
     if (name === 'sesswire_send' || name === 'sesswire_reply') assertMessageBody(args.body)
     if (name === 'sesswire_status' && (typeof args.message_id !== 'string' || !UUID.test(args.message_id))) throw new Error('Invalid message ID')
 
-    const session = await observe(nativeId)
+    const session = await observe(nativeId, 0, autoJoinOnTool)
     if (closed && name !== 'sesswire_identity') throw new Error('Sesswire adapter is closed')
     if (session.joined) joined.add(nativeId)
     ensurePolling()
@@ -529,7 +533,7 @@ export function createSessionClient({
     return result
   }
 
-  function close() {
+  function close({ drain = false } = {}) {
     if (closePromise) return closePromise
     closed = true
     if (timer !== undefined) clearTimeout(timer)
@@ -538,7 +542,9 @@ export function createSessionClient({
     retries.clear()
     timer = undefined
     heartbeatTimer = undefined
-    shutdown.abort()
+    // A disappearing display can wait for the bounded native queue result.
+    // Host shutdown still interrupts an unresponsive command immediately.
+    if (!drain) shutdown.abort()
     closePromise = (async () => {
       while (inFlightCalls > 0 || observing.size || polling || heartbeating) await new Promise(resolve => setTimeout(resolve, 5))
       await Promise.all([...observed].map(([nativeId, session]) => setOffline(nativeId, session)))
@@ -548,5 +554,10 @@ export function createSessionClient({
     return closePromise
   }
 
-  return { start, callTool, close }
+  function snapshot(nativeId) {
+    const retry = retries.get(nativeId)
+    return { session: observed.get(nativeId), retrying: !!retry, conflict: !!retry?.conflict, upgradeRequired }
+  }
+
+  return { start, callTool, close, snapshot }
 }
