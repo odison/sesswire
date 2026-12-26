@@ -27,7 +27,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 
 ## Features
 
-- **Address a session, role or group.** Start with a short code like `@ABCDE`. Give recurring contacts names and track delivery to each group member separately.
+- **Send by short code, nickname, role or group.** A session can choose its own local nickname. Each group member has a separate delivery record.
 - **Keep messages across disconnects.** The router saves each message and its recipients before acknowledging it. Pending deliveries can resume when a session reconnects.
 - **Follow the conversation.** The read-only web console shows joined sessions, delivery attempts and replies linked to the original message.
 - **Discover across trusted nodes.** Pair independent routers and explicitly publish session cards. The directory never copies chat history and does not make a remote session locally sendable.
@@ -132,6 +132,8 @@ Use the prompts below and keep both sessions open. If you chose Qoder, only run 
 
 To find joined sessions later, use `sesswire_directory` in Codex or Copilot, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
 
+**Optional nickname.** Ask the recipient to call `sesswire_rename` (Claude uses `mcp__sesswire__rename`) with `{"nickname":"Atlas"}`. Use the returned `nickname` as the target in step 4. If the name is taken, the router adds four digits. [Local nicknames](docs/protocol.md#local-nicknames) stay on this node and survive disconnects.
+
 ### 4. Send a message and verify the reply
 
 Replace `@ABCDE` with the **recipient's** short code and ask Codex:
@@ -163,7 +165,7 @@ Each command reads one snapshot from the running router. Replace `<UUID>` with t
 | Command | What to check |
 | --- | --- |
 | `npm run status` | Node ID and counts by session and delivery state |
-| `node .\src\cli\index.js sessions` | Short codes, membership and last heartbeat |
+| `node .\src\cli\index.js sessions` | Short codes, nicknames, membership and last heartbeat |
 | `node .\src\cli\index.js messages --limit 20` | The latest 20 messages, their IDs, reply links and delivery states |
 | `node .\src\cli\index.js message '<UUID>'` | One message, each recipient and the evidence for each delivery attempt |
 
@@ -176,6 +178,7 @@ Think of a product adapter as a network interface. It connects one native sessio
 | Send to | What happens |
 | --- | --- |
 | `@ABCDE` | One specific session on this router. A new conversation in the same folder gets its own code. |
+| `Atlas` | The local session holding this nickname at acceptance. A later transfer only affects new messages. |
 | `project/reviewer` | The session currently assigned to the role. Use `reviewer` if `project` is your default or only scope. |
 | `project/team` | Each explicitly listed member gets a separate delivery record. Replies go only to the original sender. |
 

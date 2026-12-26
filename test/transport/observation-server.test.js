@@ -35,6 +35,33 @@ test('operator token reads without joining and cannot invoke adapter operations'
   assert.equal(mutation.status, 401)
 })
 
+test('console shows current nicknames separately from display names and the original recipient', async t => {
+  const { store, router, observe } = await fixture(t)
+  const session = (product, displayName) => {
+    const item = router.observe({ product, namespace: 'test', nativeId: randomUUID(), runtimeId: randomUUID(), displayName })
+    return router.join(item.address)
+  }
+  const sender = session('codex', 'Writer')
+  const owner = session('copilot', 'Review terminal')
+  const next = session('claude', 'Second terminal')
+  store.renameSession(owner, '校对Ａ')
+  const { messageId } = router.send({ senderAddress: sender.address, target: '校对a', body: 'review' })
+  store.transferNickname(owner, next.shortcode)
+  const res = await observe({ sessionLimit: 3, messageLimit: 1, messageId })
+  assert.equal(res.status, 200)
+  const { sessions, messages, selectedMessage } = await res.json()
+  const original = sessions.find(item => item.address === owner.address)
+  assert.equal(original.displayName, 'Review terminal')
+  assert.equal(original.nickname, null)
+  assert.equal(sessions.find(item => item.address === next.address).nickname, '校对Ａ')
+  for (const message of [messages[0], selectedMessage]) {
+    assert.equal(message.target, '校对a')
+    assert.equal(message.resolution.kind, 'nickname')
+    assert.deepEqual(message.resolution.targets, [owner.address])
+    assert.equal(message.deliveries[0].recipientShortcode, owner.shortcode)
+  }
+})
+
 test('observation permits exact same-origin browser only and validates fields', async t => {
   const { endpoint, observe } = await fixture(t)
   assert.equal((await observe(undefined, { origin: endpoint })).status, 200)

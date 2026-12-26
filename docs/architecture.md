@@ -22,12 +22,13 @@ The control plane defines where a message may go:
 
 - stable session identity: `(product, namespace, nativeId)` mapped to an internal address;
 - short code: a human-friendly exact address such as `@ABCDE`;
+- local nickname (optional) held by one session address across products and namespaces on the node
 - collaboration scope: an explicit membership boundary;
 - logical name: a scope-owned alias such as `lead` or `project/lead`;
 - group name: a scope-owned list of explicit session addresses;
 - node identity, published session cards and, in a future message transport, address prefixes and next hops.
 
-Adapters observe sessions and send heartbeats, but they cannot change the name directory or scope membership. Those changes belong to the local administration plane.
+Adapters can set, clear or transfer the bound session’s [local nickname](protocol.md#local-nicknames). The local administrator controls roles, groups, scope membership and transfers on behalf of other holders.
 
 ### Data plane
 
@@ -72,7 +73,7 @@ For an outgoing message, the sequence is:
 
 1. The sender calls `send` or `reply` through its adapter.
 2. The router validates that the sender is joined.
-3. The router parses a shortcode, a scoped name, or a name in the sender's default scope.
+3. The router parses a shortcode, scoped name or bare name.
 4. The router resolves the name and captures the resolved addresses and directory version in one transaction.
 5. The router creates one delivery record per recipient and returns an acceptance receipt.
 6. The recipient adapter claims a pending delivery, records the dispatch boundary, and calls the native harness.
@@ -90,17 +91,18 @@ Each database has one local node ID. The runtime reconciles it with `node.id` un
 
 - An endpoint is identified by `(homeNodeId, address)`. The local endpoint key stays equal to the original session address. A peer address gets a separate internal key, even if its short code or address matches a local one. Remembering an endpoint never creates an adapter binding or grants access.
 - Message identity is `(originNodeId, originMessageId)`. The mapping uses the final stored ID, not the caller's request ID. Local replies and adapter tools continue to use the local message ID.
-- The schema upgrade snapshots v1–v4 databases before converting them in one transaction. Session addresses, role versions, delivery attempts, reply links and idempotency records survive the change.
+- The schema upgrade snapshots v1–v7 databases before converting them to v8 in one transaction. It adds nickname ownership, an audit log and the resolution kind on messages. Existing adapter display names stay separate.
 
 A separate, opt-in TLS listener supports pairing, connectivity checks and controlled session-card exchange. The optional `network.sqlite` stores trust decisions, local publication grants and remote directory snapshots independently from local messages. Remote cards are discovery-only: they never create a local adapter binding and cannot be used for `send` until the node message transport is enabled. A qualified target such as `lab:@ABCDE` cannot fall back to a local session.
 
 ## Address resolution
 
 - A shortcode is an exact address and never broadcasts.
+- A local nickname resolves without a scope. Conflicts with names reserved in the sender’s scopes or cards for another endpoint return `ambiguous-target`.
 - A bare logical name uses the sender's default scope, or its only scope. If the sender has multiple scopes and no default, the sender must use `scope/name`.
 - A fully qualified `scope/name` must belong to a scope of which the sender is a member.
 - Unknown names and names the caller cannot access return the same `target-not-found` result.
-- Names are normalized with Unicode NFKC rules and ASCII Latin case folding.
+- Names are normalized with Unicode NFKC rules and Latin lowercasing.
 - A group expands to explicit members at acceptance. Groups are not recursively nested.
 
 This gives names a DNS-like role while keeping delivery a switch-like operation: resolution chooses concrete addresses, and the data plane sends to those addresses.
@@ -139,6 +141,7 @@ Adapters continue to talk to the local router. If no path is available, the rout
 | Area | Reference path |
 | --- | --- |
 | Addressing and normalization | `src/core/addressing.js` |
+| Local nickname allocation and transfer | `src/core/nicknames.js` |
 | Scope and logical-name directory | `src/core/directory.js` |
 | Node identity and storage migrations | `src/core/identity.js` and `src/core/schema.js` |
 | Persistence and delivery state | `src/core/store.js` |

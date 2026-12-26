@@ -27,7 +27,7 @@
 
 ## 核心能力
 
-- **按短码、角色或组发送。** 首次通信只需一个 `@ABCDE` 这样的短码。常用联系人可以设置角色名，发给组时能分别查看每个成员的投递结果。
+- **按短码、昵称、角色或组发送。** 每个会话都能给自己取一个本机昵称。发给组时能分别查看每个成员的投递结果。
 - **断线后保留消息。** 路由器先保存消息和收件人，再返回受理回执。会话重连后，可以继续投递排队中的消息。
 - **在控制台追踪对话。** 只读 Web 控制台展示已加入的会话、每次投递尝试，以及回复与原消息的关联。
 
@@ -131,6 +131,8 @@ npm run qoder:session
 
 以后需要查找已加入的会话时，在 Codex 或 Copilot 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
 
+**可选昵称。** 让接收方调用 `sesswire_rename`（Claude 用 `mcp__sesswire__rename`），参数为 `{"nickname":"小舟"}`。重名时路由器会追加四位数字。第 4 步可以直接用返回的 `nickname` 代替短码。[昵称](docs/operations/windows.md#nicknames)只在本机有效，断线后仍会保留。
+
 ### 4. 发出消息并验证回复
 
 把 `@ABCDE` 换成**接收方的短码**，然后告诉 Codex：
@@ -162,7 +164,7 @@ npm run qoder:session
 | 命令 | 可以查看的内容 |
 | --- | --- |
 | `npm run status` | 节点 ID、会话数和各投递状态的数量 |
-| `node .\src\cli\index.js sessions` | 会话短码、加入状态和最近心跳 |
+| `node .\src\cli\index.js sessions` | 会话短码、昵称、加入状态和最近心跳 |
 | `node .\src\cli\index.js messages --limit 20` | 最近 20 条消息的正文、ID、回复关系和投递状态 |
 | `node .\src\cli\index.js message '<UUID>'` | 指定消息的收件人和每次投递尝试的记录 |
 
@@ -175,6 +177,7 @@ npm run qoder:session
 | 发送目标 | 路由结果 |
 | --- | --- |
 | `@ABCDE` | 精确指向本机路由器上的一个会话。即便在同一目录，新开对话也有自己的短码。 |
+| `小舟` | 发给受理时持有该昵称的本机会话。之后转让昵称只影响新消息。 |
 | `project/代码审查` | 发给当前担任该角色的会话。如果 `project` 是发送方的默认或唯一作用域，可以直接写 `代码审查`。 |
 | `project/开发组` | 为明确列出的每个成员单独记录投递结果。回复只回给原发送者。 |
 

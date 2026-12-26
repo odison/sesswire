@@ -82,6 +82,7 @@ code { overflow-wrap: anywhere; font-size: 0.85rem; }
 .message-filters input:focus, .message-filters select:focus { outline: 2px solid #64b79f; outline-offset: 1px; }
 .message-filters #message-filter-count { justify-self: end; white-space: nowrap; }
 .delivery-item { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; border: 1px solid #2b3540; border-radius: 5px; padding: 3px 5px; }
+.session-meta, .delivery-recipient { overflow-wrap: anywhere; }
 .delivery-recipient { color: #aebbc7; font-size: 0.66rem; }
 .message-card { position: relative; }
 .message-card[data-selected="true"] { background: #9ce1cc06; }

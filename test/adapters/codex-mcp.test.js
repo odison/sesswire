@@ -70,6 +70,51 @@ test('Codex adapter requires explicit namespace and validates local router URL',
   assert.throws(() => createCodexMcp({ env: { ...envFor('http://example.com:1234/') }, fetchImpl: fetch }), /127\.0\.0\.1/)
 })
 
+test('Codex assigns, transfers and clears a local nickname on the current thread only', async t => {
+  const f = await fixture(t)
+  const adapter = createCodexMcp({ env: envFor(f.url) })
+  t.after(() => adapter.close())
+  const tools = (await adapter.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools
+  assert.deepEqual(tools.find(tool => tool.name === 'sesswire_rename')?.inputSchema.required, ['nickname'])
+  assert.match(tools.find(tool => tool.name === 'sesswire_transfer_nickname').description, /explicit/i)
+  const call = async (name, args, thread) => {
+    const { result } = await adapter.handle(toolRequest(2, 'sesswire_' + name, args, thread))
+    assert.ok(!result.isError, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  const owner = await call('rename', { nickname: '始皇' })
+  assert.equal(owner.nickname, '始皇')
+  const { shortcode: recipient } = await call('join', {}, threadB)
+  assert.equal((await call('join')).nickname, owner.nickname)
+  for (const args of [{}, { nickname: '' }, { nickname: null, holder: recipient }]) {
+    assert.equal((await adapter.handle(toolRequest(3, 'sesswire_rename', args))).result.isError, true)
+  }
+  assert.equal((await call('directory', { shortcode: owner.shortcode })).sessions[0].nickname, '始皇')
+  assert.equal((await call('transfer_nickname', { recipient })).holder, owner.shortcode)
+  assert.equal((await call('identity')).nickname, null)
+  assert.equal((await call('identity', {}, threadB)).nickname, '始皇')
+  assert.equal((await call('rename', { nickname: null }, threadB)).nickname, null)
+})
+
+test('only missing nickname endpoints on an older router report that an upgrade is needed', async t => {
+  const f = await fixture(t)
+  const adapter = createCodexMcp({ env: envFor(f.url), fetchImpl: async (url, options) => {
+    if (url.endsWith('/rename') || url.endsWith('/nickname/transfer')) return Response.json({ error: 'not-found' }, { status: 404 })
+    const response = await fetch(url, options)
+    if (!url.endsWith('/observe') && !url.endsWith('/join')) return response
+    const data = await response.json()
+    delete data.session.nickname
+    return Response.json(data)
+  } })
+  t.after(() => adapter.close())
+  const call = async (name, args) => (await adapter.handle(toolRequest(1, 'sesswire_' + name, args))).result.content[0].text
+  assert.equal(JSON.parse(await call('join')).joined, true)
+  assert.match(await call('rename', { nickname: 'test' }), /路由器需要升级/)
+  assert.match(await call('transfer_nickname', { recipient: '@ABCDE' }), /路由器需要升级/)
+  assert.equal(await call('send', { target: 'missing', body: 'x' }), 'target-not-found')
+  assert.equal(JSON.parse(await call('identity')).online, true)
+})
+
 test('identity comes from each raw MCP envelope; conflicting identity and forged sender are rejected', async t => {
   const f = await fixture(t)
   const adapter = createCodexMcp({ env: envFor(f.url) })

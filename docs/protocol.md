@@ -24,14 +24,30 @@ An adapter or management client needs these logical operations:
 | Operation | Purpose | Changes routing state |
 | --- | --- | --- |
 | `identity` / `observe` | Resolve native identity to a stable address and shortcode | Creates or refreshes a binding |
+| `rename` / `transfer_nickname` | Set, clear or transfer a local nickname | Changes the nickname holder |
 | `join` | Enable send and receive for the current stable address | Sets `joined=true` |
 | `leave` | Completely leave Sesswire under that address | Sets `joined=false` and cancels uncommitted deliveries |
 | `directory` / `sessions` | List joined sessions or inspect an exact shortcode | No |
-| `send` | Send to a shortcode or logical target | Creates a message and deliveries |
+| `send` | Send to a shortcode, nickname or logical target | Creates a message and deliveries |
 | `reply` | Send to the original sender of a message | Creates a message and deliveries |
 | `status` | Read a message and its delivery records | No |
 
 The reference HTTP implementation exposes these routes under `/v1/session/*`, `/v1/sessions/list`, and `/v1/message/*`. The adapter-specific handoff routes are described in [adapter-contract.md](adapter-contract.md).
+
+## Local nicknames
+
+Each stable address can hold one nickname, unique across products and namespaces on this node. The nickname survives reconnects and `leave`. An offline member can receive queued messages. Sending to a holder who left returns `recipient-left`. Nicknames are independent of adapter display names and stay out of published session cards.
+
+Both session routes require a current runtime binding, even before joining. Include `product`, `namespace`, `nativeId` and `runtimeId` plus the field below.
+
+| POST route | Extra field | Result |
+| --- | --- | --- |
+| `/v1/session/rename` | `nickname` as a string or `null` to clear | `requestedName`, actual `nickname`, `shortcode` and `adjusted` |
+| `/v1/session/nickname/transfer` | `recipient` as another local shortcode | Moves the caller's nickname. Fails with `recipient-has-nickname` if occupied. |
+
+Names start with a letter or number and may continue with letters, marks, numbers, dots, underscores and hyphens. Compare up to 64 normalized code points and retain the original spelling for display. Other sessions' nicknames, roles and groups in every scope (including reserved deleted names), other local cards and visible remote cards reserve their names. For a collision the router appends four random digits (1000–9999), shortening the base if needed. Repeating the request keeps the assigned suffix until the original name is free. After 20 unsuccessful attempts, `nickname-unavailable` leaves the current nickname intact.
+
+An administrator can POST `{nickname, holder, recipient}` to `/v1/admin/nickname/transfer` with the local admin token. Both session references are shortcodes. An offline holder is eligible. A stale holder returns `nickname-holder-changed`. This operation releases the recipient's previous nickname. Transfers return `nickname`, `holder`, `recipient` and `releasedNickname` (or `null`). Both shortcodes stay unchanged.
 
 ## Message size
 
@@ -44,11 +60,13 @@ Each scope and explicit group can contain up to 256 members. The [reference adap
 ## Target syntax
 
 - `@ABCDE` is an exact shortcode.
-- `lead` uses the sender's default scope, or its only scope. With multiple scopes and no default, specify `scope/name`.
+- A bare name such as `Atlas` can identify a local nickname or a shared card. A bare role or group uses the sender's default or only scope. With multiple scopes and no default, specify `scope/name` for roles and groups.
 - `project/lead` is a fully qualified logical name.
 - A group is addressed by its configured logical name and expands to explicit stable addresses.
 
-Names use Unicode NFKC normalization and ASCII Latin case folding. A sender must be a member of the selected scope. Unknown and inaccessible names use the same `target-not-found` result; the router does not search other scopes or flood all sessions.
+Names use Unicode NFKC normalization and Latin lowercasing. A sender must be a member of the selected scope for a role or group. Unknown and inaccessible names use the same `target-not-found` result.
+
+If a nickname also matches a reserved name in any of the sender's scopes or a card for a different endpoint, `ambiguous-target` prevents delivery. Use an exact shortcode, qualified by node if needed. A card for the same holder counts as one match. Shortcodes and scoped names bypass nickname lookup. Receipts and message history distinguish `resolution.kind` values `nickname` and `public-name` (shared card).
 
 ## Acceptance transaction
 

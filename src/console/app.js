@@ -5,6 +5,9 @@
   const REQUEST_TIMEOUT_MS = 8000
   const limits = { sessionLimit: 100, messageLimit: 50 }
   const deliveryLabels = { pending: '等待投递', accepted: '原生入口已受理', failed: '投递失败', unknown: '结果未知' }
+  const resolutionLabels = new Map([
+    ['nickname', '本机昵称'], ['public-name', '名片公开名称'], ['name', '角色或组'], ['shortcode', '短码'], ['reply', '显式回复']
+  ])
   const byId = id => document.getElementById(id)
   const ui = Object.fromEntries([
     'auth-panel', 'auth-form', 'console-token', 'connection-indicator', 'connection-state', 'last-refresh', 'connection-controls',
@@ -66,9 +69,13 @@
     return element('p', text, 'empty')
   }
 
+  function sessionLabel(session) {
+    return [session.shortcode, session.nickname, session.displayName || session.product].filter(Boolean).join(' · ')
+  }
+
   function sessionDescription(session, shortcode) {
     const known = snapshot && snapshot.sessions.find(item => item.address === session)
-    return known ? `${known.shortcode} · ${known.displayName || known.product}` : (shortcode ? `${shortcode} · ${session}` : session || '—')
+    return known ? sessionLabel(known) : (shortcode ? `${shortcode} · ${session}` : session || '—')
   }
 
   function renderSessions(sessions) {
@@ -76,13 +83,14 @@
     const selected = ui['message-session-filter'].value
     const options = [new Option('全部会话', '')]
     for (const session of sessions) {
-      options.push(new Option(`${session.shortcode} · ${session.displayName || session.product}`, session.address))
+      options.push(new Option(sessionLabel(session), session.address))
       const card = element('article', null, 'session-card')
       const heading = element('div', null, 'session-heading')
       const title = element('h3', null, 'session-name')
       title.append(element('code', session.shortcode, 'shortcode'), document.createTextNode(session.displayName || session.product || '未命名会话'))
       heading.append(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
       const meta = element('div', null, 'session-meta')
+      if (session.nickname) meta.append(element('span', `昵称 ${session.nickname}`))
       meta.append(element('span', session.product), statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
       const choose = element('button', '筛选此会话', 'link-button session-filter-link')
       choose.type = 'button'
@@ -97,7 +105,12 @@
     ui['session-list'].replaceChildren(sessions.length ? fragment : emptyState('尚无会话'))
     const currentOptions = [...ui['message-session-filter'].options].map(option => `${option.value}|${option.textContent}`)
     const nextOptions = options.map(option => `${option.value}|${option.textContent}`)
-    if (JSON.stringify(currentOptions) !== JSON.stringify(nextOptions)) ui['message-session-filter'].replaceChildren(...options)
+    if (JSON.stringify(currentOptions) !== JSON.stringify(nextOptions)) {
+      ui['message-session-filter'].replaceChildren(...options)
+      // Renaming a participant changes labels without changing the message itself.
+      messageRenderSignature = null
+      detailSignature = null
+    }
     if (sessions.some(session => session.address === selected)) ui['message-session-filter'].value = selected
   }
 
@@ -134,8 +147,8 @@
       if (participant && message.senderAddress !== participant && !deliveries.some(delivery => delivery.recipientAddress === participant)) return false
       if (state && !deliveries.some(delivery => delivery.state === state)) return false
       if (!query) return true
-      const recipients = deliveries.map(delivery => sessionDescription(delivery.recipientAddress))
-      const searchable = [message.id, message.senderAddress, message.senderShortcode, message.target,
+      const recipients = deliveries.map(delivery => sessionDescription(delivery.recipientAddress, delivery.recipientShortcode))
+      const searchable = [message.id, message.senderAddress, sessionDescription(message.senderAddress, message.senderShortcode), message.target,
         message.body, message.replyTo, ...recipients].filter(Boolean).join(' ').normalize('NFKC').toLocaleLowerCase()
       return searchable.includes(query)
     })
@@ -233,7 +246,9 @@
     metadataItem(metadata, '发送方地址', message.senderAddress)
     metadataItem(metadata, '原始目标', message.target)
     if (message.resolution) {
-      metadataItem(metadata, '解析类型', message.resolution.kind)
+      const kind = message.resolution.kind
+      const label = resolutionLabels.get(kind)
+      metadataItem(metadata, '解析类型', label ? `${label} (${kind})` : kind)
       metadataItem(metadata, '解析作用域', message.resolution.scope || '—')
       metadataItem(metadata, '解析版本', message.resolution.version ?? '—')
       metadataItem(metadata, '解析模式', message.resolution.mode || '—')

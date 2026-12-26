@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { z } from 'zod/v4'
-import { assertMessageBody, readRouterResponse, REPLY_DESCRIPTION, SEND_DESCRIPTION } from './session-client.js'
+import { SHORTCODE } from '../core/addressing.js'
+import {
+  assertMessageBody, nicknameRequest, readRouterResponse,
+  RENAME_DESCRIPTION, REPLY_DESCRIPTION, SEND_DESCRIPTION, TRANSFER_DESCRIPTION
+} from './session-client.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -343,14 +347,19 @@ export function createQoderSdkSession({
     if (!id) throw new Error('Qoder SDK session identity is not ready')
     if (!isObject(args)) throw new Error('Invalid Sesswire tool arguments')
     if (name === 'sesswire_send' || name === 'sesswire_reply') assertMessageBody(args.body)
-    let session = observed.get(id) || await observe(id)
+    if (name === 'sesswire_identity') {
+      // A transfer can change this session's nickname between heartbeats.
+      const session = await observe(id)
+      return { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, online: session.online }
+    }
+    if (!observed.has(id)) await observe(id)
     const address = identity(id)
-    if (name === 'sesswire_identity') return { shortcode: session.shortcode, joined: session.joined, online: session.online }
+    if (name === 'sesswire_rename' || name === 'sesswire_transfer_nickname') return nicknameRequest(post, address, name, args)
     if (name === 'sesswire_join') {
       const value = await post('/v1/session/join', address)
       observed.set(id, value.session)
       ensurePolling()
-      return { shortcode: value.session.shortcode, joined: value.session.joined }
+      return { shortcode: value.session.shortcode, nickname: value.session.nickname ?? null, joined: value.session.joined }
     }
     if (name === 'sesswire_leave') {
       const value = await post('/v1/session/leave', address)
@@ -370,8 +379,18 @@ export function createQoderSdkSession({
 
   function createMcpServer(client) {
     const tools = [
-      client.tool('sesswire_identity', 'Show this Qoder SDK session’s Sesswire shortcode and join state.', {}, async () => {
+      client.tool('sesswire_identity', 'Show this Qoder SDK session’s Sesswire shortcode, nickname and join state.', {}, async () => {
         try { return result(await callTool('sesswire_identity', {})) } catch (error) { return toolError(error) }
+      }),
+      client.tool('sesswire_rename', RENAME_DESCRIPTION, {
+        nickname: z.string().min(1).max(256).nullable()
+      }, async args => {
+        try { return result(await callTool('sesswire_rename', args)) } catch (error) { return toolError(error) }
+      }),
+      client.tool('sesswire_transfer_nickname', TRANSFER_DESCRIPTION, {
+        recipient: z.string().regex(SHORTCODE)
+      }, async args => {
+        try { return result(await callTool('sesswire_transfer_nickname', args)) } catch (error) { return toolError(error) }
       }),
       client.tool('sesswire_join', 'Explicitly join this Qoder SDK session to Sesswire.', {}, async () => {
         try { return result(await callTool('sesswire_join', {})) } catch (error) { return toolError(error) }
@@ -429,7 +448,7 @@ export function createQoderSdkSession({
             nativeId = message.session_id
             const session = await activate(autoJoin)
             settleReady(null, {
-              product: 'qoder', nativeId, shortcode: session.shortcode,
+              product: 'qoder', nativeId, shortcode: session.shortcode, nickname: session.nickname ?? null,
               joined: session.joined, online: session.online
             })
           }

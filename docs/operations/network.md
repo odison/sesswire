@@ -48,7 +48,7 @@ npm run network -- sync
 npm run network -- unshare @VX7C4
 ```
 
-`share` 只发布 `address`、产品、短码、在线状态和可选公开名称。不会发布原生会话 ID、项目路径、绑定信息、token 或历史消息。`sessions` 和网络控制台会把远端记录标为 `remote`；`sendable` 表示最近的可达及在线提示。
+`share` 只发布 `address`、产品、短码、在线状态和可选公开名称。公开名称单独设置，不会发布[本机昵称](windows.md#nicknames)、原生会话 ID、项目路径、绑定信息、token 或历史消息。`sessions` 和网络控制台会把远端记录标为 `remote`，`sendable` 表示最近的可达及在线提示。
 
 自定义端口放在 IP 后，例如 `npm run network -- pair 192.168.1.3 43200`。拒绝请求用 `npm run network -- reject <requestId>`。PowerShell 脚本可用 `npm.cmd --silent run network -- status --json` 读取结构化状态。
 

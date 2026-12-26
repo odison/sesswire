@@ -194,7 +194,22 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
         if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
         if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
         state.bindings.set(nativeId, result.session)
-        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, online: result.session.online }) }
+        return { result: JSON.stringify({ shortcode: result.session.shortcode, joined: result.session.joined, online: result.session.online,
+          ...(name === 'join' ? { nickname: result.session.nickname ?? null } : {}) }) }
+      }
+      if (method === 'nickname') {
+        const payload = name === 'rename' ? { ...caller, nickname: args.nickname } : { ...caller, recipient: args.recipient }
+        try {
+          const result = await request($call, state, path, payload)
+          if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+          return { result: JSON.stringify(result) }
+        } catch (error) {
+          if (error.status === 404 && error.message === 'not-found') return { deny: 'router-upgrade-required: 路由器需要升级' }
+          if (['invalid-name', 'invalid-recipient', 'nickname-unavailable', 'nickname-not-held', 'recipient-has-nickname', 'session-not-found'].includes(error.message)) {
+            return { deny: error.message }
+          }
+          throw error
+        }
       }
       if (method === 'message') {
         const requestId = newId()
@@ -226,6 +241,7 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
       if (status === 413 && code === 'message-too-large') return { deny: TOO_LARGE }
       if (status === 400 && code === 'invalid-message') return { deny: code }
       if (status === 404) return { deny: 'Sesswire target or message was not found' }
+      if (status === 409 && code === 'ambiguous-target') return { deny: 'ambiguous-target: Use an exact shortcode, qualified by node if needed.' }
       if (status === 409 && code === 'session-not-joined') return { deny: 'Join this native session before sending messages' }
       if (status === 409 && code === 'recipient-left') return { deny: 'Sesswire target has left; ask the local owner to update its logical mapping' }
       if (status === 409 && code === 'empty-group') return { deny: 'Sesswire group has no joined recipients' }
@@ -479,11 +495,24 @@ export function register(on) {
 
       await registerTool($, on, state, 'join', '/v1/session/join', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Join takes no arguments' : null })
       await registerTool($, on, state, 'leave', '/v1/session/leave', obj(), { method: 'session', validate: args => Object.keys(args).length ? 'Leave takes no arguments' : null })
+      await registerTool($, on, state, 'rename', '/v1/session/rename', {
+        ...obj({ nickname: { type: ['string', 'null'], minLength: 1, maxLength: 256 } }), required: ['nickname']
+      }, {
+        method: 'nickname', description: 'Set this session’s local Sesswire nickname, or pass null to clear it. Use the nickname returned by the router, which may add four digits if occupied.',
+        validate: args => Object.keys(args).length !== 1 || (args.nickname !== null &&
+          (typeof args.nickname !== 'string' || !args.nickname.length || args.nickname.length > 256)) ? 'Provide a nickname or null' : null
+      })
+      await registerTool($, on, state, 'transfer_nickname', '/v1/session/nickname/transfer', {
+        ...obj({ recipient: { type: 'string', minLength: 6, maxLength: 6 } }), required: ['recipient']
+      }, {
+        method: 'nickname', description: 'Only on explicit user request, give this session’s nickname to another local session by exact shortcode. The recipient must have no nickname.',
+        validate: args => Object.keys(args).length !== 1 || typeof args.recipient !== 'string' || !SHORTCODE.test(args.recipient) ? 'Provide an exact local recipient shortcode' : null
+      })
       await registerTool($, on, state, 'sessions', '/v1/sessions/list', obj({ shortcode: { type: 'string', pattern: '^@[A-HJ-NP-Z2-9]{5}$', maxLength: 6 } }), {
         method: 'lookup', readOnly: true, validate: args => Object.keys(args).some(key => key !== 'shortcode') || (args.shortcode !== undefined && !SHORTCODE.test(args.shortcode)) ? 'Provide an exact shortcode or no argument' : null
       })
       await registerTool($, on, state, 'send', '/v1/message/send', obj({ target: { type: 'string', minLength: 1, maxLength: 256 }, body: { type: 'string' } }), {
-        method: 'message', description: 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names. A bare name uses this session’s configured default scope. No directory lookup is needed. ' + BODY_HINT,
+        method: 'message', description: 'Send text directly to an exact shortcode, a local nickname, or a logical name such as 总负责人 or project/总负责人, including explicit group names. If ambiguous, use an exact shortcode qualified by node if needed. No directory lookup is needed. ' + BODY_HINT,
         validate: args => Object.keys(args).length !== 2 || typeof args.target !== 'string' || !args.target.length || args.target.length > 256 ? 'Send requires a shortcode or logical target and a text body' : messageBodyError(args.body)
       })
       await registerTool($, on, state, 'reply', '/v1/message/reply', obj({ replyTo: { type: 'string', format: 'uuid' }, body: { type: 'string' } }), {

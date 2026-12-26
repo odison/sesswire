@@ -1,23 +1,33 @@
 import { randomUUID } from 'node:crypto'
+import { SHORTCODE } from '../core/addressing.js'
 import { MAX_MESSAGE_BYTES, messageBodyError } from '../core/text.js'
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const BODY_HINT = 'The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'
 const TOO_LARGE = 'message-too-large. ' + BODY_HINT
-export const SEND_DESCRIPTION = 'Send text directly to an exact shortcode or logical name such as 总负责人 or project/总负责人, including explicit group names. A bare name uses this session’s configured default scope. No directory lookup is needed. Returns routing acceptance without waiting for a reply. ' + BODY_HINT
+export const SEND_DESCRIPTION = 'Send text directly to an exact shortcode, a local nickname, or a logical name such as 总负责人 or project/总负责人, including explicit group names. If ambiguous, use an exact shortcode qualified by node if needed. No directory lookup is needed. Returns routing acceptance without waiting for a reply. ' + BODY_HINT
+export const RENAME_DESCRIPTION = 'Set this session’s local Sesswire nickname, or pass null to clear it. Use the nickname returned by the router, which may add four digits if occupied.'
+export const TRANSFER_DESCRIPTION = 'Only on explicit user request, give this session’s nickname to another local session by exact shortcode. The recipient must have no nickname.'
 export const REPLY_DESCRIPTION = 'Reply to the original sender of a message you received. ' + BODY_HINT
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const allowedKeys = {
   sesswire_identity: [], sesswire_join: [], sesswire_leave: [], sesswire_directory: ['shortcode'],
+  sesswire_rename: ['nickname'], sesswire_transfer_nickname: ['recipient'],
   sesswire_send: ['target', 'body'], sesswire_reply: ['message_id', 'body'], sesswire_status: ['message_id']
 }
 const tool = (name, description, properties = {}, required = []) => ({
   name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }
 })
 export const sessionTools = [
-  tool('sesswire_identity', 'Show this native session’s Sesswire shortcode and join state.'),
+  tool('sesswire_identity', 'Show this native session’s Sesswire shortcode, nickname and join state.'),
+  tool('sesswire_rename', RENAME_DESCRIPTION, {
+    nickname: { type: ['string', 'null'], minLength: 1, maxLength: 256 }
+  }, ['nickname']),
+  tool('sesswire_transfer_nickname', TRANSFER_DESCRIPTION, {
+    recipient: { type: 'string', minLength: 6, maxLength: 6 }
+  }, ['recipient']),
   tool('sesswire_join', 'Explicitly join this native session to Sesswire.'),
   tool('sesswire_leave', 'Leave Sesswire from this native session.'),
   tool('sesswire_directory', 'List joined Sesswire sessions, optionally looking up one exact shortcode.', {
@@ -33,6 +43,29 @@ export const sessionTools = [
     message_id: { type: 'string', format: 'uuid' }
   }, ['message_id'])
 ]
+
+export async function nicknameRequest(post, identity, name, args) {
+  if (!isObject(args) || Object.keys(args).length !== 1) throw new Error('Invalid nickname tool arguments')
+  let path, payload
+  if (name === 'sesswire_rename') {
+    const { nickname } = args
+    if (!Object.hasOwn(args, 'nickname') || (nickname !== null &&
+        (typeof nickname !== 'string' || !nickname.length || nickname.length > 256))) throw new Error('Invalid nickname')
+    path = '/v1/session/rename'
+    payload = { ...identity, nickname }
+  } else {
+    if (name !== 'sesswire_transfer_nickname' || !Object.hasOwn(args, 'recipient') ||
+        typeof args.recipient !== 'string' || !SHORTCODE.test(args.recipient)) throw new Error('Invalid recipient shortcode')
+    path = '/v1/session/nickname/transfer'
+    payload = { ...identity, recipient: args.recipient }
+  }
+  try {
+    return await post(path, payload)
+  } catch (error) {
+    if (error.status === 404 && error.message === 'not-found') throw new Error('router-upgrade-required: 路由器需要升级')
+    throw error
+  }
+}
 
 export function assertMessageBody(body) {
   const code = messageBodyError(body)
@@ -359,13 +392,15 @@ export function createSessionClient({
     if (session.joined) joined.add(nativeId)
     ensurePolling()
     let result
-    if (name === 'sesswire_identity') result = { shortcode: session.shortcode, joined: session.joined, online: session.online }
-    else if (name === 'sesswire_join') {
+    if (name === 'sesswire_identity') result = { shortcode: session.shortcode, nickname: session.nickname ?? null, joined: session.joined, online: session.online }
+    else if (name === 'sesswire_rename' || name === 'sesswire_transfer_nickname') {
+      result = await nicknameRequest(post, identity(nativeId), name, args)
+    } else if (name === 'sesswire_join') {
       const value = await post('/v1/session/join', identity(nativeId))
       observed.set(nativeId, value.session)
       joined.add(nativeId)
       ensurePolling()
-      result = { shortcode: value.session.shortcode, joined: value.session.joined }
+      result = { shortcode: value.session.shortcode, nickname: value.session.nickname ?? null, joined: value.session.joined }
     } else if (name === 'sesswire_leave') {
       const value = await post('/v1/session/leave', identity(nativeId))
       observed.set(nativeId, value.session)
