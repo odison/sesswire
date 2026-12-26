@@ -5,9 +5,9 @@ import { configure, integrations } from './products.js'
 import { selectProducts } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
-import { acquireInstanceLock, acquireSupervisorLock } from '../runtime/instance-lock.js'
+import { offline, recoverDatabase, upgrade } from './upgrade.js'
 import { isRouterPort } from '../runtime/port.js'
-import { activate, prepareVersion, prune, withInstallation } from './releases.js'
+import { prepareVersion, prune, withInstallation } from './releases.js'
 
 const source = join(import.meta.dirname, '..', '..')
 const windows = process.platform === 'win32'
@@ -16,7 +16,7 @@ function windowsScript(directory, script, port, ...args) {
   try {
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       join(directory, 'scripts', script + '.ps1'), ...args], { windowsHide: true, stdio: 'ignore',
-      env: { ...process.env, SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_PORT: String(port) } })
+      env: { ...process.env, SESSWIRE_INSTALL_START: '1', SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_PORT: String(port) } })
   } catch { throw new Error('Failed to run ' + script + '.ps1') }
 }
 
@@ -25,14 +25,16 @@ export async function install(args) {
     port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' },
     products: { type: 'string' }, 'no-auto-join': { type: 'string' }, uninstall: { type: 'string' },
     'accept-experimental': { type: 'boolean' }, 'non-interactive': { type: 'boolean' },
+    'confirm-upgrade': { type: 'boolean' }, 'confirm-message-loss': { type: 'string' },
     'allow-dirty': { type: 'boolean' }, rollback: { type: 'boolean' }
   } })
-  const port = Number(values.port ?? process.env.SESSWIRE_PORT ?? 43129)
-  const namespace = values.namespace ?? 'local'
-  if (!isRouterPort(port) || !namespace.trim() || namespace.length > 128) throw new Error('Invalid port or namespace')
   if (!windows && values.startup) throw new Error('--startup is Windows only')
-  const { root, databasePath } = localPaths()
+  const { root } = localPaths()
   await withInstallation(root, async (paths, state) => {
+    const port = Number(values.port ?? state.port ?? process.env.SESSWIRE_PORT ?? 43129)
+    const namespace = values.namespace ?? state.namespace ?? 'local'
+    if (!isRouterPort(port) || !namespace.trim() || namespace.length > 128) throw new Error('Invalid port or namespace')
+    await recoverDatabase(root, paths, state)
     const record = await integrations(root)
     const terminal = process.stdin.isTTY && process.stdout.isTTY && !values['non-interactive']
       ? createInterface({ input: process.stdin, output: process.stdout }) : undefined
@@ -44,8 +46,7 @@ export async function install(args) {
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {
         if (windows) windowsScript(paths.current, 'stop', port)
-        const lock = acquireSupervisorLock(databasePath)
-        try { acquireInstanceLock(databasePath).close() } finally { lock.close() }
+        await offline(root, () => {})
       }
       await apply()
       console.log('Removed selected integrations. Program and data retained.')
@@ -53,17 +54,8 @@ export async function install(args) {
     }
     const id = values.rollback ? state.previous : await prepareVersion(paths, source, { allowDirty: values['allow-dirty'] })
     if (!id) throw new Error('No previous release available')
-    if (state.current !== id) {
-      const lock = acquireSupervisorLock(databasePath)
-      try { acquireInstanceLock(databasePath).close() } finally { lock.close() }
-    }
-    let undo, next
-    try {
-      next = await activate(paths, state, id, { check: async () => {
-        undo = await apply()
-        if (windows) windowsScript(paths.current, 'start', port, '-Wait')
-      } })
-    } catch (error) { await undo?.(); throw error }
+    const service = windows ? (action, port) => windowsScript(source, action, port, ...(action === 'start' ? ['-Wait'] : [])) : undefined
+    const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply })
     if (values.startup) windowsScript(paths.current, 'startup', port)
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)

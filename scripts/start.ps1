@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
 $supervisorScript = Join-Path $repo 'src\runtime\supervisor.js'
 $dataDir = Join-Path $env:LOCALAPPDATA 'Sesswire'
+if ((Test-Path -LiteralPath (Join-Path $dataDir 'app\restore.json')) -and $env:SESSWIRE_INSTALL_START -ne '1') {
+  throw 'An interrupted installation needs recovery. Run the installer first.'
+}
 $pidPath = Join-Path $dataDir 'supervisor.pid'
 $logPath = Join-Path $dataDir 'supervisor.log'
 $errorLogPath = Join-Path $dataDir 'supervisor.error.log'
@@ -13,7 +16,7 @@ $startLockPath = Join-Path $dataDir 'supervisor.start.lock'
 try { $startLock = [System.IO.File]::Open($startLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) }
 catch { throw 'Another Sesswire start is already in progress.' }
 try {
-  $env:SESSWIRE_URL = if ($env:SESSWIRE_URL) { $env:SESSWIRE_URL } elseif ($env:SESSWIRE_PORT) { "http://127.0.0.1:$($env:SESSWIRE_PORT)" } else { 'http://127.0.0.1:43129' }
+  $env:SESSWIRE_URL = Get-SesswireUrl
   try {
     $routerUri = [System.Uri]$env:SESSWIRE_URL
     if ($routerUri.Scheme -ne 'http' -or $routerUri.Host -ne '127.0.0.1' -or $routerUri.AbsolutePath -notin @('/', '') -or $routerUri.Query -or $routerUri.Fragment -or $routerUri.Port -lt 1 -or $routerUri.Port -gt 65535) { throw 'invalid-url' }
@@ -36,7 +39,7 @@ try {
     $token = (Get-Content -LiteralPath (Join-Path $dataDir 'router.token') -Raw).Trim()
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
       try {
-        $response = Invoke-RestMethod -Method Post -Uri ($env:SESSWIRE_URL + '/v1/health') -Headers @{ Authorization = "Bearer $token" } -Body '{}' -ContentType 'application/json' -TimeoutSec 2
+        $response = Invoke-RestMethod -Method Post -Uri ($env:SESSWIRE_URL + '/v1/health') -Headers @{ Authorization = "Bearer $token" } -Body '{}' -ContentType 'application/json' -TimeoutSec 2 -MaximumRedirection 0
         if ($response.ready -eq $true) {
           Write-Host "Sesswire router healthy at $env:SESSWIRE_URL"
           return

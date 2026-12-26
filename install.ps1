@@ -8,7 +8,9 @@ param(
   [string[]]$NoAutoJoin,
   [switch]$AcceptExperimental,
   [switch]$NonInteractive,
-  [string]$Uninstall
+  [string]$Uninstall,
+  [switch]$ConfirmUpgrade,
+  [long]$ConfirmMessageLoss
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command node.exe -ErrorAction SilentlyContinue) -or -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {

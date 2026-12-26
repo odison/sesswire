@@ -6,23 +6,37 @@
 
 ## 1. 安装并启动
 
-准备好 Windows PowerShell、Node.js 24 或更高版本及 npm。确认要接入的产品能用你原有的账号或中转服务正常对话。下面每个新终端都从 **Sesswire 仓库根目录**（含 `install.ps1` 和 `package.json`）开始。
+准备好 Windows PowerShell、Git、Node.js 24 或更高版本及 npm。确认要接入的 CLI 在 PATH 中，可以用原有账号或中转服务正常对话。安装和升级都从 **Sesswire 的 Git 仓库根目录**执行。如果这里已经运行过路由器，请先阅读[升级与回退](#upgrade)。
+
+首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入，选中后默认开启自动加入。也可以直接指定产品。以下示例接入四个产品，保留 Codex 手动加入，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
 
 ```powershell
-.\install.ps1 -Startup
+.\install.ps1 -Products codex,claude,copilot,qoder -NoAutoJoin codex -AcceptExperimental
 ```
 
-脚本会运行 `npm ci` 和 `npm test`、初始化本机凭据、写入当前用户环境变量并启动后台守护进程。**安装成功后直接进入第 2 步**，不用再安装依赖或运行 `npm start`。Node.js 可能提示 `node:sqlite` 仍为实验功能；以自检和启动结果为准。
+- 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
+- `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时启动守护进程。省略该选项不会移除已有快捷方式。
+- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在 `app\release.json`。使用自定义值时，请在 CLI 和产品终端另行设置 `$env:SESSWIRE_URL`、`$env:SESSWIRE_PORT` 和 `$env:SESSWIRE_NAMESPACE`，确保与路由器一致。下文以默认端口 `43129` 和命名空间 `local` 为例。
+- PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
 
-- `-Startup` 在当前用户的 Windows 启动文件夹中创建 `Sesswire.lnk`，登录时启动守护进程。首次安装不需要自动启动时，改用 `.\install.ps1`。省略参数不会移除已经创建的快捷方式。
-- 如果 PowerShell 阻止直接运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Startup`。
-- 需要定制端口和命名空间时，在首次安装命令中加入 `-Port 43130 -Namespace local`。安装后换端口、移动目录或升级的步骤见第 6 节。
+安装程序在独立目录运行 `npm ci` 和 `npm test`，通过后才切换版本并启动后台守护进程。它不写用户环境变量，也不把路由器令牌写进产品配置。`%LOCALAPPDATA%\Sesswire` 中各项用途如下。
 
-默认用户环境变量是 `SESSWIRE_URL=http://127.0.0.1:43129`、`SESSWIRE_NAMESPACE=local` 和从本机 `router.token` 读取的 `SESSWIRE_TOKEN`。后者只用于连接本机路由器，无需粘贴到对话或配置示例中。安装脚本不会修改产品的登录信息，也不会自动注册 Codex MCP 或加载 Claude 插件。
+| 路径 | 用途 |
+| --- | --- |
+| `app\versions\<版本>-<提交>` | 每个版本各自的程序和依赖，切换仓库分支不影响已安装版本 |
+| `app\current` | 指向当前版本的目录联接，产品配置和启停脚本从这里进入 |
+| `integrations.json`、`backups\` | 产品选择、自动加入开关、配置改动记录及备份 |
+| `router.sqlite`、`node.id`、`*.token` | 数据库、节点身份及本机凭据，沿用原位置 |
+
+脚本会备份要修改的配置，并在隔离目录用产品命令验证候选配置。若发现不属于本次安装的同名项，会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
 
 ## 2. 确认路由器在线
 
-完全退出并重新打开终端和要接入的产品，让它们继承新的用户环境变量。回到仓库根目录：
+在 PowerShell 中进入安装目录。后面的 `npm run` 和 `node .\src\cli\index.js` 命令都在这里运行。
+
+```powershell
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
+```
 
 ```powershell
 npm run status
@@ -35,27 +49,27 @@ npm run open-console
 
 首次启动时会话列表为空是正常的。查看控制台和 CLI 不会让任何会话加入 Sesswire。
 
+<a id="connect"></a>
+
 ## 3. 接入两个会话
 
-在一个终端启动 Codex，再另开终端选择 Claude Code、Qoder 或 Copilot。测试期间保持两个会话运行。如果产品提示信任工作区、加载本地插件或允许一次工具调用，在产品内核对路径和工具后确认。
+安装后新开两个产品会话，分别启动 Codex 和一个接收方。已打开的会话继续使用原来加载的版本。如果产品提示信任工作区、加载本地插件或允许工具调用，请先核对路径和工具。安装器不会设置状态栏，下面用手动加入验证收发。
+
+**当前分支的过渡限制。** 需配套支持读取本机凭据的适配器改动（1A）才能在没有环境变量时连接。安装器配置的 Codex MCP 不传递令牌，**请等配套改动合入后再用它验证收发**。此前可在启动 Claude、Copilot 或 Qoder 的各自 PowerShell 中执行以下命令，仅将凭据提供给当前终端及其子进程。关闭终端即可清除。请勿打印令牌或将它写入仓库、产品设置或用户环境变量。
+
+```powershell
+$env:SESSWIRE_URL = 'http://127.0.0.1:43129'
+$env:SESSWIRE_NAMESPACE = 'local'
+$env:SESSWIRE_TOKEN = (Get-Content -LiteralPath "$env:LOCALAPPDATA\Sesswire\router.token" -Raw -ErrorAction Stop).Trim()
+```
 
 ### Codex CLI
 
-下面的命令仅为本次启动配置 MCP。它显式将三个 Sesswire 变量传给 MCP 子进程，并让入站 `queue` 命令使用同一个 Codex 程序和可选的 `CODEX_HOME`：
+安装器在 `config.toml` 添加 `mcp_servers.sesswire`，保留已有注释、`[features]` 和 `[tui]`。请使用支持 `queue` 的 `codex.exe`，安装和运行时使用同一个 `CODEX_HOME`。如需自定义程序，可将 `$env:CODEX_COMMAND` 设为可执行文件绝对路径。启动前可用 `codex mcp list` 检查是否列出 `sesswire`。
 
 ```powershell
-$adapter = (Resolve-Path -LiteralPath '.\src\adapters\codex-mcp.js').Path.Replace('\', '/')
-$env:CODEX_COMMAND = (Get-Command codex.exe -ErrorAction Stop).Source
-$mcpEnv = "'SESSWIRE_URL','SESSWIRE_TOKEN','SESSWIRE_NAMESPACE','CODEX_COMMAND'"
-if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
-& $env:CODEX_COMMAND -a on-request `
-  -c "mcp_servers.sesswire.command='node'" `
-  -c "mcp_servers.sesswire.args=['$adapter']" `
-  -c "mcp_servers.sesswire.env_vars=[$mcpEnv]" `
-  -c 'mcp_servers.sesswire.required=true'
+codex -a on-request
 ```
-
-`codex.exe` 需在 PATH 中，且支持 `queue`。若使用自定义可执行文件，可将 `$env:CODEX_COMMAND` 设为它的绝对路径。示例使用 TOML 单引号字符串，请从路径不含单引号的仓库运行。需要长期使用时，可将同一组 `mcp_servers.sesswire` 设置合并到已有 Codex 配置中，使用适配器绝对路径并保留原有的模型、中转服务和其他 MCP 设置。
 
 在 Codex 中输入：
 
@@ -70,8 +84,7 @@ if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
 ### 选择 A：Claude Code
 
 ```powershell
-$plugin = (Resolve-Path -LiteralPath '.\src\adapters\claude-code').Path
-claude --plugin-dir $plugin
+claude
 ```
 
 在 Claude Code 中输入：
@@ -91,38 +104,38 @@ npm install -g @qoder-ai/qodercli
 qodercli login
 ```
 
-SDK 会话没有交互式工具审批界面。要测试回信，请在启动前仅预先允许回复工具：
+安装时选中 `qoder` 后，用以下命令启动独立的 SDK 会话。启动可能消耗一次模型调用。它不会附着到已打开的 Qoder 桌面窗口，也不会接管直接启动的 Qoder CLI。
+
+SDK 会话没有交互式工具审批界面。要测试回信，请在当前终端仅预先允许回复工具。
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
-npm run qoder:session
+node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 ```
 
-这会启动一个独立的 SDK 会话，自动加入 Sesswire 并在终端打印短码，不会附着到已打开的 Qoder 桌面窗口。此设置只在当前 PowerShell 及其子进程中生效。只收消息时，可在新终端直接运行 `npm run qoder:session`；还需要主动发信时，启动前在允许列表末尾追加 `,mcp__sesswire__sesswire_send`。
+测试时请保留 Qoder 自动加入，启动后核对终端输出的短码。只收消息时可省略第一行。还需主动发信时，在允许列表末尾追加 `,mcp__sesswire__sesswire_send`。
 
 <a id="copilot"></a>
 
 ### 选择 C：GitHub Copilot CLI（实验性）
 
-在仓库中直接加载插件。扩展通过相对路径导入 `src/adapters/session-client.js`，单独复制 `copilot` 目录会缺少这个文件。
+安装器通过本地 marketplace 为 Claude Code 和 Copilot 安装插件，路径指向 `app\current`。Copilot 如需开启实验功能，请在安装时确认或显式传入 `-AcceptExperimental`。首次启动扩展仍需在产品内批准。
 
 ```powershell
-$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
-copilot --experimental --plugin-dir $plugin
+copilot
 ```
 
 按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 返回了入队消息 ID，模型是否处理需要另行核对。
 
-在 Copilot 终端里输入 `/model` 可以切换本会话的模型。若要换到另一个终端，先用 `/session id` 记下 Copilot 会话 ID，再用 `/exit` 退出。回到仓库根目录，将下面的 `<session-id>` 替换为该 ID，保留引号。这里要用 Copilot 的原生 ID，Sesswire 短码仅用于路由。
+在 Copilot 终端里输入 `/model` 可以切换本会话的模型。若要换到另一个终端，先用 `/session id` 记下 Copilot 会话 ID，再用 `/exit` 退出。将下面的 `<session-id>` 换成该原生 ID，保留引号。Sesswire 短码仅用于路由。
 
 ```powershell
-$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
-copilot --experimental --plugin-dir $plugin --resume='<session-id>'
+copilot --resume='<session-id>'
 ```
 
 按提示确认扩展启动，再调用 `sesswire_identity`。已加入的会话会沿用原短码，离线期间排队的消息会继续投递。
 
-使用 `-p` 单次运行时，先在当前 PowerShell 设置 `$env:GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = 'true'`，并预先批准扩展启动和所需工具。下面的离线测试脚本会在子进程中设置该变量，只预先允许 `extension-launch(plugin:sesswire:sesswire)`、`custom-tool(sesswire_identity)`、`custom-tool(sesswire_join)` 和 `custom-tool(sesswire_reply)`。
+使用 `-p` 单次运行时，先在当前 PowerShell 设置 `$env:GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = 'true'`，并预先批准扩展启动和所需工具。以下两项测试从仓库根目录运行。离线测试脚本会在子进程中设置该变量，只预先允许 `extension-launch(plugin:sesswire:sesswire)`、`custom-tool(sesswire_identity)`、`custom-tool(sesswire_join)` 和 `custom-tool(sesswire_reply)`。
 
 ```powershell
 node .\tools\probes\native\copilot-smoke.mjs
@@ -176,47 +189,42 @@ node .\src\cli\index.js scope show project
 
 名称表由本机 CLI 使用 `admin.token` 管理。修改角色、版本冲突和组内部分失败的处理见 [Windows 运维指南](../operations/windows.md)。
 
+<a id="upgrade"></a>
+
 ## 6. 停止、升级和故障排查
 
-后台模式用 `npm run stop` 停止，用 `npm run start:background` 恢复。查看日志：`%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。如果只需前台调试，先停后台服务，再执行 `npm start`，结束时在原窗口按 Ctrl+C。前台进程读取 `SESSWIRE_PORT`；使用自定义端口时，应同时设置 `SESSWIRE_URL` 和 `SESSWIRE_PORT`，详见[运维指南](../operations/windows.md)。
+进入 `%LOCALAPPDATA%\Sesswire\app\current` 后，用 `npm run stop` 停止后台服务，用 `npm run start:background` 恢复。日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前要先停止后台服务，再运行 `npm start`，在原窗口按 Ctrl+C 结束。
 
-**移动仓库、升级或换端口**：先退出适配器会话，记下原端口和 `SESSWIRE_NAMESPACE`，在旧目录运行 `npm run stop`。移动或更新后，从新仓库根目录重新安装，保留原端口和命名空间；如需换端口，只改 `-Port`。例如原来使用默认设置且已启用登录自启：
+**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录也需确认。回到要安装的 Git 仓库根目录，保留原端口和命名空间。旧版设置过登录自启时可加 `-Startup` 更新快捷方式。
 
 ```powershell
-.\install.ps1 -Port 43129 -Namespace local -Startup
+.\install.ps1 -NonInteractive -ConfirmUpgrade
 ```
 
-`-Startup` 会更新快捷方式路径。如果原来未启用且不需要自启，可省略。同步更新 Codex MCP、Claude 插件等配置中保存的绝对路径，再完全重开终端和产品。保留 `%LOCALAPPDATA%\Sesswire` 中的 `router.sqlite`、`node.id` 和本机凭据，避免丢失历史、名称和稳定短码。
+升级先备份数据库和本机凭据，用数据库副本试迁移，再切换版本并核对健康状态、会话、短码和消息数。安装器保留当前版、上一版以及仍在使用的旧版本。更新或移动源码仓库不会改变产品配置中的安装路径。新开会话才会加载新版本。
+
+**回退。** 在仓库根目录执行 `.\install.ps1 -Rollback`。回到旧程序可能需要还原升级前的数据库。若出现消息损失提示，请先核对数量并另行保留需要的内容。确认接受损失后才再次执行 `.\install.ps1 -Rollback -ConfirmMessageLoss <数量>`，将占位符替换为本次提示的确切数字。还原后，新增的消息和其他备份之后的数据库改动可能丢失。请勿直接用旧版打开新版数据库。关于节点身份和备份，见[节点身份与数据库升级](../operations/windows.md#node-identity-upgrades)。
 
 | 现象 | 排查步骤 |
 | --- | --- |
-| 找不到工具、`session-not-observed` 或 `SESSWIRE_TOKEN must contain at least 32 characters` | 完全重开终端和产品，核对第三步的适配器路径、MCP `env_vars` 和插件加载情况。 |
+| 找不到工具、`session-not-observed` 或 `SESSWIRE_TOKEN must contain at least 32 characters` | 核对第 3 节的配套适配器版本、插件配置和本机凭据，重新打开产品会话。 |
 | `session-not-joined` | 在 Codex、Copilot 或 Qoder 中调用 `sesswire_join`，在 Claude 中调用 `mcp__sesswire__join`。 |
 | `target-not-found` | 先用短码测试，再检查作用域、默认值和名称拼写。 |
 | `recipient-left` | 让接收方重新加入，或由管理员更新名称映射。 |
 | `version-conflict` | 用 `node .\src\cli\index.js scope show project` 查当前版本再修改。 |
 | 页面没有本次消息 | 确认浏览器、CLI 和适配器都连接本次路由器的地址和端口。 |
 
-旧版单机数据库在首次启动新版时会自动备份并升级到 v5。关于备份文件位置、节点 ID 不匹配和回退，见[节点身份与数据库升级](../operations/windows.md#node-identity-upgrades)。
-
 <a id="uninstall"></a>
 
 ## 7. 卸载
 
-先退出 Codex、Claude Code、Qoder 等产品中的 Sesswire 会话，并在 Sesswire 仓库根目录运行：
+先退出相关会话，再从仓库根目录选择一项操作。
 
-~~~powershell
-npm run stop
-~~~
+| 目的 | PowerShell 命令 |
+| --- | --- |
+| 仅撤销 Codex 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall codex` |
+| 撤销全部接入并停止路由器 | `.\install.ps1 -Uninstall all` |
 
-然后从各产品配置中移除手动添加的 Sesswire MCP 或插件项。只删除 Sesswire 自己的配置，不要覆盖产品中其他 MCP、插件或模型设置。接着清理当前用户的登录自启快捷方式和安装脚本设置的环境变量：
+卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。旧版安装器写过的用户环境变量和登录自启快捷方式也请单独检查。
 
-```powershell
-$shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Sesswire.lnk'
-if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
-foreach ($name in 'SESSWIRE_URL', 'SESSWIRE_TOKEN', 'SESSWIRE_NAMESPACE') {
-  [Environment]::SetEnvironmentVariable($name, $null, 'User')
-}
-```
-
-关闭旧终端后可移除源码目录。这些步骤保留 `%LOCALAPPDATA%\Sesswire` 中的节点身份、短码、消息记录、名称配置和本机凭据。只有确定不再需要这些数据时，才运行 `Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA ("Sesswire")) -Recurse -Force` 删除整个数据目录；删除后相关历史和身份无法恢复。独立安装的 Qoder CLI 等产品不会随 Sesswire 一同卸载。
+默认保留安装程序、数据库、节点身份、短码、历史和本机凭据。卸载 Sesswire 接入不会移除独立安装的产品 CLI。

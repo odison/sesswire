@@ -121,11 +121,14 @@ export async function prepareVersion(paths, source, { allowDirty, runNpm = npm }
   }
 }
 
-export async function activate(paths, state, id, { check = async () => {}, metadata = {} } = {}) {
+export async function activate(paths, state, id, { check = async () => {}, abort, metadata = {} } = {}) {
   if (!id || !versionName.test(id) || await readOptional(join(paths.versions, id, '.installed')) !== id) {
     throw new Error('No verified release available')
   }
-  if (id === state.current) { await check(); return state }
+  if (id === state.current) {
+    try { await check(); return state }
+    catch (error) { await abort?.(); throw error }
+  }
   const next = { ...metadata, current: id, previous: state.current }
   try {
     await symlink(join(paths.versions, id), paths.next, windows ? 'junction' : 'dir')
@@ -134,7 +137,7 @@ export async function activate(paths, state, id, { check = async () => {}, metad
     await check()
     await writeJson(paths.record, next)
   } catch (error) {
-    await recover(paths)
+    try { await abort?.() } finally { await recover(paths) }
     throw error
   }
   if (state.current) await unlink(paths.saved).catch(() => {}) // Also handled on the next run.
