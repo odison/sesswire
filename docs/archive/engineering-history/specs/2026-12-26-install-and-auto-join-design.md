@@ -1,6 +1,6 @@
 # 安装与自动加入设计
 
-状态：运行位置（方案 A）已由用户选定，全文待用户确认。依赖[会话昵称](2026-12-26-session-nicknames-design.md)，与[状态展示](2026-12-26-session-status-display-design.md)配套实现。
+状态：已由用户确认，待实现。依赖[会话昵称](2026-12-26-session-nicknames-design.md)，与[状态展示](2026-12-26-session-status-display-design.md)配套实现。
 
 ## 目标
 
