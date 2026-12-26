@@ -30,11 +30,11 @@ export async function install(args) {
   } })
   if (!windows && values.startup) throw new Error('--startup is Windows only')
   const { root } = localPaths()
+  const service = windows ? (action, port) => windowsScript(source, action, port, ...(action === 'start' ? ['-Wait'] : [])) : undefined
   await withInstallation(root, async (paths, state) => {
     const port = Number(values.port ?? state.port ?? process.env.SESSWIRE_PORT ?? 43129)
     const namespace = values.namespace ?? state.namespace ?? 'local'
     if (!isRouterPort(port) || !namespace.trim() || namespace.length > 128) throw new Error('Invalid port or namespace')
-    await recoverDatabase(root, paths, state)
     const record = await integrations(root)
     const terminal = process.stdin.isTTY && process.stdout.isTTY && !values['non-interactive']
       ? createInterface({ input: process.stdin, output: process.stdout }) : undefined
@@ -54,11 +54,10 @@ export async function install(args) {
     }
     const id = values.rollback ? state.previous : await prepareVersion(paths, source, { allowDirty: values['allow-dirty'] })
     if (!id) throw new Error('No previous release available')
-    const service = windows ? (action, port) => windowsScript(source, action, port, ...(action === 'start' ? ['-Wait'] : [])) : undefined
     const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply })
     if (values.startup) windowsScript(paths.current, 'startup', port)
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
     if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')
-  })
+  }, (paths, state, current) => recoverDatabase(root, paths, state, current, service))
 }

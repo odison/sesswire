@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
+import { isRouterPort } from '../runtime/port.js'
 import { acquireInstanceLock, acquireSupervisorLock } from '../runtime/instance-lock.js'
 import { inspect, messageLoss, migrate, rehearse, restore, snapshot, verify } from './database.js'
 import { readOptional, writeJson } from './files.js'
@@ -90,7 +91,7 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
     const next = await activate(paths, state, id, { metadata, check: async () => {
       undo = await apply()
       await offline(root, async () => {
-        await writeJson(marker, { backup: basename(saved), release: id })
+        await writeJson(marker, { backup: basename(saved), release: id, port, namespace, restart: wasRunning })
         touched = true
         if (rollback) await restore(root, rollback)
         await migrate(root, target)
@@ -103,11 +104,17 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
         await verify(root, baseline)
       }
       if (id === state.current) await writeJson(paths.record, { ...state, port, namespace })
-    }, abort: () => { if (started) service('stop', port) } })
+    }, abort: () => {
+      if (started) {
+        service('stop', port)
+        started = false
+      }
+    } })
     await rm(marker, { force: true }).catch(() => console.warn('Check the installation recovery marker.'))
     return next
   } catch (error) {
     try {
+      if (started) throw error // Stop failed. Preserve the link and recovery marker for the next attempt.
       if (touched) {
         await offline(root, () => restore(root, saved))
         await rm(marker, { force: true })
@@ -118,14 +125,25 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   }
 }
 
-export async function recoverDatabase(root, paths, state) {
+export async function recoverDatabase(root, paths, state, current, service) {
   const marker = join(paths.app, 'restore.json')
   const data = await readOptional(marker)
   if (!data) return
-  const { backup, release } = JSON.parse(data)
-  if (state.current !== release) {
-    if (!/^database-[a-zA-Z0-9]+$/.test(backup)) throw new Error('Invalid recovery snapshot')
+  const { backup, release, port, namespace, restart } = JSON.parse(data)
+  const committed = state.current === release && (port === undefined || port === state.port) &&
+    (namespace === undefined || namespace === state.namespace)
+  if (!committed) {
+    if (!/^database-[a-zA-Z0-9]+$/.test(backup) || (current && current !== state.current && current !== release)) {
+      throw new Error('Invalid recovery snapshot')
+    }
+    if (current && current === release && service) {
+      if (await readOptional(join(paths.versions, current, '.installed')) !== current) throw new Error('Unverified recovery release')
+      await service('stop', port ?? state.port)
+    }
     await offline(root, () => restore(root, join(root, 'backups', backup)))
   }
-  await rm(marker)
+  return async () => {
+    await rm(marker)
+    if (!committed && restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
+  }
 }

@@ -15,7 +15,7 @@ async function statEntry(path) {
   catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
-export async function withInstallation(root, run) {
+export async function withInstallation(root, run, recoverData) {
   await ensureDataDirectory(root)
   const app = join(await realpath(root), 'app')
   const versions = join(app, 'versions')
@@ -28,7 +28,7 @@ export async function withInstallation(root, run) {
     db.exec('BEGIN EXCLUSIVE')
     const paths = { app, versions, current: join(app, 'current'), saved: join(app, 'current.old'),
       next: join(app, 'current.new'), record: join(app, 'release.json') }
-    const state = await recover(paths)
+    const state = await recover(paths, recoverData)
     return await run(paths, state)
   } finally { db.close() }
 }
@@ -44,7 +44,7 @@ async function linkedVersion(paths, path) {
 
 // release.json is the commit point. A power loss between either of the Windows
 // junction renames is recoverable without guessing which version was tested.
-async function recover(paths) {
+async function recover(paths, recoverData) {
   const savedState = await readOptional(paths.record)
   const state = savedState === undefined ? { current: null, previous: null } : JSON.parse(savedState)
   for (const name of [state.current, state.previous]) {
@@ -54,15 +54,21 @@ async function recover(paths) {
   const saved = await linkedVersion(paths, paths.saved)
   const current = await linkedVersion(paths, paths.current)
   const next = await linkedVersion(paths, paths.next)
-  if (saved && saved === state.current) {
+  const revert = saved && saved === state.current
+  const initial = !savedState && current && await readOptional(join(paths.versions, current, '.installed')) === current
+  if (!revert && !initial && state.current !== current) {
+    throw new Error('Installed version does not match current. Check app/release.json')
+  }
+  // stop.ps1 authenticates against the live junction. Keep it intact until
+  // the uncommitted supervisor releases both locks and its database is restored.
+  const finish = await recoverData?.(paths, state, current)
+  if (revert) {
     if (current) await unlink(paths.current)
     await rename(paths.saved, paths.current)
-  } else if (!savedState && current && await readOptional(join(paths.versions, current, '.installed')) === current) {
-    await unlink(paths.current)
-  } else if (state.current !== current) {
-    throw new Error('Installed version does not match current. Check app/release.json')
-  } else if (saved) await unlink(paths.saved)
+  } else if (initial) await unlink(paths.current)
+  else if (saved) await unlink(paths.saved)
   if (next) await unlink(paths.next)
+  await finish?.()
   return state
 }
 
@@ -137,7 +143,8 @@ export async function activate(paths, state, id, { check = async () => {}, abort
     await check()
     await writeJson(paths.record, next)
   } catch (error) {
-    try { await abort?.() } finally { await recover(paths) }
+    await abort?.()
+    await recover(paths)
     throw error
   }
   if (state.current) await unlink(paths.saved).catch(() => {}) // Also handled on the next run.
