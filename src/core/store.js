@@ -232,11 +232,13 @@ export class Store {
 
   listSessions(shortcode = null) {
     this.#expireBindings()
+    const query = `SELECT s.address,s.product,s.shortcode,s.display_name,s.project_path,s.online,n.display_name AS nickname
+      FROM sessions s LEFT JOIN nicknames n USING(address) WHERE s.joined=1`
     const rows = shortcode === null
-      ? this.#db.prepare('SELECT address,product,shortcode,display_name,project_path,online FROM sessions WHERE joined=1 ORDER BY shortcode COLLATE NOCASE').all()
-      : this.#db.prepare('SELECT address,product,shortcode,display_name,project_path,online FROM sessions WHERE joined=1 AND shortcode=? COLLATE NOCASE').all(shortcode)
+      ? this.#db.prepare(query + ' ORDER BY s.shortcode COLLATE NOCASE').all()
+      : this.#db.prepare(query + ' AND s.shortcode=? COLLATE NOCASE').all(shortcode)
     return rows.map(row => ({ address: row.address, product: row.product, shortcode: row.shortcode,
-      displayName: row.display_name, projectPath: row.project_path, online: Boolean(row.online) }))
+      nickname: row.nickname, displayName: row.display_name, projectPath: row.project_path, online: Boolean(row.online) }))
   }
 
   // No native identifiers, display labels, paths or runtime bindings on the wire.
@@ -450,7 +452,8 @@ export class Store {
         COALESCE(SUM(CASE WHEN online=1 AND seen_at>? THEN 1 ELSE 0 END),0) AS online FROM sessions`).get(cutoff)
       const states = { pending: 0, accepted: 0, failed: 0, unknown: 0 }
       for (const row of this.#db.prepare('SELECT state,COUNT(*) AS total FROM deliveries GROUP BY state').all()) states[row.state] = row.total
-      const roster = this.#db.prepare(`SELECT address,product,shortcode,display_name,project_path,joined,online,seen_at FROM sessions
+      const roster = this.#db.prepare(`SELECT s.address,s.product,s.shortcode,s.display_name,s.project_path,s.joined,s.online,s.seen_at,n.display_name AS nickname
+        FROM sessions s LEFT JOIN nicknames n USING(address)
         ORDER BY joined DESC,shortcode COLLATE NOCASE LIMIT ?`).all(sessionLimit + 1)
       // These history tables are append-only: rowid preserves insertion order when timestamps tie.
       const cursor = beforeMessageId === null ? null : this.#db.prepare('SELECT created_at,rowid FROM messages WHERE id=?').get(beforeMessageId)
@@ -485,7 +488,7 @@ export class Store {
       }
       const result = { capturedAt, counts: { ...totals, messages: this.#db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, deliveries: states },
         sessions: roster.slice(0, sessionLimit).map(row => ({ address: row.address, product: row.product, shortcode: row.shortcode,
-          displayName: row.display_name, projectPath: row.project_path, joined: Boolean(row.joined), online: Boolean(row.online) && row.seen_at > cutoff, lastSeenAt: row.seen_at })),
+          nickname: row.nickname, displayName: row.display_name, projectPath: row.project_path, joined: Boolean(row.joined), online: Boolean(row.online) && row.seen_at > cutoff, lastSeenAt: row.seen_at })),
         messages: rows.slice(0, messageLimit).map(messageView), hasMore: { sessions: roster.length > sessionLimit, messages: rows.length > messageLimit }, selectedMessage }
       this.#db.exec('COMMIT')
       return result

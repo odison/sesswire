@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { SHORTCODE } from '../core/addressing.js'
 import { localPaths, UUID } from '../runtime/config.js'
 import { isMain } from '../runtime/is-main.js'
 import { CliError, adminRequest, localEndpoint, safeJson, terminalText } from './common.js'
@@ -17,6 +18,7 @@ const usage = `Usage: sesswire status [--json]
        sesswire scope set <scope> <expectedVersion> <memberShortcodesCsv> [defaultShortcodesCsv]
        sesswire name set <scope> <name> <expectedVersion> <unicast|group> <targetShortcodesCsv>
        sesswire name delete <scope> <name> <expectedVersion>
+       sesswire nickname transfer <nickname> <holderShortcode> <recipientShortcode>
 `
 const execute = promisify(execFile)
 const stateLabels = { pending: 'waiting for delivery', accepted: 'native input accepted', failed: 'delivery failed', unknown: 'outcome unknown' }
@@ -75,6 +77,10 @@ async function runAdminCommand(args, env, stdout) {
     path = '/v1/admin/name/set'; body = { scope: values[0], name: values[1], expectedVersion: version(values[2]), mode: values[3], targets: csv(values[4]) }
   } else if (kind === 'name' && action === 'delete' && values.length === 3) {
     path = '/v1/admin/name/delete'; body = { scope: values[0], name: values[1], expectedVersion: version(values[2]) }
+  } else if (kind === 'nickname' && action === 'transfer' && values.length === 3) {
+    const [nickname, holder, recipient] = values
+    if (!nickname || !SHORTCODE.test(holder) || !SHORTCODE.test(recipient)) throw new CliError(usage, 2)
+    path = '/v1/admin/nickname/transfer'; body = { nickname, holder, recipient }
   } else throw new CliError(usage, 2)
   const result = await adminRequest(env, path, body)
   stdout.write(safeJson(result) + '\n')
@@ -129,6 +135,7 @@ function messageLines(message, details = false) {
     if (delivery.detail !== null) lines.push(`    Evidence: ${terminalText(delivery.detail)}`)
   }
   if (details) {
+    if (message.resolution?.kind != null) lines.push(`  Resolution: ${terminalText(message.resolution.kind)}`)
     lines.push(`  Attempts: ${message.attempts.length}${message.attemptsTruncated ? ' (truncated to latest 100)' : ''}`)
     for (const attempt of message.attempts) {
       lines.push(`    ${terminalText(attempt.id)} to ${terminalText(attempt.recipientAddress)}: ${deliveryText(attempt.state)}`)
@@ -148,6 +155,7 @@ function humanOutput(command, view) {
     lines.push(`Sessions: ${view.sessions.length} of ${view.counts.sessions}${view.hasMore.sessions ? ' (truncated; use --limit up to 500)' : ''}`)
     for (const session of view.sessions) {
       lines.push(`${terminalText(session.shortcode)}  ${terminalText(session.product)}  ${session.joined ? 'joined' : 'not joined'}  ${session.online ? 'online' : 'offline'}  ${terminalText(session.displayName)}`)
+      if (session.nickname != null) lines.push(`  Nickname: ${terminalText(session.nickname)}`)
       lines.push(`  Address: ${terminalText(session.address)}; project: ${terminalText(session.projectPath)}; last seen: ${terminalText(session.lastSeenAt)}`)
     }
     lines.push('Online means the adapter heartbeat lease is valid; it does not indicate whether an agent is busy.')
@@ -171,7 +179,7 @@ async function launchBrowser(url) {
 export async function runCli(args, { env = process.env, stdout = process.stdout, stderr = process.stderr, openBrowser = launchBrowser } = {}) {
   try {
     if (args[0] === 'network') { await runNetwork(args.slice(1), { env, stdout, openBrowser }); return 0 }
-    if (args[0] === 'scope' || args[0] === 'name') { await runAdminCommand(args, env, stdout); return 0 }
+    if (['scope', 'name', 'nickname'].includes(args[0])) { await runAdminCommand(args, env, stdout); return 0 }
     const options = parseArgs(args)
     if (options.help) { stdout.write(usage); return 0 }
     const endpoint = localEndpoint(env)

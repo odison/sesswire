@@ -149,6 +149,10 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       if (!isObject(body)) throw new HttpError(400, 'object-required')
       if (isNetwork) return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
       if (isAdmin) {
+        if (req.url === '/v1/admin/nickname/transfer') {
+          if (!exactKeys(body, ['nickname', 'holder', 'recipient'])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, store.adminTransferNickname(body))
+        }
         if (access && req.url.startsWith('/v1/admin/network/')) {
           return finish(200, await access.admin(req.url.slice('/v1/admin/network/'.length), body))
         }
@@ -204,6 +208,16 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         if (!(body.displayName === null || validText(body.displayName, 256)) || !(body.projectPath === null || validText(body.projectPath, 1024))) throw new HttpError(400, 'invalid-session-metadata')
         const session = router.observe({ ...identity, displayName: body.displayName, projectPath: body.projectPath })
         return finish(200, { session })
+      }
+
+      if (path === '/v1/session/rename') {
+        requireKeys([...identityKeys, 'nickname'])
+        return finish(200, store.renameSession(resolveCurrent(), body.nickname))
+      }
+
+      if (path === '/v1/session/nickname/transfer') {
+        requireKeys([...identityKeys, 'recipient'])
+        return finish(200, store.transferNickname(resolveCurrent(), body.recipient))
       }
 
       if (path === '/v1/session/join' || path === '/v1/session/leave') {
@@ -332,6 +346,7 @@ export function createRouterServer({ router, store, token, observerToken, adminT
     }
 
     void handle().catch(error => {
+      if (error?.code === 'ambiguous-target') return finish(409, { error: error.code, hint: 'Use an exact short code, qualified by node if needed.' })
       if (Number.isInteger(error?.errcode) || error?.code?.startsWith('SQLITE_') ||
           error?.code?.startsWith('ERR_SQLITE_') || error?.code === 'ERR_INVALID_STATE') return finish(503, { error: 'storage-unavailable' })
       if (/Claim no longer active/.test(error?.message ?? '')) return finish(409, { error: 'claim-no-longer-active' })

@@ -62,6 +62,8 @@ test('paired routers exchange only explicitly shared session cards and converge 
   await pair(a, b)
 
   const local = await joinSession(a, { product: 'claude', nativeId: 'directory-source' })
+  const renamed = await a.post('session/rename', { ...local.identity, nickname: '仅本机可见' }, a.adapter)
+  assert.equal(renamed.nickname, '仅本机可见')
   const caller = await joinSession(b, { product: 'codex', nativeId: 'directory-caller' })
 
   const before = await b.run('status')
@@ -83,6 +85,10 @@ test('paired routers exchange only explicitly shared session cards and converge 
 
   const directory = await b.post('sessions/list', { ...caller.identity, shortcode: null }, b.adapter)
   const listed = directory.sessions.find(item => item.homeNodeId === a.app.nodeId)
+  for (const card of [remote, listed]) {
+    assert.equal(Object.hasOwn(card, 'nickname'), false)
+    assert.ok(!JSON.stringify(card).includes(renamed.nickname))
+  }
   assert.ok(listed, 'the adapter directory should expose the remote card')
   assert.equal(listed.target, remote.target)
   assert.equal(Object.hasOwn(listed, 'grantId'), false)

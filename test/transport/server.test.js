@@ -35,6 +35,64 @@ function call(service, method, path, body, { tokenValue = token, headers = {} } 
 }
 const identity = (product, namespace, nativeId, runtimeId) => ({ product, namespace, nativeId, runtimeId })
 
+test('nickname endpoints use the live caller, reject extra fields, and only explicit null clears', async t => {
+  const { service } = fixture(t)
+  await listen(service)
+  const a = identity('codex', 'local', 'alice', 'runtime-a')
+  const b = identity('claude', 'local', 'bob', 'runtime-b')
+  const post = (path, data) => call(service, 'POST', '/v1/session/' + path, data)
+  const observe = async who => (await post('observe', { ...who, displayName: 'App', projectPath: null })).body.session
+  assert.equal((await post('rename', { ...a, nickname: 'x' })).status, 409)
+  const owner = await observe(a)
+  const recipient = (await observe(b)).shortcode
+  assert.deepEqual(await post('rename', { ...a, nickname: '始皇' }), { status: 200, body: {
+    nickname: '始皇', requestedName: '始皇', adjusted: false, shortcode: owner.shortcode
+  } })
+  for (const extra of [{}, { nickname: '' }, { nickname: 0 }, { nickname: null, holder: recipient }]) {
+    assert.equal((await post('rename', { ...a, ...extra })).status, 400)
+  }
+  assert.equal((await post('rename', { ...a, runtimeId: 'stale', nickname: null })).body.error, 'stale-runtime-binding')
+  assert.equal((await observe(a)).nickname, '始皇')
+  const transfer = 'nickname/transfer'
+  assert.equal((await post(transfer, { ...b, holder: owner.shortcode, recipient })).status, 400)
+  assert.equal((await post(transfer, { ...b, recipient: owner.shortcode })).body.error, 'nickname-not-held')
+  assert.equal((await post(transfer, { ...a, runtimeId: 'stale', recipient })).body.error, 'stale-runtime-binding')
+  assert.equal((await post(transfer, { ...a, recipient })).body.nickname, '始皇')
+  assert.equal((await observe(a)).nickname, null)
+  assert.equal((await observe(b)).nickname, '始皇')
+  // Legacy requests retain their exact shape and can still reach a renamed session by short code.
+  await post('join', a)
+  await post('join', b)
+  const directory = await call(service, 'POST', '/v1/sessions/list', { ...a, shortcode: recipient })
+  assert.equal(directory.body.sessions[0].nickname, '始皇')
+  for (const target of [recipient, '始皇']) {
+    const sent = await call(service, 'POST', '/v1/message/send', { ...a, requestId: randomUUID(), target, body: 'hello' })
+    assert.equal(sent.status, 202)
+    assert.equal(sent.body.resolution.kind, target === recipient ? 'shortcode' : 'nickname')
+  }
+  assert.equal((await post('rename', { ...b, nickname: null })).body.nickname, null)
+  assert.equal((await observe(b)).nickname, null)
+})
+
+test('only admin.token can transfer by expected holder and replace an existing name', async t => {
+  const { store, router } = fixture(t)
+  const adminToken = 'admin-test-only-'.repeat(3), observerToken = 'observer-test-only-'.repeat(3)
+  const service = createRouterServer({ router, store, token, adminToken, observerToken })
+  await listen(service)
+  t.after(() => service.close())
+  const a = router.observe(identity('codex', 'main', 'a', 'a'))
+  const b = router.observe(identity('copilot', 'main', 'b', 'b'))
+  store.renameSession(a, '始皇')
+  store.renameSession(b, '秦王')
+  const body = { nickname: '始皇', holder: a.shortcode, recipient: b.shortcode }
+  const transfer = (tokenValue, data = body) => call(service, 'POST', '/v1/admin/nickname/transfer', data, { tokenValue })
+  for (const credential of [token, observerToken]) assert.equal((await transfer(credential)).status, 401)
+  assert.equal((await transfer(adminToken, { ...body, force: true })).status, 400)
+  assert.equal((await transfer(adminToken, { nickname: '始皇', recipient: b.shortcode })).status, 400)
+  assert.deepEqual(await transfer(adminToken), { status: 200, body: { ...body, releasedNickname: '秦王' } })
+  assert.equal((await transfer(adminToken)).body.error, 'nickname-holder-changed')
+})
+
 test('loopback API handles 48 concurrent health requests without resetting connections', async t => {
   const { service } = fixture(t)
   await listen(service)
@@ -56,7 +114,7 @@ test('authenticated loopback API joins, durably accepts exact shortcode sends, a
   const directory = await call(service, 'POST', '/v1/sessions/list', { ...a, shortcode: null })
   assert.equal(directory.status, 200)
   assert.equal(directory.body.sessions.length, 2)
-  assert.deepEqual(Object.keys(directory.body.sessions[0]).sort(), ['address', 'displayName', 'online', 'product', 'projectPath', 'shortcode'])
+  assert.deepEqual(Object.keys(directory.body.sessions[0]).sort(), ['address', 'displayName', 'nickname', 'online', 'product', 'projectPath', 'shortcode'])
   const exactDirectory = await call(service, 'POST', '/v1/sessions/list', { ...a, shortcode: observedB.body.session.shortcode })
   assert.deepEqual(exactDirectory.body.sessions.map(session => session.address), [observedB.body.session.address])
   const messageId = randomUUID()
