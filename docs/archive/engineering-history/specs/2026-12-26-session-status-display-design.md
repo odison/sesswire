@@ -1,6 +1,6 @@
 # 会话状态展示设计
 
-状态：展示规则已由用户确认，待实现。依赖[会话昵称](2026-12-26-session-nicknames-design.md)。自动加入和安装流程另行设计。
+状态：展示规则已由用户确认，待实现。依赖[会话昵称](2026-12-26-session-nicknames-design.md)。自动加入和安装流程见[安装与自动加入设计](2026-12-26-install-and-auto-join-design.md)。
 
 ## 目标
 
