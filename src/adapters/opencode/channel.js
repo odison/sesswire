@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { connect, createServer } from 'node:net'
 import { UUID } from '../../core/identity.js'
+import { MAX_MESSAGE_BYTES } from '../../core/text.js'
 
 const host = '127.0.0.1'
 const requestLimit = 128 * 1024
@@ -9,6 +10,26 @@ const unavailable = 'opencode-channel-unavailable'
 const unknown = 'opencode-tool-result-unknown'
 const validId = id => typeof id === 'string' && /^ses_[a-zA-Z0-9]{1,252}$/.test(id)
 const same = (a, b) => a?.bindingId === b.bindingId && a?.generation === b.generation
+
+// Only fixed diagnostics cross the private channel. Even a hyphenated SDK
+// exception can contain configuration or request data.
+const startupErrors = new Set(['router-unavailable', 'router-config-invalid', 'router-upgrade-required', 'active-runtime-binding'])
+const toolErrors = new Set([
+  ...startupErrors, 'opencode-instance-unavailable', 'opencode-stale-window', 'stale-runtime-binding',
+  'session-not-observed', 'session-not-joined', 'session-not-found', 'message-not-found', 'request-id-conflict',
+  'invalid-message', 'invalid-message-id', 'message-too-large', 'invalid-target', 'invalid-shortcode-filter',
+  'invalid-name', 'invalid-recipient', 'invalid-shortcode', 'target-not-found', 'ambiguous-target', 'empty-group',
+  'recipient-left', 'recipient-has-nickname', 'reply-not-authorized', 'peer-not-trusted', 'nickname-not-held',
+  'nickname-holder-changed', 'nickname-unavailable', 'unauthorized', 'router-stopping', 'storage-unavailable'
+])
+const validationErrors = new Map([
+  ['Missing required tool argument', 'missing-tool-argument'], ['Invalid tool arguments', 'invalid-tool-arguments'],
+  ['Unknown Sesswire tool', 'unknown-tool'], ['Invalid message', 'invalid-message'], ['Invalid reply', 'invalid-reply'],
+  ['Invalid message ID', 'invalid-message-id'], ['Invalid exact shortcode', 'invalid-shortcode-filter'],
+  ['Invalid nickname tool arguments', 'invalid-tool-arguments'], ['Invalid nickname', 'invalid-nickname'],
+  ['Invalid recipient shortcode', 'invalid-recipient-shortcode'], ['router-upgrade-required: 路由器需要升级', 'router-upgrade-required'],
+  ['message-too-large. The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.', 'message-too-large']
+])
 
 // Neither side sends the discovery secret. Bind both proofs to this connection
 // and this plugin instance, including when an old loopback port is reused.
@@ -91,7 +112,7 @@ export async function listenForWindows({ instance, secret, maxConnections = 32, 
       if (!validId(nativeId)) return false
       const owner = owners.get(nativeId)
       if (frame.type === 'problem') {
-        if (!['router-unavailable', 'router-config-invalid', 'router-upgrade-required'].includes(frame.error)) return false
+        if (!startupErrors.has(frame.error)) return false
         if (problems.size < 512) problems.set(nativeId, { socket, error: frame.error })
       } else if (frame.type === 'release') {
         if (owner?.socket === socket && same(owner, frame)) owners.delete(nativeId)
@@ -170,10 +191,9 @@ export function connectWindow({ instance, port, secret }, handler, disconnected 
       let result
       try { result = await handler(frame) }
       catch (error) {
-        // Transport and SDK exceptions may contain configuration or request data.
         const message = error?.message
-        const safe = typeof message === 'string' && /^[a-z]+(?:-[a-z0-9]+)+$/.test(message)
-        send({ type: 'result', id: frame.id, error: safe ? message : 'opencode-tool-failed' })
+        const code = toolErrors.has(message) ? message : validationErrors.get(message)
+        send({ type: 'result', id: frame.id, error: code ?? 'opencode-tool-failed' })
         return
       }
       send({ type: 'result', id: frame.id, result }, responseLimit)

@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { connect } from 'node:net'
 import test from 'node:test'
+import { MAX_MESSAGE_BYTES } from '../../src/core/text.js'
 import { connectWindow, listenForWindows } from '../../src/adapters/opencode/channel.js'
 
 const binding = (generation = 1) => ({ nativeId: 'ses_A', bindingId: randomUUID(), generation })
@@ -26,6 +27,41 @@ test('unbound sessions report startup problems and arbitrary tool errors stay pr
   await w.bind({ ...binding(), nativeId: 'ses_B' })
   await assert.rejects(server.invoke('ses_A', 'sesswire_join', {}), /router-upgrade-required/)
   await assert.rejects(server.invoke('ses_B', 'sesswire_join', {}), /opencode-tool-failed/)
+})
+
+test('a competing runtime reports its binding conflict without closing other sessions', async t => {
+  const { server, open } = await fixture(t)
+  const w = await open(async () => 'ok')
+  w.problem('ses_A', 'active-runtime-binding')
+  await w.bind({ ...binding(), nativeId: 'ses_B' })
+  await assert.rejects(server.invoke('ses_A', 'sesswire_join', {}), { message: 'active-runtime-binding' })
+  assert.equal(await server.invoke('ses_B', 'sesswire_join', {}), 'ok')
+})
+
+test('tool errors preserve exact validation and routing codes without forwarding arbitrary text', async t => {
+  const { server, open, endpoint } = await fixture(t)
+  let failure
+  const w = await open(async () => { throw new Error(failure) })
+  await w.bind(binding())
+  const tooLarge = 'message-too-large. The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'
+  for (const [original, message] of [
+    ['Missing required tool argument', 'missing-tool-argument'], [tooLarge, 'message-too-large'],
+    ['Invalid tool arguments', 'invalid-tool-arguments'], ['Invalid reply', 'invalid-reply'],
+    ['Invalid message ID', 'invalid-message-id'], ['Invalid message', 'invalid-message'],
+    ['Invalid nickname', 'invalid-nickname'], ['Invalid recipient shortcode', 'invalid-recipient-shortcode'],
+    ['Invalid exact shortcode', 'invalid-shortcode-filter'], ['router-upgrade-required: 路由器需要升级', 'router-upgrade-required'],
+    ['private-' + endpoint.secret, 'opencode-tool-failed'], ['target-not-found-extra', 'opencode-tool-failed'],
+    [tooLarge + endpoint.secret, 'opencode-tool-failed'], ['Invalid reply\n' + endpoint.secret, 'opencode-tool-failed']
+  ]) {
+    failure = original
+    await assert.rejects(server.invoke('ses_A', 'sesswire_send', {}), { message })
+  }
+  for (const message of ['active-runtime-binding', 'opencode-instance-unavailable', 'opencode-stale-window',
+    'session-not-joined', 'target-not-found', 'ambiguous-target', 'recipient-left', 'reply-not-authorized',
+    'message-not-found', 'invalid-message', 'nickname-not-held', 'router-unavailable']) {
+    failure = message
+    await assert.rejects(server.invoke('ses_A', 'sesswire_send', {}), { message })
+  }
 })
 
 test('both sides must prove the same instance and private key before registration', async t => {
