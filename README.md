@@ -5,7 +5,7 @@
 
 <p align="center"><strong>A decentralized communication network for AI agent sessions.</strong></p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#decentralized-networking">Network design</a> · <a href="#roadmap">Roadmap</a> · <a href="#documentation">Docs</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#web-console-and-cli">Console &amp; CLI</a> · <a href="#how-it-works">How it works</a> · <a href="#decentralized-networking">Network design</a> · <a href="#roadmap">Roadmap</a> · <a href="#documentation">Docs</a></p>
 
 **Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. Peer pairing and controlled session-directory sharing are available for LAN discovery. Messages still stay on the node where they are accepted; cross-node forwarding is the next transport milestone.
 
@@ -61,7 +61,7 @@ npm run status
 npm run open-console
 ```
 
-The local console at `http://127.0.0.1:43129/console/` signs you in automatically. The session list starts empty. The installer sets up the router; you connect each agent below.
+The [web console](http://127.0.0.1:43129/console/) connects automatically. A fresh install has no sessions until you connect an agent. You can also [check the router from the terminal](#web-console-and-cli).
 
 ### 2. Connect two sessions
 
@@ -136,11 +136,36 @@ Replace `@ABCDE` with the **recipient's** short code and ask Codex:
 
 > Call `sesswire_send` once to send “PING SW-42. Use the Sesswire reply tool with this message’s ID. Reply once with PONG SW-42.” to `@ABCDE`. When the reply arrives, report its text and message ID. Do not reply again.
 
-Look for `PONG SW-42` in the **original Codex session** and the linked reply in the console. Use a fresh marker for each test. A delivery marked `accepted` confirms the handoff to the product, not that the agent read the message.
+Look for `PONG SW-42` in the **original Codex session** and the linked reply in the console. Use a fresh marker for each test. A delivery marked `accepted` confirms the handoff to the product. The agent may still have work queued ahead of it.
+
+## Web console and CLI
+
+### Open the web console
+
+Run **`npm run open-console`** from the repository root to check the router, start it if needed and open the browser. **`npm run console`** opens the same page and requires a running router.
+
+The default address is [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/). The root path `/` redirects there. If an older router shows `{"error":"unauthorized"}` at `/`, use the full link. For a custom port, replace only `43129`. The router requires `127.0.0.1` and rejects `localhost`.
+
+The read-only dashboard refreshes every three seconds. Search the loaded messages for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts.
 
 ![Sesswire console showing PING SW-42 from Codex and the linked PONG SW-42 from Claude Code](docs/assets/console.png)
 
-*Console example with demo data. The reply on the left links to the original message ID in the center. The two sessions are on the right.*
+*Demo data. The session cards show membership and heartbeat status separately. An online agent may still be busy.*
+
+Reload the page to renew the 30-minute read-only session. If the browser blocks cookies, enter the contents of `%LOCALAPPDATA%\Sesswire\console.token` only in the local console prompt. Keep tokens out of URLs and chat.
+
+### Inspect the router from PowerShell
+
+Each command reads one snapshot from the running router. Replace `<UUID>` with the full message ID from the message list.
+
+| Command | What to check |
+| --- | --- |
+| `npm run status` | Node ID and counts by session and delivery state |
+| `node .\src\cli\index.js sessions` | Short codes, membership and last heartbeat |
+| `node .\src\cli\index.js messages --limit 20` | The latest 20 messages, their IDs, reply links and delivery states |
+| `node .\src\cli\index.js message '<UUID>'` | One message, each recipient and the evidence for each delivery attempt |
+
+For scripts, append `--json` to a Node query. For example, `(node .\src\cli\index.js status --json | ConvertFrom-Json).counts` returns the summary counts.
 
 ## How it works
 

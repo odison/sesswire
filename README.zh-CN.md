@@ -5,7 +5,7 @@
 
 <p align="center"><strong>为 AI Agent 会话构建的去中心化通信网络。</strong></p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">快速开始</a> · <a href="#工作原理">工作原理</a> · <a href="#去中心化组网">网络设计</a> · <a href="#路线图">路线图</a> · <a href="#文档导航">文档</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">快速开始</a> · <a href="#web-控制台与命令行">控制台与命令行</a> · <a href="#工作原理">工作原理</a> · <a href="#去中心化组网">网络设计</a> · <a href="#路线图">路线图</a> · <a href="#文档导航">文档</a></p>
 
 **当前支持 Windows 单机通信。** 你可以从 Codex CLI 给 Claude Code 发消息，在原来的 Codex 会话中收到回复。节点配对可试用，消息仍只在本机传递。
 
@@ -60,7 +60,7 @@ npm run status
 npm run open-console
 ```
 
-默认控制台 `http://127.0.0.1:43129/console/` 会自动登录。安装脚本只配置路由器，会话列表一开始是空的。接下来分别接入两个产品。
+[Web 控制台](http://127.0.0.1:43129/console/)会自动连接。首次安装后，会话列表为空，接入产品后才会出现记录。也可以[在终端查看路由器状态](#web-控制台与命令行)。
 
 ### 2. 接入两个会话
 
@@ -137,9 +137,34 @@ npm run qoder:session
 
 在**原来的 Codex 会话**中看到 `PONG SW-42`，并在控制台看到这条回复关联到原消息，就验证了这次往返。每次复测换一个标记。投递状态 `accepted` 只表示原生入口已受理，不能证明 Agent 已读。
 
+## Web 控制台与命令行
+
+### 打开 Web 控制台
+
+在仓库根目录运行 **`npm run open-console`**，脚本会检查路由器，必要时启动服务，再打开浏览器。**`npm run console`** 打开同一个页面，需要路由器已在运行。
+
+默认地址是 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)。直接打开根路径 `/` 会跳转到控制台。如果旧版路由器在根路径返回 `{"error":"unauthorized"}`，请打开上面的完整链接。自定义端口时只替换端口号，保留 `127.0.0.1`。使用 `localhost` 会被拒绝。
+
+“本机观测”页面只读，每 3 秒刷新一次。在已载入的消息中搜索 `SW-42`，打开 PONG 的“详情”，点击“显式回复到”下的原消息 ID，即可核对 PING 的收件人和投递尝试。
+
 ![Sesswire 控制台中 Codex 发出的 PING SW-42 和 Claude Code 的关联回复 PONG SW-42](docs/assets/console.png)
 
-*控制台示例，使用演示数据。左侧是消息往返，中间的“显式回复到”指向原消息 ID，右侧是两个已加入的会话。*
+*图中为演示数据。会话卡片分别显示加入状态和心跳状态。在线的 Agent 也可能正在忙。*
+
+只读会话有效期为 30 分钟，过期后刷新页面即可。若浏览器禁用 Cookie，仅在本机控制台的输入框里填入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容。请勿把令牌放进网址或聊天消息。
+
+### 在 PowerShell 中查询
+
+以下命令每次读取一份快照，需要路由器已在运行。查询详情时，将 `<UUID>` 替换为消息列表中的完整消息 ID。
+
+| 命令 | 可以查看的内容 |
+| --- | --- |
+| `npm run status` | 节点 ID、会话数和各投递状态的数量 |
+| `node .\src\cli\index.js sessions` | 会话短码、加入状态和最近心跳 |
+| `node .\src\cli\index.js messages --limit 20` | 最近 20 条消息的正文、ID、回复关系和投递状态 |
+| `node .\src\cli\index.js message '<UUID>'` | 指定消息的收件人和每次投递尝试的记录 |
+
+用脚本处理结果时，可在 Node 查询命令后加 `--json`。例如，`(node .\src\cli\index.js status --json | ConvertFrom-Json).counts` 会取出汇总数据。
 
 ## 工作原理
 
