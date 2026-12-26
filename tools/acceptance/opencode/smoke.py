@@ -218,8 +218,21 @@ def exercise(work, env, url, api, view, model):
                     assert body in copies[0]['text']
         print('PASS', sender, '->', receiver, 'PING', ping_id, 'linked PONG', pong_id, flush=True)
 
-    a, b = create('A'), create('B')
     assert not view()['sessions'], 'service alone attached a session'
+    # A one-shot run has a real native session ID and tools but no TUI binding.
+    command = [CLI, 'run', '--server', url, '--model', 'local/mock', '--title', 'Sesswire one-shot',
+               '--format', 'json', 'SW-CALL oneshot sesswire_join {}']
+    output = subprocess.check_output(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                     creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+    events = [json.loads(line) for line in output.splitlines() if line.strip()]
+    tool, = [event['part'] for event in events if event['type'] == 'tool_use']
+    assert tool['tool'] == 'sesswire_join' and tool['state']['status'] == 'error'
+    assert tool['state']['error'] == 'opencode-no-open-window'
+    assert model.results['oneshot']['error']['message'] == tool['state']['error']
+    assert view()['counts']['sessions'] == 0, 'one-shot run acquired a router identity'
+    print('PASS one-shot join refused without creating a router identity', flush=True)
+
+    a, b = create('A'), create('B')
     with window(work, env, url, a):
         first = join(a, 1)
         with window(work, env, url, b):

@@ -12,6 +12,7 @@ The script creates a temporary Windows profile, verifies the OpenCode data paths
 
 ## Expected results
 
+- A one-shot `opencode run` completes before any TUI opens. Both the CLI and the scripted model report `opencode-no-open-window` for `sesswire_join`. The router still has zero sessions.
 - Two distinct root sessions appear online and initially unjoined. Each window explicitly joins. All nine tools execute, including nickname transfer between the two disposable sessions, directory lookup and delivery status.
 - The scripted model holds B's current turn open while A sends a PING. The test checks the queued item in B's native inbox before releasing the turn. B replies using the message ID it received. The test also sends a PING in the opposite direction.
 - Closing B leaves its membership intact. With the OpenCode service still running, the next PING remains pending with zero attempts and appears in neither B's inbox nor its transcript. Reopening B keeps its address and shortcode and delivers that message once. Both sessions explicitly leave.
