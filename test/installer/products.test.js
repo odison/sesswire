@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configure, integrations, migrationChanges, recoverProducts, reverseMigration } from '../../src/installer/products.js'
@@ -11,9 +11,14 @@ const market = 'sesswire-local'
 const plugin = 'sesswire@' + market
 const enabled = { autoJoin: true }
 const install = { codex: enabled, copilot: enabled, claude: { autoJoin: false }, qoder: enabled }
-async function fixture(t) {
-  const local = await mkdtemp(join(tmpdir(), 'sesswire products '))
-  t.after(() => rm(local, { recursive: true, force: true, maxRetries: 3 }))
+async function fixture(t, { linked = false } = {}) {
+  const base = await mkdtemp(join(tmpdir(), 'sesswire products '))
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 3 }))
+  const local = linked ? join(base, 'link') : base
+  if (linked) {
+    await mkdir(join(base, 'real'))
+    await symlink(join(base, 'real'), local, 'junction')
+  }
   const root = join(local, 'Sesswire')
   const current = join(root, 'app', 'current')
   const env = { CODEX_HOME: join(local, 'code'), COPILOT_HOME: join(local, 'cp'), CLAUDE_CONFIG_DIR: join(local, 'cc'), SESSWIRE_TOKEN: 'private-value' }
@@ -275,7 +280,7 @@ test('partial writes are still undone when the user changed a different integrat
 })
 
 test('interrupted removal reinstates missing entries alongside newer user settings', async t => {
-  const { apply, root, env, codex, copilot, warnings } = await fixture(t)
+  const { apply, root, env, codex, copilot, warnings } = await fixture(t, { linked: true })
   await writeFile(codex, '# before\n')
   await apply({ codex: enabled, copilot: enabled })
   const before = await integrations(root)

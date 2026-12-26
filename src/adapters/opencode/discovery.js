@@ -22,7 +22,11 @@ function Check-Private($entry) {
   if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
   $acl = $entry.GetAccessControl()
   $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid -or $rules.Count -ne 1) { return $false }
+  # Files created by an elevated process belong to Administrators, not the user.
+  # The directory owner is always set explicitly.
+  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+  $elevated = $entry -is [IO.FileInfo] -and $owner.Value -eq 'S-1-5-32-544'
+  if (($owner -ne $sid -and !$elevated) -or $rules.Count -ne 1) { return $false }
   $rule = $rules[0]
   if ($rule.IdentityReference -ne $sid -or $rule.AccessControlType -ne 'Allow' -or $rule.FileSystemRights -ne 'FullControl') { return $false }
   if ($entry -is [IO.DirectoryInfo]) {
