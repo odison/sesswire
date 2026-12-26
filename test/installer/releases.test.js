@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { activate, prepareVersion, prune, withInstallation } from '../../src/installer/releases.js'
+import { activate, preparePrevious, prepareVersion, prune, withInstallation } from '../../src/installer/releases.js'
 
 async function fixture(t) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'sesswire releases ')))
@@ -90,4 +90,32 @@ test('dependency, self-check and activation failures preserve the working releas
     await symlink(join(paths.versions, two), paths.current, process.platform === 'win32' ? 'junction' : 'dir')
   })
   await withInstallation(root, async paths => assert.equal(await active(paths), 'one'))
+})
+
+test('the previous version uses a complete commit, its own source and lockfile, never the working tree', async t => {
+  const { root, source, commit, runNpm } = await fixture(t)
+  await writeFile(join(source, 'package-lock.json'), 'original lock')
+  await commit('original')
+  const git = (...args) => execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim()
+  const sha = git('rev-parse', 'HEAD')
+  await commit('newer')
+  await writeFile(join(source, 'package-lock.json'), 'changed lock')
+  await writeFile(join(source, 'src', 'untracked'), 'not part of the commit')
+  await withInstallation(root, async (paths, state) => {
+    const build = id => preparePrevious(paths, source, id, { runNpm: async (cwd, args, env) => {
+      assert.equal(args[0], 'ci')
+      assert.equal(await readFile(join(cwd, 'package-lock.json'), 'utf8'), 'original lock')
+      assert.equal(await readFile(join(cwd, 'src', 'fixture'), 'utf8'), 'original')
+      await assert.rejects(readFile(join(cwd, 'src', 'untracked')), { code: 'ENOENT' })
+      await runNpm(cwd, args, env)
+    } })
+    for (const bad of [undefined, 'HEAD', sha.slice(0, 12), 'a'.repeat(40), git('rev-parse', 'HEAD:package.json')]) {
+      await assert.rejects(build(bad), /previous-commit/)
+    }
+    const previous = await build(sha)
+    assert.equal(previous, await build(sha))
+    assert.equal(state.current, null)
+    await activate(paths, state, previous)
+    assert.equal(await active(paths), 'original')
+  })
 })

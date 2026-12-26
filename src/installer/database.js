@@ -21,7 +21,7 @@ async function digest(path) {
   return hash.digest('hex')
 }
 
-async function copyDatabase(from, to) {
+export async function copyDatabase(from, to) {
   // The main file alone can omit committed WAL pages. Keep rowids and make the
   // snapshot self-contained so reading it never needs a writable WAL beside it.
   await writeFile(to, '', { mode: 0o600, flag: 'wx' })

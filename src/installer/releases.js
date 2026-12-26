@@ -8,7 +8,7 @@ import { ensureDataDirectory } from '../runtime/config.js'
 import { atomicWrite, readOptional, writeJson } from './files.js'
 
 const windows = process.platform === 'win32'
-const versionName = /^[\w.+-]+-[a-f0-9]{12}(?:-[a-f0-9]{8}-dirty)?$/
+const versionName = /^(?:previous-(?:[a-f0-9]{40}|[a-f0-9]{64})|[\w.+-]+-[a-f0-9]{12}(?:-[a-f0-9]{8}-dirty)?)$/
 
 async function statEntry(path) {
   try { return await lstat(path) }
@@ -89,6 +89,51 @@ function npm(cwd, args, env) {
   catch { throw new Error('Installation failed during npm ' + args[0] + '. Check Node.js, npm and the source checkout.') }
 }
 
+function buildEnvironment(local) {
+  const env = { ...process.env, LOCALAPPDATA: local, CODEX_HOME: join(local, 'codex'),
+    COPILOT_HOME: join(local, 'copilot'), CLAUDE_CONFIG_DIR: join(local, 'claude') }
+  for (const key of Object.keys(env)) if (/^SESSWIRE_|^NODE_TEST_CONTEXT$/i.test(key)) delete env[key]
+  return env
+}
+
+// A separate Git index exports only the selected commit, including its lockfile.
+// Never check out a revision over the user's repository or use the live index.
+export async function preparePrevious(paths, source, commit, { runNpm = npm } = {}) {
+  if (typeof commit !== 'string' || !/^(?:[\da-f]{40}|[\da-f]{64})$/i.test(commit)) {
+    throw new Error('Specify the full previous commit with --previous-commit before migrating a checkout.')
+  }
+  const local = await mkdtemp(join(tmpdir(), 'sesswire-export-'))
+  const staging = await mkdtemp(join(paths.versions, '.previous-'))
+  try {
+    const git = (...args) => execFileSync('git', ['--no-replace-objects', '-c', 'core.symlinks=false', ...args], {
+      cwd: source, env: { ...process.env, GIT_INDEX_FILE: join(local, 'index') },
+      windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+    })
+    commit = commit.toLowerCase()
+    try {
+      if (git('rev-parse', '--verify', commit + '^{commit}').trim() !== commit) throw new Error()
+    } catch { throw new Error('Unknown or invalid --previous-commit. Specify an existing full commit ID.') }
+    const id = 'previous-' + commit
+    const target = join(paths.versions, id)
+    const existing = await statEntry(target)
+    if (existing) {
+      if (existing.isDirectory() && await readOptional(join(target, '.installed')) === id) return id
+      throw new Error('Unverified previous release directory')
+    }
+    git('read-tree', commit)
+    git('checkout-index', '--all', '--prefix=' + staging.replaceAll('\\', '/') + '/')
+    if (JSON.parse(await readOptional(join(staging, 'package.json')) ?? '{}').name !== 'sesswire' ||
+        !(await statEntry(join(staging, 'package-lock.json')))?.isFile()) throw new Error('Expected a locked Sesswire checkout')
+    await runNpm(staging, ['ci', '--no-audit', '--no-fund'], buildEnvironment(local))
+    await atomicWrite(join(staging, '.installed'), id)
+    await rename(staging, target)
+    return id
+  } finally {
+    await rm(local, { recursive: true, force: true })
+    await rm(staging, { recursive: true, force: true })
+  }
+}
+
 export async function prepareVersion(paths, source, { allowDirty, runNpm = npm } = {}) {
   source = await realpath(source)
   const { commit, dirty, files } = sourceInfo(source, allowDirty)
@@ -113,9 +158,7 @@ export async function prepareVersion(paths, source, { allowDirty, runNpm = npm }
       await mkdir(dirname(output), { recursive: true })
       await copyFile(input, output)
     }
-    const env = { ...process.env, LOCALAPPDATA: local, CODEX_HOME: join(local, 'codex'),
-      COPILOT_HOME: join(local, 'copilot'), CLAUDE_CONFIG_DIR: join(local, 'claude') }
-    for (const key of Object.keys(env)) if (/^SESSWIRE_|^NODE_TEST_CONTEXT$/i.test(key)) delete env[key]
+    const env = buildEnvironment(local)
     await runNpm(staging, ['ci', '--no-audit', '--no-fund'], env)
     await runNpm(staging, ['test'], env)
     await atomicWrite(join(staging, '.installed'), id)
