@@ -68,8 +68,7 @@ async function recover(paths, recoverData) {
   } else if (initial) await unlink(paths.current)
   else if (saved) await unlink(paths.saved)
   if (next) await unlink(paths.next)
-  await finish?.()
-  return state
+  return await finish?.() ?? state
 }
 
 function sourceInfo(source, allowDirty) {
@@ -170,13 +169,13 @@ export async function prepareVersion(paths, source, { allowDirty, runNpm = npm }
   }
 }
 
-export async function activate(paths, state, id, { check = async () => {}, abort, metadata = {} } = {}) {
+export async function activate(paths, state, id, { check = async () => {}, abort, metadata = {}, recoverData } = {}) {
   if (!id || !versionName.test(id) || await readOptional(join(paths.versions, id, '.installed')) !== id) {
     throw new Error('No verified release available')
   }
   if (id === state.current) {
     try { await check(); return state }
-    catch (error) { await abort?.(); throw error }
+    catch (error) { await abort?.(); await recover(paths, recoverData); throw error }
   }
   const next = { ...metadata, current: id, previous: state.current }
   try {
@@ -187,7 +186,7 @@ export async function activate(paths, state, id, { check = async () => {}, abort
     await writeJson(paths.record, next)
   } catch (error) {
     await abort?.()
-    await recover(paths)
+    await recover(paths, recoverData)
     throw error
   }
   if (state.current) await unlink(paths.saved).catch(() => {}) // Also handled on the next run.

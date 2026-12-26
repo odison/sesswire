@@ -16,7 +16,7 @@
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
 - `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时启动守护进程。省略该选项不会移除已有快捷方式。
-- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在 `app\release.json`。使用自定义值时，请在 CLI 和产品终端另行设置 `$env:SESSWIRE_URL`、`$env:SESSWIRE_PORT` 和 `$env:SESSWIRE_NAMESPACE`，确保与路由器一致。下文以默认端口 `43129` 和命名空间 `local` 为例。
+- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。请清除终端中的过时设置。下文以默认端口 `43129` 和命名空间 `local` 为例。
 - PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
 
 安装程序在独立目录运行 `npm ci` 和 `npm test`，通过后才切换版本并启动后台守护进程。它不写用户环境变量，也不把路由器令牌写进产品配置。`%LOCALAPPDATA%\Sesswire` 中各项用途如下。
@@ -195,11 +195,21 @@ node .\src\cli\index.js scope show project
 
 进入 `%LOCALAPPDATA%\Sesswire\app\current` 后，用 `npm run stop` 停止后台服务，用 `npm run start:background` 恢复。日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前要先停止后台服务，再运行 `npm start`，在原窗口按 Ctrl+C 结束。
 
-**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录也需确认。回到要安装的 Git 仓库根目录，保留原端口和命名空间。旧版设置过登录自启时可加 `-Startup` 更新快捷方式。
+**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录时，还必须用 `-PreviousCommit` 指定当时运行的完整提交号。请先核实旧版本来源，安装程序不会根据时间猜测提交。回到要安装的 Git 仓库根目录，保留原端口和命名空间。旧版设置过登录自启时可加 `-Startup` 更新快捷方式。
 
 ```powershell
 .\install.ps1 -NonInteractive -ConfirmUpgrade
 ```
+
+上面的命令适用于已有独立安装。首次迁移运行中的仓库版时，用下面的命令替代它。将占位符替换为已经确认的完整提交号，不能填分支、标签或短哈希。
+
+```powershell
+.\install.ps1 -NonInteractive -ConfirmUpgrade -PreviousCommit <完整提交号>
+```
+
+安装器单独导出该提交并按其锁文件安装依赖，在随机端口上用数据库副本试启动。旧版不兼容、会迁移副本或无法通过健康检查时，原路由器会继续运行。首次迁移后回退使用已验证的独立旧版本，并逐项撤销首次迁移写入的产品配置。用户后来改动的项目会保留。
+
+若切换意外中断，请重跑安装器。它会先核验候选进程的编号、启动时间和真实目录。身份不符时保留进程并报错。若恢复会丢失消息，请先保存需要的内容，确定接受损失后才在原命令上加 `-ConfirmMessageLoss <数量>`。恢复后如已安装旧版本，无需再次指定 `-PreviousCommit`。
 
 升级先备份数据库和本机凭据，用数据库副本试迁移，再切换版本并核对健康状态、会话、短码和消息数。安装器保留当前版、上一版以及仍在使用的旧版本。更新或移动源码仓库不会改变产品配置中的安装路径。新开会话才会加载新版本。
 

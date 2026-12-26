@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { configure, integrations } from '../../src/installer/products.js'
+import { configure, integrations, migrationChanges, reverseMigration } from '../../src/installer/products.js'
 import { known, installed } from '../../src/installer/plugins.js'
 import { readJson } from '../../src/installer/json.js'
 
@@ -99,4 +99,84 @@ test('activation failure rolls back and uninstall preserves later changes with a
   assert.equal(await readFile(codex, 'utf8'), changed)
   assert.deepEqual(readJson(await readFile(copilot, 'utf8')), { experimental: false })
   assert.equal(warnings.length, 2)
+})
+
+async function migrate(root, apply, install) {
+  const selection = { install, remove: [], experimental: true }
+  const plan = migrationChanges(await integrations(root), selection)
+  await apply({}, [], { selection })
+  return JSON.parse(JSON.stringify(plan))
+}
+
+test('first migration rollback removes only new products and restores prior auto-join settings', async t => {
+  const { root, apply, codex, copilot, claude, launcher } = await fixture(t)
+  const original = '{"theme":"dark", "experimental":false}\r\n'
+  await writeFile(copilot, original)
+  await apply({ codex: { autoJoin: false }, qoder: enabled })
+  const before = await integrations(root)
+  const plan = await migrate(root, apply, install)
+  assert.deepEqual(plan.added, ['copilot', 'claude'])
+  assert.deepEqual(plan.updated, { codex: { before: false, after: true } })
+  assert.doesNotMatch(JSON.stringify(plan), /private-value|SESSWIRE_TOKEN/)
+  const selection = reverseMigration(await integrations(root), plan)
+  await apply({}, [], { selection })
+  assert.deepEqual((await integrations(root)).data, before.data)
+  assert.equal(await readFile(copilot, 'utf8'), original)
+  await assert.rejects(readFile(claude), { code: 'ENOENT' })
+  for (const file of [codex, launcher]) assert.ok(await readFile(file, 'utf8'))
+})
+
+test('migration rollback preserves later auto-join choices, removals and subsequent installs', async t => {
+  const { root, apply, warnings, launcher } = await fixture(t)
+  await apply({ codex: { autoJoin: false } })
+  const plan = await migrate(root, apply, { codex: enabled, copilot: enabled, claude: enabled })
+  await apply({ codex: { autoJoin: false }, copilot: { autoJoin: false }, qoder: enabled }, ['claude'])
+  const latest = await integrations(root)
+  const selection = reverseMigration(latest, plan, message => warnings.push(message))
+  await apply({}, [], { selection })
+  assert.equal((await integrations(root)).original, latest.original)
+  assert.ok(await readFile(launcher, 'utf8'))
+  assert.equal(warnings.length, 2)
+})
+
+test('reinstalling an identical product breaks ownership of both additions and auto-join changes', async t => {
+  const { root, apply, warnings, launcher } = await fixture(t)
+  await apply({ codex: { autoJoin: false } })
+  const both = { codex: enabled, qoder: enabled }
+  const plan = await migrate(root, apply, both)
+  await apply({}, ['codex', 'qoder'])
+  await apply(both)
+  const record = await integrations(root)
+  const selection = reverseMigration(record, plan, message => warnings.push(message))
+  await apply({}, [], { selection })
+  assert.equal((await integrations(root)).original, record.original)
+  assert.ok(await readFile(launcher, 'utf8'))
+  assert.equal(warnings.length, 2)
+})
+
+test('migration rollback removes unchanged entries and preserves a user-modified plugin setting', async t => {
+  const { root, apply, warnings, copilot } = await fixture(t)
+  const plan = await migrate(root, apply, { copilot: enabled })
+  const changed = readJson(await readFile(copilot, 'utf8'))
+  changed.enabledPlugins[plugin] = { enabled: true, custom: true }
+  changed.theme = 'dark'
+  await writeFile(copilot, JSON.stringify(changed))
+  const selection = reverseMigration(await integrations(root), plan)
+  await apply({}, [], { selection })
+  assert.deepEqual(readJson(await readFile(copilot, 'utf8')), { theme: 'dark', enabledPlugins: changed.enabledPlugins })
+  assert.equal(warnings.length, 1)
+  assert.deepEqual((await integrations(root)).data.products, {})
+})
+
+test('migration rollback works with older integration records and retains unrelated product fields', async t => {
+  const { root, apply } = await fixture(t)
+  await apply({ codex: { autoJoin: false } })
+  const { path, data } = await integrations(root)
+  delete data.changes[0].installationId
+  data.products.codex.extra = 'unchanged'
+  await writeFile(path, JSON.stringify(data))
+  const plan = await migrate(root, apply, { codex: enabled })
+  const selection = reverseMigration(await integrations(root), plan)
+  await apply({}, [], { selection })
+  assert.deepEqual((await integrations(root)).data, data)
 })

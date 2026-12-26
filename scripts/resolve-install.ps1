@@ -19,18 +19,15 @@ function Get-SesswireRoot([string]$Checkout) {
 }
 
 function Get-SesswireUrl {
-  $url = $env:SESSWIRE_URL
-  if (-not $url) {
-    $port = $env:SESSWIRE_PORT
-    $record = Join-Path $env:LOCALAPPDATA 'Sesswire\app\release.json'
-    if (-not $port -and (Test-Path -LiteralPath $record)) {
-      $port = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json).port
-    }
-    if (-not $port) { $port = 43129 }
-    $url = "http://127.0.0.1:$port"
+  # Resolve lazily so stop.ps1 can still use the root helper on its own.
+  $checkout = Split-Path -Parent $PSScriptRoot
+  $reader = Join-Path $checkout 'src\installer\router-settings.js'
+  if (-not (Test-Path -LiteralPath $reader -PathType Leaf)) {
+    $reader = Join-Path (Get-SesswireRoot $checkout) 'src\installer\router-settings.js'
   }
-  if ($url -notmatch '^http://127\.0\.0\.1:([1-9][0-9]{0,4})/?$' -or [int]$Matches[1] -gt 65535) {
-    throw 'Invalid Sesswire loopback address.'
+  $url = & node.exe $reader (Join-Path $env:LOCALAPPDATA 'Sesswire')
+  if ($LASTEXITCODE -ne 0 -or -not $url -or $url -cnotmatch '^http://127\.0\.0\.1:([1-9][0-9]{0,4})$' -or [int]$Matches[1] -gt 65535) {
+    throw 'Invalid Sesswire loopback address or router settings.'
   }
-  return $url.TrimEnd('/')
+  return $url
 }

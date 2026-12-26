@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -43,6 +44,46 @@ export async function integrations(root) {
     }
   } catch { /* Do not expose configuration data in parse errors. */ }
   throw new Error('Invalid or unsupported integrations.json. No product configuration was changed.')
+}
+
+// Only new registrations get this ID. A user can uninstall and reinstall an
+// identical entry, so matching the product name and settings alone is unsafe.
+export function migrationChanges(record, selection) {
+  const plan = { installationId: randomUUID(), added: [], autoJoin: {}, updated: {}, priorIds: {} }
+  for (const [product, { autoJoin }] of Object.entries(selection.install)) {
+    const prior = record.data.products[product]
+    if (!prior) {
+      plan.added.push(product)
+      plan.autoJoin[product] = autoJoin
+    } else if (prior.autoJoin !== autoJoin) {
+      plan.updated[product] = { before: prior.autoJoin, after: autoJoin }
+      plan.priorIds[product] = record.data.changes.find(item => item.product === product)?.installationId ?? null
+    }
+  }
+  selection.installationId = plan.installationId
+  return plan
+}
+
+export function reverseMigration(record, plan, warn = console.warn) {
+  const selection = { install: {}, remove: [] }
+  if (!plan) return selection
+  const { products, changes } = record.data
+  for (const product of [...plan.added, ...Object.keys(plan.updated)]) {
+    if (!Object.hasOwn(products, product)) continue
+    const added = plan.added.includes(product)
+    const expected = added ? plan.autoJoin[product] : plan.updated[product].after
+    const id = added ? plan.installationId : plan.priorIds[product]
+    const entries = changes.filter(item => item.product === product)
+    if (products[product].autoJoin !== expected || (added && !id) || (id && !entries.length) ||
+        (!added && typeof plan.updated[product].before !== 'boolean') ||
+        entries.some(item => (item.installationId ?? null) !== id)) {
+      warn('Preserved a changed or reinstalled ' + product + ' integration.')
+      continue
+    }
+    if (added) selection.remove.push(product)
+    else selection.install[product] = { autoJoin: plan.updated[product].before }
+  }
+  return selection
 }
 
 async function loadFiles(product, directory) {
@@ -93,7 +134,7 @@ export async function configure({ root, current, selection, record, env = proces
   for (const product of [...remove, ...Object.keys(install)]) {
     const removing = remove.includes(product)
     if (removing && !data.products[product]) continue
-    if (!removing && data.products[product]) { data.products[product] = install[product]; continue }
+    if (!removing && data.products[product]) { data.products[product].autoJoin = install[product].autoJoin; continue }
     const directory = homes[product]
     const files = await loadFiles(product, directory)
     if (removing) {
@@ -115,8 +156,9 @@ export async function configure({ root, current, selection, record, env = proces
         file.edits.push({ key: launcher, before: null, after: qoderCommand })
       } else await addPlugin({ product, files, directory, current, run, experimental })
       data.products[product] = install[product]
+      const installationId = selection.installationId ?? randomUUID()
       for (const [name, file] of Object.entries(files)) {
-        data.changes.push({ product, file: name, path: file.path, existed: file.original !== undefined, edits: file.edits })
+        data.changes.push({ product, installationId, file: name, path: file.path, existed: file.original !== undefined, edits: file.edits })
       }
     }
     const changed = Object.values(files).filter(file => file.original !== file.text)

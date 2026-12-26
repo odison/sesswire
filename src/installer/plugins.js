@@ -84,7 +84,7 @@ export async function validatePlugin({ product, files, current, run, removing })
     try {
       const list = JSON.parse(await run(product, ['plugin', 'list', '--json'], home))
       const item = list.find(item => product === 'claude' ? item.id === plugin : item.name === 'sesswire' && item.marketplace === market)
-      if (removing && !item?.enabled) return
+      if (removing && (!item?.enabled || Object.hasOwn(readJson(files['settings.json'].text ?? '').enabledPlugins ?? {}, plugin))) return
       if (!removing && item?.enabled && (product === 'claude'
         ? item.readFromFolder === join(current, 'src', 'adapters', 'claude-code')
         : item.source === 'live' && item.rootPath === join(current, 'src', 'adapters', 'copilot'))) return

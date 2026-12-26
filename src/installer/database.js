@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { readNodeId } from '../runtime/config.js'
 
 const databases = ['router.sqlite', 'network.sqlite']
-const files = [...databases, 'node.id', 'network.identity', 'router.token', 'console.token', 'admin.token']
+const files = [...databases, 'router.json', 'node.id', 'network.identity', 'router.token', 'console.token', 'admin.token']
 
 function present(path) {
   const entry = lstatSync(path, { throwIfNoEntry: false })
@@ -68,6 +68,7 @@ async function unpack(dir, dest) {
   const hashes = await readManifest(dir)
   for (const name of files) {
     const from = join(dir, name)
+    if (name === 'router.json' && !Object.hasOwn(hashes, name)) continue // Older snapshots predate router settings.
     const hash = hashes[name]
     if (!present(from)) {
       if (hash !== null) throw new Error('Incomplete Sesswire backup')

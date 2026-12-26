@@ -1,4 +1,4 @@
-param([switch]$Wait)
+param([switch]$Wait, [switch]$RecordCandidate)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'resolve-install.ps1')
@@ -55,8 +55,26 @@ try {
   & $node.Source --disable-warning=ExperimentalWarning (Join-Path $repo 'scripts\check-start.js')
   if ($LASTEXITCODE -ne 0) { throw 'Cannot start Sesswire. Stop the previous instance from its original directory before upgrading.' }
 
+  if ($RecordCandidate) {
+    $marker = Join-Path $dataDir 'app\restore.json'
+    $journal = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($journal.release -ne (Split-Path -Leaf $repo) -or $journal.candidate -or $journal.phase -ne 'starting') {
+      throw 'Unexpected candidate in installation journal.'
+    }
+  }
   $process = Start-Process -FilePath $node.Source -ArgumentList @('"' + $supervisorScript + '"') -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errorLogPath -PassThru
   Set-Content -LiteralPath $pidPath -Value $process.Id -Encoding ascii
+  if ($RecordCandidate) {
+    $journal.candidate = @{ pid = $process.Id; started = [string]$process.StartTime.ToUniversalTime().Ticks; directory = $repo }
+    $temporary = $marker + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+      [IO.File]::WriteAllText($temporary, ($journal | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
+      [IO.File]::Replace($temporary, $marker, ($temporary + '.old'))
+    } finally {
+      [IO.File]::Delete($temporary)
+      [IO.File]::Delete($temporary + '.old')
+    }
+  }
   Write-Host "Sesswire supervisor started (PID $($process.Id))."
 
   if ($Wait) {
@@ -70,7 +88,9 @@ try {
       }
       Start-Sleep -Milliseconds 250
     }
-    try { & (Join-Path $repo 'scripts\stop.ps1') | Out-Null } catch {}
+    if (-not $RecordCandidate) {
+      try { & (Join-Path $PSScriptRoot 'stop.ps1') | Out-Null } catch {}
+    }
     throw "Sesswire did not become healthy. See $errorLogPath"
   }
 } finally {

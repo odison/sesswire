@@ -22,7 +22,7 @@ npm run supervisor
 
 看到 `Sesswire router healthy at http://127.0.0.1:43129` 后保持这个终端打开。在第二个终端进入同一个 `app/current` 目录运行 `npm run status`，核对节点 ID 和会话数。浏览器可打开 `http://127.0.0.1:43129/console/`，请保留地址中的 `127.0.0.1`。首次运行时会话列表为空是正常的。
 
-如需换端口，安装时指定 `--port 43130`，每个终端先执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43130`。浏览器地址也要改用相同端口。
+安装器将端口和命名空间写入数据目录的 `router.json`。命令行环境变量逐项优先，文件中未指定的字段使用默认值，配置错误会报错。前台启动旧版 supervisor 时仍需显式设置自定义端口。如需换端口，安装时指定 `--port 43130`，每个终端先执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43130`。浏览器地址也要改用相同端口。
 
 ## 2. 确认数据目录
 
@@ -122,5 +122,6 @@ macOS 暂不支持后台启动、开机自启、`npm run setup`、`npm run start
 先在第一个终端用 Ctrl+C 停止前台路由器，再回到仓库根目录执行所需操作。升级或回退后，重新进入 `app/current` 并启动 `npm run supervisor`。
 
 - 升级已有实例前，先确认可以停机并备份数据。执行 `sh ./install.sh --non-interactive --confirm-upgrade` 后，安装器在数据库副本上试迁移，保留当前版和上一版。
+- 从仓库版首次迁移时，先停止前台进程。若要保留可回退的旧版本，请在升级命令上加 `--previous-commit <完整提交号>`。旧程序须能在不迁移数据库副本的前提下通过试启动。切换中断后，重跑安装器先处理恢复记录。如提示会丢失消息，先保存需要的内容，再决定是否用 `--confirm-message-loss <数量>` 确认。
 - 回退用 `sh ./install.sh --rollback`。还原数据库备份可能丢失升级后的消息和其他改动。先核对提示的损失数量，确认愿意放弃这些消息后，才加 `--confirm-message-loss <数量>`，将占位符替换为提示的确切数字。
 - 仅撤销 Codex 接入用 `sh ./install.sh --uninstall codex`。撤销全部接入用 `sh ./install.sh --uninstall all`。安装器保留用户后来改过的配置并提示，默认保留程序和数据。

@@ -9,7 +9,7 @@ import { once } from 'node:events'
 import { withInstallation } from '../../src/installer/releases.js'
 import { acquireSupervisorLock } from '../../src/runtime/instance-lock.js'
 import { inspect, snapshot } from '../../src/installer/database.js'
-import { recoverDatabase, upgrade } from '../../src/installer/upgrade.js'
+import { previousRelease, recoverDatabase, upgrade } from '../../src/installer/upgrade.js'
 
 const one = '1.0.0-123456789abc'
 const two = '2.0.0-123456789abc'
@@ -79,7 +79,9 @@ test('recovery stops the uncommitted supervisor before reverting its link and re
   const marker = join(app, 'restore.json')
   await rename(link, join(app, 'current.old'))
   await symlink(join(app, 'versions', two), link, process.platform === 'win32' ? 'junction' : 'dir')
-  await writeFile(marker, JSON.stringify({ backup: basename(saved), release: two, restart: true, port }))
+  const entry = { backup: basename(saved), previous: one, release: two, restart: true, phase: 'starting', port }
+  const identity = { pid: 1234, started: '638123456789123456', directory: join(app, 'versions', two) }
+  await writeFile(join(root, 'supervisor.pid'), '1234')
   const db = new DatabaseSync(join(root, 'router.sqlite'))
   try { db.exec('UPDATE sessions SET shortcode = lower(shortcode)') } finally { db.close() }
   assert.notDeepEqual(await inspect(root), before)
@@ -88,10 +90,16 @@ test('recovery stops the uncommitted supervisor before reverting its link and re
     (paths, state, current) => recoverDatabase(root, paths, state, current, service))
   const calls = []
   try {
+    for (const bad of [null, { ...identity, pid: 1235 }, { ...identity, started: '' }, { ...identity, directory: root }]) {
+      await writeFile(marker, JSON.stringify({ ...entry, candidate: bad }))
+      await assert.rejects(recover(() => assert.fail('unverified process')), /Refusing to stop/)
+    }
+    await writeFile(marker, JSON.stringify({ ...entry, candidate: identity }))
     await assert.rejects(recover(() => { throw new Error('refused stop') }), /refused stop/)
     assert.equal(basename(await realpath(link)), two)
     assert.ok(await readFile(marker))
-    await recover(async (action, actualPort) => {
+    await recover(async (action, actualPort, actualIdentity) => {
+      if (action === 'stop') assert.deepEqual(actualIdentity, identity)
       calls.push([action, actualPort, basename(await realpath(link))])
       if (action === 'stop') candidate.close()
     })
@@ -114,4 +122,69 @@ test('recovery after the release commit keeps the live process and newer databas
       (paths, state, current) => recoverDatabase(root, paths, state, current, () => assert.fail('already committed')))
   } finally { live.close() }
   await assert.rejects(readFile(marker), { code: 'ENOENT' })
+})
+
+test('a running checkout needs an explicit full commit before it can be stopped', async t => {
+  const { root } = await setup(t)
+  const live = acquireSupervisorLock(join(root, 'router.sqlite'))
+  try {
+    await withInstallation(root, async (paths, state) => {
+      for (const commit of [undefined, 'HEAD', 'abc123']) {
+        await assert.rejects(previousRelease(root, paths, state, { 'previous-commit': commit }, root), /previous-commit/)
+      }
+      assert.equal(state.current, null)
+      assert.throws(() => acquireSupervisorLock(join(root, 'router.sqlite')), { code: 'SESSWIRE_SUPERVISOR_RUNNING' })
+    })
+  } finally { live.close() }
+})
+
+test('recovery from a pre-commit interruption needs the exact count of newly received messages', async t => {
+  const { root, run, port } = await setup(t)
+  await run(one, { 'confirm-upgrade': true })
+  const saved = await snapshot(root)
+  const app = join(root, 'app')
+  const marker = join(app, 'restore.json')
+  const link = join(app, 'current')
+  await rename(link, join(app, 'current.old'))
+  await symlink(join(app, 'versions', two), link, process.platform === 'win32' ? 'junction' : 'dir')
+  await writeFile(marker, JSON.stringify({ previous: one, release: two, phase: 'starting', port, backup: basename(saved) }))
+  const db = new DatabaseSync(join(root, 'router.sqlite'))
+  try { db.exec("PRAGMA foreign_keys=OFF; UPDATE messages SET id='received' WHERE reply_to IS NOT NULL") } finally { db.close() }
+  const recover = count => withInstallation(root, async () => {},
+    (paths, state, current) => recoverDatabase(root, paths, state, current, undefined, count))
+  for (const count of [undefined, '0', '2']) {
+    await assert.rejects(recover(count), /discard 1 messages/)
+    assert.equal(basename(await realpath(link)), two)
+    assert.ok(await readFile(marker))
+  }
+  await recover('1')
+  assert.equal(basename(await realpath(link)), one)
+  await assert.rejects(readFile(marker), { code: 'ENOENT' })
+})
+
+test('first migration records the verified program before switching and restores it on failure and explicit rollback', async t => {
+  const { root, run, port } = await setup(t)
+  const app = join(root, 'app')
+  const previous = 'previous-' + 'a'.repeat(40)
+  const old = join(app, 'versions', previous)
+  await rename(join(app, 'versions', one), old)
+  await writeFile(join(old, '.installed'), previous)
+  const before = await inspect(root)
+  const plan = { added: ['codex'] }
+  const options = { previous, migration: plan, apply: async () => {
+    const journal = JSON.parse(await readFile(join(app, 'restore.json')))
+    assert.equal(journal.previous, previous)
+    assert.equal(journal.release, two)
+    assert.ok(journal.backup)
+    assert.equal(journal.candidate, null)
+    throw new Error('invalid profile')
+  } }
+  await assert.rejects(run(two, { 'confirm-upgrade': true }, options), /invalid profile/)
+  assert.equal(await realpath(join(app, 'current')), old)
+  assert.deepEqual(await inspect(root), before)
+  const state = await run(two, { 'confirm-upgrade': true })
+  assert.equal(state.previous, previous)
+  assert.equal(state.port, port)
+  await run(previous, { rollback: true })
+  assert.equal(await realpath(join(app, 'current')), old)
 })

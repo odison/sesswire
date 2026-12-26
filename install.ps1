@@ -10,6 +10,7 @@ param(
   [switch]$NonInteractive,
   [string]$Uninstall,
   [switch]$ConfirmUpgrade,
+  [string]$PreviousCommit,
   [long]$ConfirmMessageLoss
 )
 $ErrorActionPreference = 'Stop'

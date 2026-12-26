@@ -6,7 +6,9 @@ import { isRouterPort } from '../runtime/port.js'
 import { acquireInstanceLock, acquireSupervisorLock } from '../runtime/instance-lock.js'
 import { inspect, messageLoss, migrate, rehearse, restore, snapshot, verify } from './database.js'
 import { readOptional, writeJson } from './files.js'
-import { activate } from './releases.js'
+import { activate, preparePrevious } from './releases.js'
+import { verifyPrevious } from './legacy.js'
+import { writeRouterSettings } from './router-settings.js'
 
 export async function offline(root, run) {
   const path = join(root, 'router.sqlite')
@@ -51,16 +53,43 @@ function confirmLoss(root, saved, value) {
   }
 }
 
-export async function upgrade({ root, paths, state, id, values, port, namespace, service, apply }) {
+export async function previousRelease(root, paths, state, values, source) {
+  const commit = values['previous-commit']
+  if (commit !== undefined && (state.current || values.rollback || values.uninstall !== undefined)) {
+    throw new Error('--previous-commit is only valid for the first migration from a checkout.')
+  }
+  if (state.current || (commit === undefined && !await running(root))) return null
+  const id = await preparePrevious(paths, source, commit)
+  await verifyPrevious(root, join(paths.versions, id))
+  return id
+}
+
+function candidateIdentity(journal, paths, current) {
+  const candidate = journal.candidate
+  if (!candidate || !Number.isSafeInteger(candidate.pid) || candidate.pid <= 0 ||
+      typeof candidate.started !== 'string' || !/^[1-9][0-9]{15,18}$/.test(candidate.started) ||
+      current !== journal.release || candidate.directory !== join(paths.versions, current)) {
+    throw new Error('Cannot verify candidate PID, start time and version directory. Refusing to stop.')
+  }
+  return candidate
+}
+
+export async function upgrade({ root, paths, state, id, values, port, namespace, service, apply,
+  previous, migration, previousSettings }) {
   const target = join(paths.versions, id)
-  const previousPort = state.port ?? port
+  const previousPort = state.port ?? previousSettings?.port ?? port
+  const previousNamespace = state.namespace ?? previousSettings?.namespace ?? namespace
   const wasRunning = await running(root)
   if (wasRunning && !service) throw new Error('Stop the foreground supervisor with Ctrl+C first.')
+  if (wasRunning && !state.current && !previous) throw new Error('Missing verified --previous-commit')
   const before = await inspect(root)
   const changed = id !== state.current || previousPort !== port || state.namespace !== namespace
   if (!changed) {
     const undo = await apply()
-    try { service?.('start', port) } catch (error) { await undo(); throw error }
+    try {
+      await writeRouterSettings(root, { port, namespace })
+      await service?.('start', port)
+    } catch (error) { await undo?.(); throw error }
     return state
   }
   if (!values.rollback && (wasRunning || before.version) && !values['confirm-upgrade']) {
@@ -71,79 +100,102 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
     throw new Error('Cannot verify the existing supervisor and health endpoint. Stop it from its original directory first.')
   }
   const trial = await snapshot(root)
-  const rollback = values.rollback && state.backup ? join(root, 'backups', state.backup) : undefined
-  if (values.rollback && (!rollback || basename(rollback) !== state.backup)) throw new Error('Missing rollback snapshot')
-  const candidate = rollback ?? trial
-  await rehearse(candidate, target)
-  if (rollback) confirmLoss(root, rollback, values['confirm-message-loss'])
-  await writeJson(join(trial, 'upgrade.json'), { ...before, pid, healthy: wasRunning, port: previousPort, release: state.current })
-  if (wasRunning) service('stop', previousPort)
-  let saved, undo, started = false, touched = false
+  if (values.rollback && !/^database-[a-zA-Z0-9]+$/.test(state.backup)) throw new Error('Missing rollback snapshot')
+  const rollback = values.rollback ? join(root, 'backups', state.backup) : undefined
+  const loss = values['confirm-message-loss']
+  await rehearse(rollback ?? trial, target)
+  if (rollback) confirmLoss(root, rollback, loss)
+  await writeJson(join(trial, 'upgrade.json'), { ...before, pid, healthy: wasRunning, port: previousPort, release: state.current ?? previous })
+  if (wasRunning) await service('stop', previousPort)
   const marker = join(paths.app, 'restore.json')
+  let saved, undo
+  const journal = { previous: state.current ?? previous ?? null, previousPort, previousNamespace,
+    release: id, port, namespace, restart: wasRunning, phase: 'prepared', candidate: null, migration }
   try {
     saved = await offline(root, async () => {
       if (service) await checkPort(previousPort)
-      if (rollback) confirmLoss(root, rollback, values['confirm-message-loss'])
+      if (rollback) confirmLoss(root, rollback, loss)
       return wasRunning ? snapshot(root) : trial
     })
-    const baseline = rollback ?? saved
-    const metadata = { port, namespace, backup: basename(saved) }
-    const next = await activate(paths, state, id, { metadata, check: async () => {
-      undo = await apply()
-      await offline(root, async () => {
-        await writeJson(marker, { backup: basename(saved), release: id, port, namespace, restart: wasRunning })
-        touched = true
-        if (rollback) await restore(root, rollback)
-        await migrate(root, target)
-        await verify(root, baseline)
-      })
-      if (service) {
-        service('start', port)
-        started = true
-        if (!await healthy(root, port)) throw new Error('Router health check failed')
-        await verify(root, baseline)
-      }
-      if (id === state.current) await writeJson(paths.record, { ...state, port, namespace })
-    }, abort: () => {
-      if (started) {
-        service('stop', port)
-        started = false
-      }
-    } })
-    await rm(marker, { force: true }).catch(() => console.warn('Check the installation recovery marker.'))
-    return next
+    journal.backup = basename(saved)
+    await writeJson(marker, journal)
+    if (previous) state = await activate(paths, state, previous, { metadata: { port: previousPort, namespace: previousNamespace } })
   } catch (error) {
-    try {
-      if (started) throw error // Stop failed. Preserve the link and recovery marker for the next attempt.
-      if (touched) {
-        await offline(root, () => restore(root, saved))
-        await rm(marker, { force: true })
-      }
-    } finally { await undo?.() }
-    if (wasRunning) service('start', previousPort)
+    // The old checkout can have changed. Never let it open the restored database.
+    if (previous && !state.current) state = await activate(paths, state, previous, { metadata: { port: previousPort, namespace: previousNamespace } })
+    await rm(marker, { force: true })
+    if (wasRunning) await service('start', previousPort)
     throw error
   }
+  const baseline = rollback ?? saved
+  const metadata = { port, namespace, backup: journal.backup, previousPort, previousNamespace,
+    ...(state.current?.startsWith('previous-') ? { migration } : {}) }
+  const recoverData = (paths, state, current) => recoverDatabase(root, paths, state, current, service, undefined,
+    async () => { await undo?.() })
+  const next = await activate(paths, state, id, { metadata, recoverData, check: async () => {
+    await offline(root, async () => {
+      journal.phase = 'migrating'
+      await writeJson(marker, journal)
+      if (rollback) await restore(root, rollback)
+      await migrate(root, target)
+      await verify(root, baseline)
+      await writeRouterSettings(root, { port, namespace })
+    })
+    undo = await apply()
+    if (service) {
+      journal.phase = 'starting'
+      await writeJson(marker, journal)
+      await service('start', port, { record: true })
+      if (!await healthy(root, port)) throw new Error('Router health check failed')
+      await verify(root, baseline)
+    }
+    if (id === state.current) await writeJson(paths.record, { ...state, port, namespace })
+  } })
+  await rm(marker, { force: true }).catch(() => console.warn('Check the installation recovery marker.'))
+  return next
 }
 
-export async function recoverDatabase(root, paths, state, current, service) {
+export async function recoverDatabase(root, paths, state, current, service, loss, undoProducts) {
   const marker = join(paths.app, 'restore.json')
   const data = await readOptional(marker)
   if (!data) return
-  const { backup, release, port, namespace, restart } = JSON.parse(data)
+  const journal = JSON.parse(data)
+  const { backup, release, port, namespace, restart, previous, previousPort, previousNamespace } = journal
   const committed = state.current === release && (port === undefined || port === state.port) &&
     (namespace === undefined || namespace === state.namespace)
-  if (!committed) {
-    if (!/^database-[a-zA-Z0-9]+$/.test(backup) || (current && current !== state.current && current !== release)) {
-      throw new Error('Invalid recovery snapshot')
-    }
-    if (current && current === release && service) {
-      if (await readOptional(join(paths.versions, current, '.installed')) !== current) throw new Error('Unverified recovery release')
-      await service('stop', port ?? state.port)
-    }
-    await offline(root, () => restore(root, join(root, 'backups', backup)))
+  if (committed) return async () => { await rm(marker) }
+  if (!/^database-[a-zA-Z0-9]+$/.test(backup) || (current && current !== state.current && current !== release && current !== previous) ||
+      (state.current && previous !== undefined && state.current !== previous) || (!state.current && previous && !/^previous-(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(previous))) {
+    throw new Error('Invalid recovery snapshot or release')
   }
+  const saved = join(root, 'backups', backup)
+  if (journal.phase === 'starting' || journal.phase === undefined) confirmLoss(root, saved, loss)
+  if (await running(root)) {
+    if (!service || !current || await readOptional(join(paths.versions, current, '.installed')) !== current) {
+      throw new Error('Cannot verify the running candidate. Refusing to stop.')
+    }
+    const identity = candidateIdentity(journal, paths, current)
+    if (Number(await readOptional(join(root, 'supervisor.pid'))) !== identity.pid) throw new Error('Candidate PID changed. Refusing to stop.')
+    await service('stop', port, identity)
+  }
+  await offline(root, async () => {
+    if (service && isRouterPort(port)) await checkPort(port)
+    if (journal.phase === 'starting' || journal.phase === undefined) {
+      confirmLoss(root, saved, loss)
+      await writeJson(marker, { ...journal, phase: 'restoring' })
+    }
+    await restore(root, saved)
+  })
   return async () => {
-    await rm(marker)
-    if (!committed && restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
+    if (!state.current && previous) {
+      state = await activate(paths, state, previous, { metadata: { port: previousPort, namespace: previousNamespace } })
+    }
+    if (state.current && state.current.startsWith('previous-')) await writeRouterSettings(root, state)
+    try { await undoProducts?.(journal.migration) }
+    finally {
+      await rm(marker)
+      if (restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
+    }
+    return state
   }
 }
