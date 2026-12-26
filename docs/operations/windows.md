@@ -96,7 +96,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 ## 会话自动加入与退出
 
-适配器启动时读取 `%LOCALAPPDATA%\Sesswire\integrations.json`。只有第 1 版配置里对应产品的 `autoJoin` 为布尔值 `true` 时才启用。配置缺失、损坏或版本未知时默认关闭。关闭开关只影响新会话，已加入的会话重开后仍能收信。自动加入只登记到本机目录，局域网分享仍需另外授权。
+适配器启动时读取 `%LOCALAPPDATA%\Sesswire\integrations.json`。第 1 版配置里对应产品的 `autoJoin` 为布尔值 `true` 时启用。配置损坏、版本未知或未列出该产品时关闭。文件缺失时，只有 Qoder 启动命令保留自动加入。已加入的会话重新绑定后仍能收信。自动加入只登记到本机目录，局域网分享仍需另外授权。
 
 | 产品 | 生效范围 |
 | --- | --- |
@@ -104,6 +104,8 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 | Copilot CLI | 扩展取得会话 ID 后读取 `products.copilot.autoJoin`。子代理沿用主会话身份。`-p` 默认不加载扩展，强制加载时无法可靠识别该模式。 |
 | Qoder SDK | 读取 `products.qoder.autoJoin`。启动命令会请求一次 READY，可能消耗一次模型调用。直接打开的 Qoder CLI 不接入。 |
 | Codex CLI | 首次调用工具后才绑定线程，当前仍需手动加入。 |
+
+Qoder 启动命令在自动加入关闭时会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因并退出。要明确加入，请运行 `npm run qoder:session -- --join`，或在安装后的启动命令末尾加 `--join`。此选项只对本次启动生效，不会改写安装设置。
 
 调用 `sesswire_leave`（Claude Code 用 `mcp__sesswire__leave`）后，即使重新打开、断线重连或路由器重启，也不会自动加入。要恢复收发，请在原会话明确调用 `sesswire_join` 或 `mcp__sesswire__join`。只关闭窗口会保留加入状态和离线队列。
 

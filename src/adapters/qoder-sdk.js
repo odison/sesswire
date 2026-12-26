@@ -35,9 +35,13 @@ export function createQoderSdkSession({
   if (allowedTools !== undefined && (!Array.isArray(allowedTools) || allowedTools.some(value => typeof value !== 'string' || value.trim().length === 0))) throw new TypeError('allowedTools must be an array of non-empty tool names')
   if (typeof cwd !== 'string' || !cwd || resolve(cwd) !== cwd) throw new TypeError('cwd must be an absolute path')
 
+  // The SDK may be ready before the first successful router observation.
+  // A launcher waiting for that observation must also wake on shutdown.
+  const firstBinding = Promise.withResolvers()
   const client = createSessionClient({
     product: 'qoder', displayName: 'Qoder SDK', projectPath: cwd,
     env, fetchImpl, pollIntervalMs, heartbeatIntervalMs, onWarning,
+    onObserved: session => firstBinding.resolve(identity(session)),
     streamInput(id, text, messageId) {
       return enqueueInput({
         type: 'user', message: { role: 'user', content: [{ type: 'text', text }] },
@@ -68,6 +72,13 @@ export function createQoderSdkSession({
     readySettled = true
     if (error) rejectReady(error)
     else resolveReady(value)
+  }
+
+  function identity(session) {
+    return {
+      product: 'qoder', nativeId, shortcode: session?.shortcode ?? null, nickname: session?.nickname ?? null,
+      joined: session?.joined ?? null, left: session?.left ?? null, online: session?.online ?? false
+    }
   }
 
   function settleInput(input, outcome) {
@@ -187,10 +198,7 @@ export function createQoderSdkSession({
             if (nativeId) throw new Error('Qoder SDK session identity changed')
             nativeId = message.session_id
             // SDK output must keep flowing while the local router reconnects.
-            void client.start(nativeId, { autoJoin }).then(session => settleReady(null, {
-              product: 'qoder', nativeId, shortcode: session?.shortcode ?? null, nickname: session?.nickname ?? null,
-              joined: session?.joined ?? null, left: session?.left ?? null, online: session?.online ?? false
-            }))
+            void client.start(nativeId, { autoJoin }).then(session => settleReady(null, identity(session)))
           }
           if (message?.type === 'result' && message.is_error && !readySettled) {
             settleReady(new Error(message.error_message || message.errors?.[0] || 'Qoder SDK session failed'))
@@ -229,6 +237,7 @@ export function createQoderSdkSession({
   function close() {
     if (closePromise) return closePromise
     closed = true
+    firstBinding.resolve(null)
     if (!readySettled) settleReady(new Error('Qoder SDK session closed before initialization'))
     closeInput()
     closePromise = (async () => {
@@ -238,5 +247,5 @@ export function createQoderSdkSession({
     return closePromise
   }
 
-  return { ready, run, submit, close }
+  return { ready, firstBinding: firstBinding.promise, join: () => callTool('sesswire_join', {}), run, submit, close }
 }

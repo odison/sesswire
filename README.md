@@ -110,12 +110,14 @@ copilot --experimental --plugin-dir $plugin
 <details>
 <summary>Use Qoder CLI instead of Claude Code (experimental)</summary>
 
-With Qoder CLI installed and signed in, check that [automatic joining](docs/adapter-contract.md#starting-and-reconnecting) is enabled for Qoder before starting a separate SDK session. The startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
+Install Qoder CLI and sign in. The launcher opens a separate SDK session. Its startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
 npm run qoder:session
 ```
+
+The launcher joins automatically if there is no `integrations.json`. With an installation record, it follows the [Qoder setting](docs/adapter-contract.md#starting-and-reconnecting). If automatic joining is off or you previously left, run `npm run qoder:session -- --join` to join explicitly.
 
 A local Codex → Qoder → Codex test on December 24, 2026 verified the reply text and message ID.
 

@@ -109,12 +109,14 @@ copilot --experimental --plugin-dir $plugin
 <details>
 <summary>也可选择 Qoder CLI 作为接收方（实验性）</summary>
 
-安装并登录 Qoder CLI 后，确认已为 Qoder 开启[自动加入](docs/operations/windows.md#会话自动加入与退出)，再启动独立的 SDK 会话。启动时的 READY 请求可能消耗一次模型调用。示例仅在当前终端预先允许 Sesswire 回复工具。
+安装并登录 Qoder CLI 后，运行以下命令打开独立的 SDK 会话。启动时的 READY 请求可能消耗一次模型调用。示例仅在当前终端预先允许 Sesswire 回复工具。
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
 npm run qoder:session
 ```
+
+没有 `integrations.json` 时，启动命令会自动加入。已有这个文件时，按 [Qoder 的自动加入设置](docs/operations/windows.md#会话自动加入与退出)执行。自动加入已关闭或会话曾主动退出时，可运行 `npm run qoder:session -- --join` 明确加入。
 
 2026 年 12 月 24 日的本机 Codex → Qoder → Codex 往返测试核对了回复正文和消息 ID。
 

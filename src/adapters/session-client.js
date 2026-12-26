@@ -113,11 +113,11 @@ function readRouterSettings(env) {
   return null
 }
 
-function readAutoJoin(env, product) {
+export function readAutoJoin(env, product, { whenMissing = false } = {}) {
   try {
     const settings = JSON.parse(readFileSync(join(localPaths(env).root, 'integrations.json'), 'utf8'))
     return settings?.version === 1 && settings.products?.[product]?.autoJoin === true
-  } catch { return false }
+  } catch (error) { return error.code === 'ENOENT' && whenMissing }
 }
 
 export function reconnectDelay(attempt, conflict, random = Math.random()) {
@@ -127,7 +127,7 @@ export function reconnectDelay(attempt, conflict, random = Math.random()) {
 
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
-  product, enqueue, streamInput, displayName = null, projectPath = null, watchDisconnect = false,
+  product, enqueue, streamInput, onObserved, displayName = null, projectPath = null, watchDisconnect = false,
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
 }) {
@@ -269,6 +269,7 @@ export function createSessionClient({
       else joined.delete(nativeId)
       ensureHeartbeat()
       ensurePolling()
+      if (!closed) onObserved?.(session)
       return session
     })().catch(error => {
       scheduleRetry(nativeId, error, attempt)

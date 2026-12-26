@@ -34,7 +34,7 @@ If a product cannot provide a stable or per-call identity, the adapter should re
 
 After the host supplies a native ID, observe the session in the background. Resume delivery for an existing member even when automatic joining is off. Follow the [membership protocol](protocol.md#membership-and-automatic-joining) for a new session. Only the user can reverse an explicit exit. Joining updates the local directory without publishing a LAN card or submitting a prompt.
 
-The per-product switch lives in `integrations.json` in the router data directory. Only version 1 with a literal `true` at `products.<product>.autoJoin` enables it. Missing, unreadable, malformed or unknown-version settings disable automatic joining. Adapters leave `changes` to the installer.
+The per-product switch lives in `integrations.json` in the router data directory. Version 1 enables automatic joining with a literal `true` at `products.<product>.autoJoin`. Unlisted products, unreadable files, malformed JSON and unknown versions disable it. If the file is absent, only the standalone Qoder launcher defaults to automatic joining. Adapters leave `changes` to the installer.
 
 Resolve `SESSWIRE_URL` and `SESSWIRE_NAMESPACE` independently. When either is missing, read `router.json` from the data directory. The installer supplies a usable integer port and a nonblank namespace of up to 128 characters, for example `{"port":43129,"namespace":"local"}`. Use these defaults only when the file is absent. An invalid or unreadable file produces `router-config-invalid`. Leave the host and tools running without contacting a router. Use HTTP on `127.0.0.1` only, with `SESSWIRE_TOKEN` or the existing `router.token`. Never create credentials or forward them on a redirect.
 
@@ -110,6 +110,12 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.
+
+### Qoder launcher
+
+When automatic joining is disabled, the launcher exits before starting the SDK or sending READY. Run `npm run qoder:session -- --join` or pass `--join` to the installed command for an explicit join at startup. This leaves the installation settings unchanged. Without the flag, a recorded exit or unsupported automatic request ends the launcher with an explanation. It never retries an automatic request as an ordinary join.
+
+The SDK's `ready` promise can resolve while the router is offline. The launcher waits for `firstBinding` to report the first successful observation, including after a retry, before reporting membership. Closing the session before that observation resolves `firstBinding` to `null`.
 
 ## Adding a new adapter
 

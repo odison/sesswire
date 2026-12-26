@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
@@ -80,36 +81,118 @@ async function waitFor(check, message) {
   assert.fail(message)
 }
 
-test('Qoder launcher defers to adapter settings and never reports an unjoined or unavailable session as joined', t => {
+// Run the real launcher and adapter in a child. Only the Qoder SDK and HTTP
+// transport are replaced, so neither a login nor a model call is possible.
+function launcherFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'sesswire-launcher-'))
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  const launcher = readFileSync(new URL('../../tools/sessions/qoder-sdk.js', import.meta.url), 'utf8')
-  const stub = `function createQoderSdkSession(options) {
-    if (options.autoJoin === true) throw new Error('launcher bypassed install settings')
-    let submits = 0
-    return {
-      submit() { submits++ },
-      ready: Promise.resolve(JSON.parse(process.argv[2])),
-      async run() { if (submits !== 1) throw new Error('expected only the SDK startup prompt') },
-      async close() {}
+  const root = join(dir, 'Sesswire')
+  mkdirSync(root)
+  const mock = join(dir, 'mock.mjs')
+  writeFileSync(mock, `
+    import { registerHooks } from 'node:module'
+    registerHooks({ resolve(specifier, context, next) {
+      if (specifier === '@qoder-ai/qoder-agent-sdk') return { shortCircuit: true, url: import.meta.url }
+      return next(specifier, context)
+    } })
+    export const qodercliAuth = () => ({})
+    export const tool = () => ({})
+    export const createSdkMcpServer = config => config
+    const done = Promise.withResolvers()
+    export function query({ prompt }) {
+      const timer = setTimeout(() => { console.log('unexpected timeout'); done.resolve() }, 2500)
+      return {
+        async *[Symbol.asyncIterator]() {
+          const input = await prompt.next()
+          console.log(input.value.message.content[0].text)
+          yield { type: 'system', subtype: 'init', session_id: 'sdk-test' }
+          await done.promise
+        },
+        async close() { clearTimeout(timer); done.resolve() }
+      }
     }
-  }`
-  const path = join(dir, 'launch.mjs')
-  const source = launcher.replace("import { createQoderSdkSession } from '../../src/adapters/qoder-sdk.js'", stub)
-  assert.notEqual(source, launcher)
-  writeFileSync(path, source)
-  for (const [identity, message] of [
-    [{ online: false }, /retry/i],
-    [{ online: true, joined: false, left: true, shortcode: '@ABCDE' }, /left/i],
-    [{ online: true, joined: false, shortcode: '@ABCDE' }, /not joined/i],
-    [{ online: true, joined: true, shortcode: '@ABCDE' }, /joined as @ABCDE/]
-  ]) {
-    const result = spawnSync(process.execPath, [path, JSON.stringify({ nativeId: 'test', ...identity })], {
-      encoding: 'utf8', env: { LOCALAPPDATA: dir }, windowsHide: true, timeout: 5000
+    const mode = process.env.TEST_MODE
+    let unavailable = mode.includes('offline')
+    const session = { online: true, joined: false, left: mode.includes('left'), shortcode: '@ABCDE', bindingId: 'binding', generation: 1 }
+    globalThis.fetch = async (url, init) => {
+      const payload = JSON.parse(init.body)
+      if (unavailable) { unavailable = false; throw new Error('router stopped') }
+      if (url.endsWith('/join')) {
+        console.log('join ' + (Object.hasOwn(payload, 'automatic') ? String(payload.automatic) : 'explicit'))
+        if (mode.includes('old') && 'automatic' in payload) return Response.json({ error: 'invalid-fields' }, { status: 400 })
+        session.joined = true
+        session.left = false
+      }
+      if (url.endsWith('/claim')) {
+        setTimeout(done.resolve, 10)
+        return Response.json({ message: null })
+      }
+      if (url.endsWith('/offline')) console.log('binding released')
+      return Response.json({ session })
+    }
+  `)
+  const launcher = fileURLToPath(new URL('../../tools/sessions/qoder-sdk.js', import.meta.url))
+  return (settings, mode = '', args = []) => {
+    if (settings !== undefined) writeFileSync(join(root, 'integrations.json'), settings)
+    else rmSync(join(root, 'integrations.json'), { force: true })
+    if (mode === 'bad-router') writeFileSync(join(root, 'router.json'), '{')
+    return spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, launcher, ...args], {
+      encoding: 'utf8', env: { LOCALAPPDATA: dir, SESSWIRE_TOKEN: token, TEST_MODE: mode }, windowsHide: true, timeout: 5000
     })
+  }
+}
+
+const qoderSettings = autoJoin => JSON.stringify({ version: 1, products: { qoder: { autoJoin } }, changes: [] })
+
+test('Qoder launcher keeps guarded activation for missing and enabled settings, including after an outage', t => {
+  const launch = launcherFixture(t)
+  for (const [settings, mode] of [[undefined, ''], [qoderSettings(true), 'offline']]) {
+    const result = launch(settings, mode)
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stderr, message)
-    if (!identity.joined) assert.doesNotMatch(result.stderr, /joined as/)
+    assert.match(result.stderr, /joined as @ABCDE/)
+    if (mode) assert.match(result.stderr, /retry/i)
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+      'Sesswire session startup. Respond with READY and wait for messages. Do not use tools.', 'join true', 'binding released'
+    ])
+  }
+})
+
+test('Qoder launcher exits before SDK startup on disabled or broken settings without --join', t => {
+  const launch = launcherFixture(t)
+  for (const data of ['{', 'null', qoderSettings(false), qoderSettings('true'), qoderSettings(true).replace('qoder', 'codex'), qoderSettings(true).replace('1', '2')]) {
+    const result = launch(data)
+    assert.match(result.stderr, /--join/)
+    assert.equal(result.stdout, '')
+    assert.equal(result.status, 1)
+  }
+  const bad = launch(undefined, 'bad-router')
+  assert.match(bad.stderr, /router-config-invalid/)
+  assert.doesNotMatch(bad.stderr, /retry/i)
+  assert.equal(bad.stdout, '')
+  assert.equal(bad.status, 1)
+})
+
+test('Qoder launcher explains a prior exit or old router, releases the binding and never falls back', t => {
+  const launch = launcherFixture(t)
+  for (const [mode, reason] of [['left', /left.*--join/], ['offline-old', /router-upgrade-required/]]) {
+    const result = launch(undefined, mode)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, reason)
+    assert.doesNotMatch(result.stderr, /joined as/)
+    assert.match(result.stdout, /binding released/)
+    assert.doesNotMatch(result.stdout, /unexpected timeout|join explicit/)
+    assert.equal((result.stdout.match(/join true/g) ?? []).length, mode === 'left' ? 0 : 1)
+  }
+})
+
+test('Qoder --join requests one explicit join even when automatic joining is disabled or the session left', t => {
+  const launch = launcherFixture(t)
+  for (const [settings, mode] of [[qoderSettings(false), 'left'], [undefined, 'offline-left'], [qoderSettings(true), 'old']]) {
+    const result = launch(settings, mode, ['--join'])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /joined as @ABCDE/)
+    assert.deepEqual(result.stdout.match(/join \w+/g), ['join explicit'])
+    assert.doesNotMatch(result.stdout, /unexpected timeout/)
   }
 })
 
@@ -135,7 +218,7 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
     const call = async name => JSON.parse((await harness.toolDefinitions.get('sesswire_' + name).handler({})).content[0].text)
     const ready = await session.ready
     assert.deepEqual(harness.received, [])
-    return { ready, close, call }
+    return { ready, close, call, join: session.join }
   }
   const a = await start('original')
   assert.equal(a.ready.joined, true)
@@ -148,10 +231,32 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
   assert.equal(b.ready.joined, false)
   assert.equal((await b.call('identity')).left, true)
   assert.deepEqual(requests.map(r => r.automatic), [true])
-  assert.equal((await b.call('join')).joined, true)
+  assert.equal((await b.join()).joined, true)
   assert.deepEqual(requests.map(r => r.automatic), [true, undefined])
   const c = await start('other', false)
   assert.equal(c.ready.joined, false)
+})
+
+test('Qoder SDK stays available on invalid router settings and closes a pending first binding', async t => {
+  const f = await fixture(t)
+  const root = join(f.dir, 'Sesswire')
+  mkdirSync(root)
+  writeFileSync(join(root, 'router.json'), 'null')
+  const harness = createSdkHarness('invalid-config')
+  const fetchImpl = t.mock.fn()
+  const onWarning = t.mock.fn()
+  const session = createQoderSdkSession({ env: { LOCALAPPDATA: f.dir, SESSWIRE_TOKEN: token }, sdk: harness.sdk, onWarning, fetchImpl })
+  const completion = session.run()
+  t.after(() => session.close())
+  assert.equal((await session.ready).online, false)
+  const failure = await harness.toolDefinitions.get('sesswire_identity').handler({})
+  assert.equal(failure.isError, true)
+  assert.match(failure.content[0].text, /router-config-invalid/)
+  assert.equal(onWarning.mock.callCount(), 1)
+  assert.equal(fetchImpl.mock.callCount(), 0)
+  await session.close()
+  await completion
+  assert.equal(await session.firstBinding, null)
 })
 
 test('Qoder stays open during an initial outage and automatically receives after recovery', async t => {
@@ -174,6 +279,7 @@ test('Qoder stays open during an initial outage and automatically receives after
   down = false
   const current = () => f.store.getSessionByNative('qoder', 'qoder-test-profile', 'initial-outage')
   await waitFor(() => current()?.joined, 'failed to recover')
+  assert.equal((await session.firstBinding).shortcode, current().shortcode)
   assert.equal(harness.received.length, 0)
   const peer = f.router.observe({ product: 'claude', namespace: 'local', nativeId: 'peer', runtimeId: 'peer' })
   f.router.join(peer.address)
