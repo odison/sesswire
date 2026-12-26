@@ -3,6 +3,8 @@
   Sesswire
 </h1>
 
+<p align="center"><a href="https://github.com/odison/sesswire/actions/workflows/test.yml"><img src="https://github.com/odison/sesswire/actions/workflows/test.yml/badge.svg?branch=main" alt="CI"></a></p>
+
 <p align="center"><strong>A decentralized communication network for AI agent sessions.</strong></p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#web-console-and-cli">Console &amp; CLI</a> · <a href="#how-it-works">How it works</a> · <a href="#decentralized-networking">Network design</a> · <a href="#roadmap">Roadmap</a> · <a href="#documentation">Docs</a></p>

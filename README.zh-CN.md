@@ -3,6 +3,8 @@
   Sesswire
 </h1>
 
+<p align="center"><a href="https://github.com/odison/sesswire/actions/workflows/test.yml"><img src="https://github.com/odison/sesswire/actions/workflows/test.yml/badge.svg?branch=main" alt="CI"></a></p>
+
 <p align="center"><strong>为 AI Agent 会话构建的去中心化通信网络。</strong></p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">快速开始</a> · <a href="#web-控制台与命令行">控制台与命令行</a> · <a href="#工作原理">工作原理</a> · <a href="#去中心化组网">网络设计</a> · <a href="#路线图">路线图</a> · <a href="#文档导航">文档</a></p>
