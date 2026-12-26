@@ -1,0 +1,94 @@
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { addKey, readJson } from './json.js'
+
+const market = 'sesswire-local'
+const plugin = 'sesswire@' + market
+export const known = 'plugins/known_marketplaces.json'
+export const installed = 'plugins/installed_plugins.json'
+
+export async function isolated(run) {
+  const home = await mkdtemp(join(tmpdir(), 'sesswire-product-'))
+  try { return await run(home) }
+  finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}
+
+// The CLI may print the complete configuration, including unrelated secrets.
+// Give it a private profile and never forward diagnostics, stdout or stderr.
+export function runProduct(command, args, home) {
+  const env = { HOME: home, USERPROFILE: home, LOCALAPPDATA: home, APPDATA: home,
+    CODEX_HOME: home, COPILOT_HOME: home, CLAUDE_CONFIG_DIR: home, XDG_CONFIG_HOME: home,
+    XDG_CACHE_HOME: home, XDG_DATA_HOME: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    DISABLE_AUTOUPDATER: '1', TMP: home, TEMP: home, TMPDIR: home }
+  for (const key of ['PATH', 'PATHEXT', 'SystemRoot', 'ComSpec', 'WINDIR', 'LANG']) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  try {
+    return execFileSync(command, args, { env, cwd: home, encoding: 'utf8', windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000, maxBuffer: 8 * 1024 * 1024 })
+  } catch { throw new Error('Could not run the ' + command + ' CLI in an isolated profile.') }
+}
+
+function edit(file, keys, value, options) {
+  const { text, change } = addKey(file.text, keys, value, options)
+  file.text = text
+  file.edits.push(change)
+}
+
+export async function addPlugin({ product, files, directory, current, run, experimental }) {
+  const settings = files['settings.json']
+  const original = readJson(settings.text)
+  const enable = product === 'copilot' && original.experimental !== true
+  if (enable && !experimental) throw new Error('Copilot requires consent to enable experiments. Use --accept-experimental to opt in.')
+  for (const key of Object.keys(original.enabledPlugins ?? {})) {
+    if (key.split('@')[0] === 'sesswire') throw new Error(product + ' already has a Sesswire plugin')
+  }
+  await isolated(async home => {
+    if (enable) await run(product, ['config', 'experimental', 'on'], home)
+    await run(product, ['plugin', 'marketplace', 'add', current], home)
+    await run(product, ['plugin', 'install', plugin], home)
+    const read = async name => readJson(await readFile(join(home, name), 'utf8'))
+    const result = await read('settings.json')
+    const source = result.extraKnownMarketplaces?.[market]?.source
+    if (source?.source !== 'directory' || source.path !== current || result.enabledPlugins?.[plugin] !== true ||
+        (enable && result.experimental !== true)) throw new Error('Unexpected local marketplace configuration')
+    edit(settings, ['extraKnownMarketplaces', market], { source: { source: 'directory', path: current } })
+    edit(settings, ['enabledPlugins', plugin], true)
+    if (enable) edit(settings, ['experimental'], true, { replace: true })
+    if (product === 'claude') {
+      const location = (await read(known))[market]
+      const registry = await read(installed)
+      const entry = registry.plugins?.[plugin]?.[0]
+      if (location?.installLocation !== current || registry.version !== 2 || entry?.scope !== 'user' ||
+          !/^[\w.+-]+$/.test(entry.version)) throw new Error('Unexpected Claude plugin registry')
+      const originalRegistry = readJson(files[installed].text)
+      if (originalRegistry.version === undefined) edit(files[installed], ['version'], registry.version)
+      else if (originalRegistry.version !== registry.version) throw new Error('Unsupported Claude plugin registry version')
+      edit(files[known], [market], { source: { source: 'directory', path: current }, installLocation: current, lastUpdated: location.lastUpdated })
+      edit(files[installed], ['plugins', plugin], [{ scope: 'user', version: entry.version, installedAt: entry.installedAt,
+        lastUpdated: entry.lastUpdated, installPath: join(directory, 'plugins', 'cache', market, 'sesswire', entry.version) }])
+    }
+  })
+}
+
+export async function validatePlugin({ product, files, current, run, removing }) {
+  await isolated(async home => {
+    for (const [name, file] of Object.entries(files)) {
+      const path = join(home, name)
+      if (file.text === undefined) continue
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, file.text, { mode: 0o600 })
+    }
+    try {
+      const list = JSON.parse(await run(product, ['plugin', 'list', '--json'], home))
+      const item = list.find(item => product === 'claude' ? item.id === plugin : item.name === 'sesswire' && item.marketplace === market)
+      if (removing && !item?.enabled) return
+      if (!removing && item?.enabled && (product === 'claude'
+        ? item.readFromFolder === join(current, 'src', 'adapters', 'claude-code')
+        : item.source === 'live' && item.rootPath === join(current, 'src', 'adapters', 'copilot'))) return
+    } catch { /* Malformed CLI diagnostics are not safe to display. */ }
+    throw new Error('The ' + product + ' CLI could not validate the local Sesswire plugin.')
+  })
+}

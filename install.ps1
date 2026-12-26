@@ -3,7 +3,12 @@ param(
   [string]$Namespace,
   [switch]$Startup,
   [switch]$AllowDirty,
-  [switch]$Rollback
+  [switch]$Rollback,
+  [string[]]$Products,
+  [string[]]$NoAutoJoin,
+  [switch]$AcceptExperimental,
+  [switch]$NonInteractive,
+  [string]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Get-Command node.exe -ErrorAction SilentlyContinue) -or -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {

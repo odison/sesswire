@@ -1,0 +1,13 @@
+{
+  "name": "sesswire-local",
+  "owner": {
+    "name": "Sesswire"
+  },
+  "plugins": [
+    {
+      "name": "sesswire",
+      "source": "./src/adapters/copilot",
+      "description": "Local Sesswire session routing"
+    }
+  ]
+}
