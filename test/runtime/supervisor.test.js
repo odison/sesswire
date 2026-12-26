@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
 import { createCodexMcp } from '../../src/adapters/codex-mcp.js'
 import { register } from '../../src/adapters/claude-code/hooks/register.js'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer, request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -217,6 +217,46 @@ test('Windows background startup waits for its own router, reuses it and stops i
   cleanup.pop()
   await assert.rejects(stat(pidPath), { code: 'ENOENT' })
   await assert.rejects(health(), { code: 'ECONNREFUSED' })
+})
+
+test('Windows stop retains the PID on timeout and can stop a supervisor between router starts', { skip: process.platform !== 'win32' }, async t => {
+  const { local, env, cleanup } = await fixture(t)
+  // Hold a real process in the childless state without racing the supervisor's restart timer.
+  const runtime = join(local, 'src', 'runtime')
+  const scripts = join(local, 'scripts')
+  const pidPath = join(local, 'Sesswire', 'supervisor.pid')
+  await mkdir(runtime, { recursive: true })
+  await mkdir(scripts)
+  await mkdir(join(local, 'Sesswire'))
+  await copyFile(new URL('../../scripts/stop.ps1', import.meta.url), join(scripts, 'stop.ps1'))
+  const script = join(runtime, 'supervisor.js')
+  await writeFile(script, 'process.send("ready"); process.on("disconnect", () => process.exit())')
+  const owner = spawn(process.execPath, [script], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  const exited = once(owner, 'exit')
+  cleanup.push(async () => { if (owner.connected) owner.disconnect(); await exited })
+  assert.deepEqual(await deadline(once(owner, 'message').then(([message]) => message)), 'ready')
+  await writeFile(pidPath, String(owner.pid))
+
+  // Make taskkill report success before the process exits. Only the test shell sees this function.
+  const run = async command => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+      cwd: local, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 25000
+    })
+    let output = ''
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk })
+    const [code] = await once(child, 'close')
+    return { code, output }
+  }
+  const stop = '& ./scripts/stop.ps1; exit $LASTEXITCODE'
+  const timedOut = await run('function taskkill.exe { $global:LASTEXITCODE = 0 }; ' + stop)
+  assert.equal(timedOut.code, 1, timedOut.output)
+  assert.match(timedOut.output, /timed out/i)
+  assert.equal(await readFile(pidPath, 'utf8'), String(owner.pid))
+  assert.equal(owner.exitCode, null)
+  const stopped = await run(stop)
+  assert.equal(stopped.code, 0, stopped.output)
+  assert.ok(Array.isArray(await deadline(exited)), 'supervisor still running after stop')
+  await assert.rejects(stat(pidPath), { code: 'ENOENT' })
 })
 
 test('supervisor rejects ephemeral and unusable HTTP ports before initializing local state', async t => {

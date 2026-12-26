@@ -79,7 +79,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 ## 本机自动恢复
 
-安装脚本启动的后台服务已使用守护进程。`npm run stop` 停止它和路由子进程，`npm run start:background` 重新启动。日志在 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。移动或升级仓库前，先在旧目录停止服务；在新目录按原端口和命名空间重跑安装，原来启用了自启时带上 `-Startup`，并更新适配器绝对路径。详见[安装指南](../getting-started/install.md)。
+安装脚本启动的后台服务已使用守护进程。`npm run stop` 发出终止请求后，最多等待 10 秒，确认守护进程和已识别的路由子进程退出后才删除 `supervisor.pid`。超时会保留该文件并返回非零退出码。停止成功后可用 `npm run start:background` 重新启动。日志在 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。移动或升级仓库前，先在旧目录停止服务。在新目录按原端口和命名空间重跑安装，原来启用了自启时带上 `-Startup`，并更新适配器绝对路径。详见[安装指南](../getting-started/install.md)。
 
 需要在前台观察恢复过程时，先停止后台服务或在原窗口按 Ctrl+C 结束前台进程。默认端口为 `43129`。如需临时改用 `43130`，在启动服务、查询和接入产品的各终端都先运行：
 

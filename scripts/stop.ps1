@@ -8,26 +8,66 @@ if ($supervisorPid -le 0) {
   Write-Host 'Sesswire supervisor is not running.'
   exit 0
 }
-try {
-  $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-  $supervisorScript = Join-Path $repo 'src\runtime\supervisor.js'
-  try { $process = Get-CimInstance Win32_Process -Filter "ProcessId=$supervisorPid" -ErrorAction Stop }
-  catch {
-    Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue
-    Write-Host 'Sesswire supervisor is not running.'
-    exit 0
+function Open-SesswireProcess($info, $scriptPath) {
+  if (-not $info) { return }
+  # Match the complete script argument, including paths with spaces.
+  $pattern = '^\s*(?:"[^"]+"|\S+)\s+(?:"{0}"|{0})\s*$' -f [regex]::Escape($scriptPath)
+  if ($info.Name -ne 'node.exe' -or -not $info.CommandLine -or $info.CommandLine -notmatch $pattern) {
+    throw 'Unexpected Sesswire process command line. Refusing to stop the process tree.'
   }
-  if ($process.Name -ne 'node.exe' -or -not $process.CommandLine -or $process.CommandLine.IndexOf($supervisorScript, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { Write-Host 'The saved Sesswire PID is no longer the Sesswire supervisor.'; exit 1 }
-  # Stop the supervisor and its owned router child together. Windows does not
-  # reliably deliver a catchable SIGTERM through Stop-Process, so taskkill /T
-  # is used only after the command line has been verified above.
-  & taskkill.exe /PID $supervisorPid /T /F | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'taskkill failed' }
-  Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue
-  Write-Host 'Sesswire supervisor stopped.'
-} catch [System.Management.Automation.ActionPreferenceStopException] {
-  Write-Host 'Sesswire supervisor is not running.'
+  try { $owned = [System.Diagnostics.Process]::GetProcessById($info.ProcessId) }
+  catch [System.ArgumentException] { return } # Already exited during discovery.
+  try {
+    # Pin the process before checking for PID reuse. CIM timestamps have microsecond precision.
+    $null = $owned.Handle
+    if ([Math]::Abs($owned.StartTime.Ticks - $info.CreationDate.Ticks) -ge 10) {
+      throw 'Sesswire process identity changed. Refusing to stop the process tree.'
+    }
+    return $owned
+  } catch {
+    $owned.Dispose()
+    if (-not (Get-CimInstance Win32_Process -Filter "ProcessId=$($info.ProcessId)")) { return }
+    throw
+  }
+}
+
+$processes = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+try {
+  $repo = Split-Path -Parent $PSScriptRoot
+  $info = Get-CimInstance Win32_Process -Filter "ProcessId=$supervisorPid"
+  $supervisor = Open-SesswireProcess $info (Join-Path $repo 'src\runtime\supervisor.js')
+  if ($supervisor) {
+    $processes.Add($supervisor)
+    # There may be no router during restart backoff.
+    foreach ($child in (Get-CimInstance Win32_Process -Filter "ParentProcessId=$supervisorPid")) {
+      # Windows can attach a console host to a hidden supervisor.
+      if ($child.ExecutablePath -eq (Join-Path ([Environment]::SystemDirectory) 'conhost.exe')) { continue }
+      $router = Open-SesswireProcess $child (Join-Path $repo 'src\runtime\main.js')
+      if ($router) { $processes.Add($router) }
+    }
+    $killCode = 0
+    if (-not $supervisor.WaitForExit(0)) {
+      & taskkill.exe /PID $supervisorPid /T /F | Out-Null
+      # A child can exit during taskkill. The handles determine whether shutdown completed.
+      $killCode = $LASTEXITCODE
+    }
+    # taskkill can return while the router still owns its port and SQLite locks.
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($owned in $processes) {
+      $remaining = [Math]::Max(0L, 10000L - $timer.ElapsedMilliseconds)
+      if (-not $owned.WaitForExit([int]$remaining)) {
+        throw "Timed out waiting for Sesswire process $($owned.Id) to exit (taskkill code $killCode). Kept supervisor.pid."
+      }
+    }
+  }
+  if ((Test-Path -LiteralPath $pidPath) -and (Get-Content -LiteralPath $pidPath -Raw).Trim() -eq [string]$supervisorPid) {
+    Remove-Item -LiteralPath $pidPath -Force
+  }
+  if ($supervisor) { Write-Host 'Sesswire supervisor stopped.' }
+  else { Write-Host 'Sesswire supervisor is not running.' }
 } catch {
-  Write-Host 'Sesswire supervisor could not be stopped cleanly. Check the Sesswire processes and supervisor.log.'
+  [Console]::Error.WriteLine("Sesswire supervisor could not be stopped cleanly. $($_.Exception.Message)")
   exit 1
+} finally {
+  foreach ($owned in $processes) { $owned.Dispose() }
 }
