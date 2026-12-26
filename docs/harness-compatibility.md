@@ -19,7 +19,7 @@ Status in this document is current as of December 26, 2026.
 | --- | --- | --- | --- |
 | Codex CLI | MCP adapter plus native queue handoff | Supported | `accepted` proves queue handoff, not model completion. |
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
-| GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI queued the message. Model processing requires separate evidence. |
+| GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | OpenCode CLI | TUI and server plugins | Experimental | Explicit join. Shared tabs affect background availability. Installer integration is pending. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
@@ -60,7 +60,7 @@ On December 26, 2026, a Windows integration run used Codex CLI 0.177.4 and GitHu
 
 The following checks passed on Windows with CLI 1.0.129, a temporary profile, an isolated router and scripted local model responses. They do not exercise a hosted model.
 
-- `node tools/probes/native/copilot-smoke.mjs` verifies a busy session queues one PING and returns a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply.
+- `node tools/probes/native/copilot-smoke.mjs` sends a PING during the final model request of a task and checks for a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply. Finally it sends two messages in the middle of a task and checks that the next model request contains each one once, in order.
 - `node tools/probes/native/copilot-idle.mjs` uses Python with `pywinpty` and the English CLI prompts. It checks that an idle session processes an unsolicited PING, replies once and goes offline within two seconds of `/exit` while retaining membership.
 
 The extension uses a dedicated loopback connection to `/v1/session/watch`. If the host stops the extension before it can send an offline request, the router releases the matching binding when the connection closes. If the watch is unavailable, the default lease can take up to 30 seconds to expire. See the [Windows guide](getting-started/install.md#copilot) for launch permissions.
