@@ -85,10 +85,23 @@ test('opening the local router root redirects to the console without issuing cre
   assert.match(page.headers.get('set-cookie'), /^sesswire_console=[^;]+; HttpOnly;/)
 })
 
+test('the console root checks both Host and Origin before redirecting', async t => {
+  const { endpoint } = await fixture(t)
+  const wrongHost = 'localhost:' + new URL(endpoint).port
+  for (const headers of [{ host: wrongHost }, { origin: 'https://example.invalid' }]) {
+    const res = await new Promise((resolve, reject) => {
+      request(endpoint, { headers }, resolve).on('error', reject).end()
+    })
+    res.resume()
+    assert.equal(res.statusCode, 403)
+    assert.equal(res.headers.location, undefined)
+    assert.equal(res.headers['set-cookie'], undefined)
+  }
+})
+
 test('the console shortcut only handles an exact local GET and leaves API authentication intact', async t => {
   const { endpoint } = await fixture(t)
   const getStatus = async (path, options = {}) => (await fetch(endpoint + path, { ...options, redirect: 'manual' })).status
-  assert.equal(await getStatus('/', { headers: { origin: 'https://example.invalid' } }), 403)
   assert.equal(await getStatus('/', { method: 'POST' }), 401)
   assert.equal(await getStatus('/?extra=1'), 401)
   assert.equal(await getStatus('/v1/observe'), 401)
