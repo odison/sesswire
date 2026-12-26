@@ -7,7 +7,8 @@ import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
 import { offline, previousRelease, recoverDatabase, upgrade } from './upgrade.js'
 import { readOptional } from './files.js'
-import { routerSettings } from './router-settings.js'
+import { checkRouterEnvironment, readUserEnvironment, routerSettings } from './router-settings.js'
+import { removeStartup } from './startup.js'
 import { prepareVersion, prune, withInstallation } from './releases.js'
 
 const source = join(import.meta.dirname, '..', '..')
@@ -21,7 +22,21 @@ function windowsScript(directory, script, port, ...args) {
   } catch { throw new Error('Failed to run ' + script + '.ps1') }
 }
 
-export async function install(args) {
+async function targetSettings(root, values, state, readUser) {
+  const { SESSWIRE_URL, SESSWIRE_PORT, SESSWIRE_NAMESPACE } = process.env
+  const env = { SESSWIRE_URL, SESSWIRE_PORT, SESSWIRE_NAMESPACE }
+  if (values.port !== undefined) { delete env.SESSWIRE_URL; env.SESSWIRE_PORT = values.port }
+  if (values.namespace !== undefined) env.SESSWIRE_NAMESPACE = values.namespace
+  const settings = await routerSettings(root, env)
+  if (values.rollback) {
+    settings.port = state.previousPort ?? settings.port
+    settings.namespace = state.previousNamespace ?? settings.namespace
+  }
+  if (values.uninstall === undefined) checkRouterEnvironment(settings, process.env, readUser)
+  return settings
+}
+
+export async function install(args, { readUser = readUserEnvironment, startupDirectory } = {}) {
   const { values } = parseArgs({ args, options: {
     port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' },
     products: { type: 'string' }, 'no-auto-join': { type: 'string' }, uninstall: { type: 'string' },
@@ -31,6 +46,12 @@ export async function install(args) {
   } })
   if (!windows && values.startup) throw new Error('--startup is Windows only')
   const { root } = localPaths()
+  // Reject stale overrides even before creating the installation directories or lock.
+  // Recovery under the lock may restore a different router.json, so resolve again there.
+  const prior = values.rollback ? await readOptional(join(root, 'app', 'release.json')) : undefined
+  let user
+  const userSettings = () => user ??= readUser()
+  await targetSettings(root, values, JSON.parse(prior ?? '{}'), userSettings)
   const service = windows ? (action, port, identity) => {
     const options = action === 'start' ? ['-Wait', ...(identity?.record ? ['-RecordCandidate'] : [])]
       : identity ? ['-ExpectedPid', String(identity.pid), '-ExpectedStarted', identity.started, '-ExpectedDirectory', identity.directory] : []
@@ -41,13 +62,9 @@ export async function install(args) {
     }
   } : undefined
   await withInstallation(root, async (paths, state) => {
-    const env = { ...process.env }
-    const existing = await routerSettings(root, env)
-    if (values.port !== undefined) { delete env.SESSWIRE_URL; env.SESSWIRE_PORT = values.port }
-    if (values.namespace !== undefined) env.SESSWIRE_NAMESPACE = values.namespace
-    const settings = await routerSettings(root, env)
-    const port = values.rollback && state.previousPort ? state.previousPort : settings.port
-    const namespace = values.rollback && state.previousNamespace ? state.previousNamespace : settings.namespace
+    const settings = await targetSettings(root, values, state, userSettings)
+    const { port, namespace } = settings
+    const existing = await routerSettings(root)
     const record = await integrations(root)
     const terminal = process.stdin.isTTY && process.stdout.isTTY && !values['non-interactive']
       ? createInterface({ input: process.stdin, output: process.stdout }) : undefined
@@ -64,6 +81,7 @@ export async function install(args) {
         await offline(root, () => {})
       }
       await apply()
+      if (selection.all) removeStartup(root, { startupDirectory })
       console.log('Removed selected integrations. Program and data retained.')
       return
     }
@@ -73,7 +91,7 @@ export async function install(args) {
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
     const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous,
       previousSettings: configured ? existing : settings, migration })
-    if (values.startup) windowsScript(paths.current, 'startup', port)
+    if (values.startup) windowsScript(paths.current, 'startup', port, ...(startupDirectory ? ['-StartupDirectory', startupDirectory] : []))
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
     if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')

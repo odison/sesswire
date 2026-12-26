@@ -1,20 +1,23 @@
 import { accessSync, constants, statSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { delimiter, resolve } from 'node:path'
 
 const products = ['codex', 'claude', 'copilot', 'qoder']
 const qoderNotice = 'Starting a Qoder SDK session may use one model call.'
 
-function detectedProducts() {
+export function productCommand(product) {
   const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
-  return products.filter(product => folders.some(folder => extensions.some(ext => {
-    const file = join(folder.replace(/^"(.*)"$/, '$1'), (product === 'qoder' ? 'qodercli' : product) + ext)
-    try {
-      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false
-      accessSync(file, constants.X_OK)
-      return true
-    } catch { return false }
-  })))
+  const command = product === 'qoder' ? 'qodercli' : product
+  for (const folder of folders) {
+    for (const ext of extensions) {
+      const file = resolve(folder.replace(/^"(.*)"$/, '$1'), command + ext)
+      try {
+        if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+        accessSync(file, constants.X_OK)
+        return file
+      } catch { /* Check the next candidate. */ }
+    }
+  }
 }
 
 function list(value, option) {
@@ -52,7 +55,7 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
 
   const interactive = !explicit && !values['non-interactive'] && !!ask
   const disabled = values['no-auto-join'] === undefined ? [] : list(values['no-auto-join'], 'no-auto-join')
-  const selected = interactive ? detected ?? detectedProducts()
+  const selected = interactive ? detected ?? products.filter(productCommand)
     : values.products === undefined ? disabled : list(values.products, 'products')
   if (disabled.some(name => !selected.includes(name))) throw new Error('--no-auto-join must be a subset of --products.')
   if (accept && !selected.includes('copilot')) throw new Error('--accept-experimental requires Copilot.')

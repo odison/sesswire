@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { addKey, readJson } from './json.js'
+import { productCommand } from './selection.js'
 
 const market = 'sesswire-local'
 const plugin = 'sesswire@' + market
@@ -26,8 +27,22 @@ export function runProduct(command, args, home) {
     if (process.env[key]) env[key] = process.env[key]
   }
   try {
-    return execFileSync(command, args, { env, cwd: home, encoding: 'utf8', windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000, maxBuffer: 8 * 1024 * 1024 })
+    const file = productCommand(command)
+    if (!file) throw new Error('CLI not found')
+    const options = { env, cwd: home, encoding: 'utf8', windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000, maxBuffer: 8 * 1024 * 1024 }
+    if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return execFileSync(file, args, options)
+
+    // Expand each quoted argument exactly once, so literal %VAR%, ! and & in
+    // paths survive cmd.exe. Neither filenames nor our CLI flags need quotes inside.
+    const line = [file, ...args].map((value, i) => {
+      if (/["\r\n\0]/.test(value)) throw new Error('Invalid batch argument')
+      const key = 'SESSWIRE_ARG_' + i
+      env[key] = value
+      return '"%' + key + '%"'
+    }).join(' ')
+    return execFileSync(join(env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/v:off', '/s', '/c', '"' + line + '"'],
+      { ...options, windowsVerbatimArguments: true })
   } catch { throw new Error('Could not run the ' + command + ' CLI in an isolated profile.') }
 }
 

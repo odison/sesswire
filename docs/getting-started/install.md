@@ -16,7 +16,7 @@
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
 - `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时启动守护进程。省略该选项不会移除已有快捷方式。
-- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。请清除终端中的过时设置。下文以默认端口 `43129` 和命名空间 `local` 为例。
+- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。安装或回退前会核对当前进程和 Windows 用户级的这三个变量。与目标不一致时，按提示更正或[移除旧变量](#legacy-env)，重开终端和产品后再试。下文以默认端口 `43129` 和命名空间 `local` 为例。
 - PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
 
 安装程序在独立目录运行 `npm ci` 和 `npm test`，通过后才切换版本并启动后台守护进程。它不写用户环境变量，也不把路由器令牌写进产品配置。`%LOCALAPPDATA%\Sesswire` 中各项用途如下。
@@ -25,6 +25,7 @@
 | --- | --- |
 | `app\versions\<版本>-<提交>` | 每个版本各自的程序和依赖，切换仓库分支不影响已安装版本 |
 | `app\current` | 指向当前版本的目录联接，产品配置和启停脚本从这里进入 |
+| `router.json` | 本机端口 `port` 和命名空间 `namespace` |
 | `integrations.json`、`backups\` | 产品选择、自动加入开关、配置改动记录及备份 |
 | `router.sqlite`、`node.id`、`*.token` | 数据库、节点身份及本机凭据，沿用原位置 |
 
@@ -246,6 +247,18 @@ node .\src\cli\index.js scope show project
 | 仅撤销 Codex 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall codex` |
 | 撤销全部接入并停止路由器 | `.\install.ps1 -Uninstall all` |
 
-卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。旧版安装器写过的用户环境变量和登录自启快捷方式也请单独检查。
+卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。全部卸载还会检查当前用户的 `Sesswire.lnk`。只有描述、PowerShell 程序和启动参数都与本次安装的 `app\current\scripts\start.ps1` 匹配时才会删除。旧仓库版或手动修改过的快捷方式会保留并提示，请在 Windows 启动文件夹中自行核对。
 
-默认保留安装程序、数据库、节点身份、短码、历史和本机凭据。卸载 Sesswire 接入不会移除独立安装的产品 CLI。
+卸载命令保留程序和数据，没有删除它们的参数。若只想清除程序，先完成全部卸载并确认相关进程已退出，再手动删除 `%LOCALAPPDATA%\Sesswire\app`。若要连同数据库、节点身份、短码、消息、备份和凭据一起清除，先另存需要的内容，再手动删除整个 `%LOCALAPPDATA%\Sesswire`。这会永久丢失未备份的数据。各产品的 CLI 仍保留。
+
+<a id="legacy-env"></a>
+
+### 清理旧环境变量
+
+旧版可能写过用户级 `SESSWIRE_URL`、`SESSWIRE_NAMESPACE` 和 `SESSWIRE_TOKEN`。新版安装和卸载都不会自动清理。确认这些设置已废弃后，在 Windows 中搜索“编辑帐户的环境变量”，按名称删除对应的用户变量。如曾手动设置 `SESSWIRE_PORT`，也请核对。无需查看或复制令牌值。
+
+关闭并重新打开终端及相关产品，让它们读取新设置。如需在当前 PowerShell 窗口先清除旧值，可运行下面的命令。它只影响当前进程和之后启动的子进程。
+
+```powershell
+Remove-Item -LiteralPath Env:SESSWIRE_URL,Env:SESSWIRE_NAMESPACE,Env:SESSWIRE_PORT,Env:SESSWIRE_TOKEN -ErrorAction SilentlyContinue
+```
