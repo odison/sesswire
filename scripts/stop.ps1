@@ -47,15 +47,21 @@ try {
     }
     # There may be no router during restart backoff.
     foreach ($child in (Get-CimInstance Win32_Process -Filter "ParentProcessId=$supervisorPid")) {
+      # A dead parent's PID can be reused. An older process is an unrelated orphan.
+      if ($child.CreationDate -lt $info.CreationDate) { continue }
       # Windows can attach a console host to a hidden supervisor.
       if ($child.ExecutablePath -eq (Join-Path ([Environment]::SystemDirectory) 'conhost.exe')) { continue }
       $router = Open-SesswireProcess $child (Join-Path $repo 'src\runtime\main.js')
       if ($router) { $processes.Add($router) }
     }
     $killCode = 0
-    if (-not $supervisor.WaitForExit(0)) {
-      & taskkill.exe /PID $supervisorPid /T /F | Out-Null
-      # A child can exit during taskkill. The handles determine whether shutdown completed.
+    # Stop the supervisor first so it cannot restart the router. Do not use /T:
+    # it also follows parent PIDs. The open handles keep these PIDs from being reused.
+    foreach ($owned in $processes) {
+      if ($owned.WaitForExit(0)) { continue }
+      # The router can exit on its own first. Windows PowerShell must not treat that
+      # message as a failure. The handles determine whether shutdown completed.
+      & { $ErrorActionPreference = 'Continue'; & taskkill.exe /PID $owned.Id /F 2>$null | Out-Null }
       $killCode = $LASTEXITCODE
     }
     # taskkill can return while the router still owns its port and SQLite locks.

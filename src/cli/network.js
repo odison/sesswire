@@ -104,7 +104,7 @@ export async function runNetwork(args, { env, stdout, openBrowser }) {
     catch { throw new CliError('Could not open a browser. Check your default browser and run the network open command again.') }
     return stdout.write(json ? safeJson({ opened: true }) + '\n' : 'Opened Sesswire network management.\n')
   }
-  const view = await adminRequest(env, `/v1/admin/network/${action === 'unshare' ? 'share' : action}`, body)
+  const view = await adminRequest(env, `/v1/admin/network/${action === 'unshare' ? 'share' : action}`, body, 60_000)
   if (!UUID.test(view?.nodeId) || !Array.isArray(view.interfaces) || !Array.isArray(view.pending) || !Array.isArray(view.peers)) {
     throw new CliError('Sesswire returned an invalid network status.')
   }

@@ -210,6 +210,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sessw
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sesswire\bin\start.ps1" -Wait
 ```
 
+安装时 `npm ci` 或 `npm test` 失败，已安装的版本保持不变。报错会给出完整输出的位置，即 `%LOCALAPPDATA%\Sesswire\app` 下的 `npm-ci.log` 或 `npm-test.log`。排除原因后重新运行安装命令，成功后日志会自动删除。
+
 日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前先停止后台服务，再进入 `%LOCALAPPDATA%\Sesswire\app\current` 运行 `npm start`，在原窗口按 Ctrl+C 结束。
 
 **升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录时，还必须用 `-PreviousCommit` 指定当时运行的完整提交号。请先核实旧版本来源，安装程序不会根据时间猜测提交。回到要安装的 Git 仓库根目录，保留原端口和命名空间。原来从这个仓库设置过登录自启时，加 `-Startup` 可将匹配的仓库版快捷方式更新到固定入口。

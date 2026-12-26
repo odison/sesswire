@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { closeSync, openSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -80,12 +81,16 @@ function sourceInfo(source, allowDirty) {
   return { commit, dirty, files }
 }
 
-function npm(cwd, args, env) {
+async function npm(cwd, args, env, app) {
   console.log('Running npm ' + args[0] + ' in a separate version directory...')
   const command = windows ? 'cmd.exe' : 'npm'
   const argv = windows ? ['/d', '/c', 'npm', ...args] : args
-  try { execFileSync(command, argv, { cwd, env, windowsHide: true, stdio: 'ignore' }) }
-  catch { throw new Error('Installation failed during npm ' + args[0] + '. Check Node.js, npm and the source checkout.') }
+  const log = join(app, 'npm-' + args[0] + '.log')
+  const output = openSync(log, 'w', 0o600)
+  try { execFileSync(command, argv, { cwd, env, windowsHide: true, stdio: ['ignore', output, output] }) }
+  catch { throw new Error('Installation failed during npm ' + args[0] + '. Check Node.js, npm and the source checkout. Output: ' + log) }
+  finally { closeSync(output) }
+  await rm(log, { force: true })
 }
 
 function buildEnvironment(local) {
@@ -123,7 +128,7 @@ export async function preparePrevious(paths, source, commit, { runNpm = npm } = 
     git('checkout-index', '--all', '--prefix=' + staging.replaceAll('\\', '/') + '/')
     if (JSON.parse(await readOptional(join(staging, 'package.json')) ?? '{}').name !== 'sesswire' ||
         !(await statEntry(join(staging, 'package-lock.json')))?.isFile()) throw new Error('Expected a locked Sesswire checkout')
-    await runNpm(staging, ['ci', '--no-audit', '--no-fund'], buildEnvironment(local))
+    await runNpm(staging, ['ci', '--no-audit', '--no-fund'], buildEnvironment(local), paths.app)
     await atomicWrite(join(staging, '.installed'), id)
     await rename(staging, target)
     return id
@@ -158,8 +163,8 @@ export async function prepareVersion(paths, source, { allowDirty, runNpm = npm }
       await copyFile(input, output)
     }
     const env = buildEnvironment(local)
-    await runNpm(staging, ['ci', '--no-audit', '--no-fund'], env)
-    await runNpm(staging, ['test'], env)
+    await runNpm(staging, ['ci', '--no-audit', '--no-fund'], env, paths.app)
+    await runNpm(staging, ['test'], env, paths.app)
     await atomicWrite(join(staging, '.installed'), id)
     await rename(staging, target)
     return id

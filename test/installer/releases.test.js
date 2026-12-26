@@ -92,6 +92,26 @@ test('dependency, self-check and activation failures preserve the working releas
   await withInstallation(root, async paths => assert.equal(await active(paths), 'one'))
 })
 
+test('a failed self-check keeps its output and names the log', async t => {
+  const { root, source, commit } = await fixture(t)
+  await writeFile(join(source, 'package-lock.json'), JSON.stringify({ name: 'sesswire', version: '0.1.0', lockfileVersion: 3,
+    requires: true, packages: { '': { name: 'sesswire', version: '0.1.0' } } }))
+  const script = async text => {
+    await writeFile(join(source, 'src', 'check.cjs'), text)
+    await writeFile(join(source, 'package.json'), JSON.stringify({ name: 'sesswire', version: '0.1.0', scripts: { test: 'node src/check.cjs' } }))
+    await commit(text)
+  }
+  await withInstallation(root, async paths => {
+    const log = join(paths.app, 'npm-test.log')
+    await script("console.log('failing case'); console.error('its reason'); process.exitCode = 1")
+    await assert.rejects(prepareVersion(paths, source), error => error.message.includes('npm test') && error.message.includes(log))
+    assert.match(await readFile(log, 'utf8'), /failing case[^]*its reason/)
+    await script("console.log('fixed')")
+    await prepareVersion(paths, source)
+    await assert.rejects(readFile(log), { code: 'ENOENT' })
+  })
+})
+
 test('the previous version uses a complete commit, its own source and lockfile, never the working tree', async t => {
   const { root, source, commit, runNpm } = await fixture(t)
   await writeFile(join(source, 'package-lock.json'), 'original lock')
