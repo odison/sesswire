@@ -133,7 +133,9 @@ With automatic joining enabled, only the first displayed ID in a process qualifi
 
 The adapter releases the old display binding on a thread switch or after ten seconds without a read. It stops taking new work and finishes any submission already started. Membership and pending messages survive. A disconnect watch also releases the binding if Codex kills the adapter abruptly. Tool-only sessions that have never appeared on the display have no display timeout.
 
-Before the first turn, the adapter checks whether its direct parent is a managed Codex app server. Pass a custom `CODEX_HOME` through to the MCP server so the queue uses the same home. When the parent check is inconclusive, or Codex runs the server directly as observed with `--no-daemon` and command-line provider overrides, the adapter waits for token usage or a tool call on that thread and a status read. No test message or model request is generated.
+Before the first turn, the adapter can bind only when its direct parent runs `codex app-server ... --managed-daemon`. The asynchronous check caches its result without logging or forwarding the command line. On timeout, access denial, any other error or an unrecognized parent, the adapter waits for token usage or a tool call on that thread and a subsequent status read. It generates no test message or model request. Pass a custom `CODEX_HOME` through to the MCP server so the queue uses the same home.
+
+On Windows, Codex 0.177.4 launched the MCP server directly with `--no-daemon` or the tested command-line provider overrides. Both windows processed deliveries after the first turn. Parent detection and delivery before the first turn have not been verified on macOS.
 
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
