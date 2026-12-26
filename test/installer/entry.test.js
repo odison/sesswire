@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomInt } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { install } from '../../src/installer/index.js'
+import { activate, withInstallation } from '../../src/installer/releases.js'
 
 async function profile(t) {
   const local = await mkdtemp(join(tmpdir(), 'sesswire-entry-'))
@@ -57,3 +59,35 @@ test('only a complete uninstall removes the matching startup shortcut', { skip: 
   await install(['--uninstall', 'all'], options)
   await assert.rejects(readFile(shortcut), { code: 'ENOENT' })
 })
+
+test('Windows installer explains a stop refused for another checkout and leaves its process alone',
+  { skip: process.platform !== 'win32' }, async t => {
+    const { root, options } = await profile(t)
+    await withInstallation(root, async (paths, state) => {
+      const id = '1.0.0-0123456789ab'
+      await mkdir(join(paths.versions, id))
+      await writeFile(join(paths.versions, id, '.installed'), id)
+      await activate(paths, state, id)
+    })
+    const other = join(root, 'private checkout', 'src', 'runtime')
+    await mkdir(other, { recursive: true })
+    const script = join(other, 'supervisor.js')
+    await writeFile(script, 'setInterval(() => {}, 1000)')
+    const child = spawn(process.execPath, [script], { windowsHide: true, stdio: 'ignore' })
+    await once(child, 'spawn')
+    const exited = once(child, 'exit')
+    try {
+      const pid = join(root, 'supervisor.pid')
+      await writeFile(pid, String(child.pid))
+      await assert.rejects(install(['--uninstall', 'all'], options), error => {
+        assert.match(error.message, /stop\.ps1.*refused.*another checkout.*npm run stop.*original checkout.*retry/i)
+        assert.doesNotMatch(error.message, /private checkout/i)
+        return true
+      })
+      assert.equal(child.exitCode, null)
+      assert.equal(await readFile(pid, 'utf8'), String(child.pid))
+    } finally {
+      child.kill()
+      await exited
+    }
+  })

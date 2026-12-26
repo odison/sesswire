@@ -95,8 +95,9 @@ async function npm(cwd, args, env, app) {
 
 function buildEnvironment(local) {
   const env = { ...process.env, LOCALAPPDATA: local, CODEX_HOME: join(local, 'codex'),
-    COPILOT_HOME: join(local, 'copilot'), CLAUDE_CONFIG_DIR: join(local, 'claude') }
-  for (const key of Object.keys(env)) if (/^SESSWIRE_|^NODE_TEST_CONTEXT$/i.test(key)) delete env[key]
+    COPILOT_HOME: join(local, 'copilot'), CLAUDE_CONFIG_DIR: join(local, 'claude'),
+    OPENCODE_CONFIG_DIR: join(local, 'opencode') }
+  for (const key of Object.keys(env)) if (/^SESSWIRE_|^NODE_TEST_CONTEXT$|^OPENCODE_CONFIG(?:_CONTENT)?$/i.test(key)) delete env[key]
   return env
 }
 
@@ -213,7 +214,7 @@ export async function prune(paths, state, list = processList) {
   // the loaded version is ambiguous, so defer collection until the next run.
   const normalize = value => value.replaceAll('\\', '/').toLowerCase()
   const commands = normalize(list())
-  if (commands.includes(normalize(paths.current)) || /\b(?:claude|copilot|qodercli)\b/.test(commands)) return
+  if (commands.includes(normalize(paths.current)) || /\b(?:claude|copilot|qodercli|opencode)\b/.test(commands)) return
   for (const { name } of old) {
     const target = join(paths.versions, name)
     if (!commands.includes(normalize(target)) && await readOptional(join(target, '.installed')) === name) {

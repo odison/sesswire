@@ -27,6 +27,9 @@ async function fixture(t) {
     assert.notEqual(env.LOCALAPPDATA, process.env.LOCALAPPDATA)
     assert.equal(env.SESSWIRE_TOKEN, undefined)
     assert.equal(env.SESSWIRE_URL, undefined)
+    assert.equal(env.OPENCODE_CONFIG_DIR, join(env.LOCALAPPDATA, 'opencode'))
+    assert.equal(env.OPENCODE_CONFIG, undefined)
+    assert.equal(env.OPENCODE_CONFIG_CONTENT, undefined)
     if (args[0] === 'ci') await writeFile(join(cwd, 'dependencies'), 'ready')
     else assert.equal(await readFile(join(cwd, 'dependencies'), 'utf8'), 'ready')
   }
@@ -55,6 +58,8 @@ test('prepare is isolated, rejects dirty sources and keeps a running, current an
     state = await activate(paths, state, three)
     const old = join(paths.versions, one)
     await prune(paths, state, () => 'node ' + old)
+    assert.equal(await realpath(old), old)
+    await prune(paths, state, () => 'opencode.exe serve')
     assert.equal(await realpath(old), old)
     await prune(paths, state, () => '')
     await assert.rejects(realpath(old), { code: 'ENOENT' })

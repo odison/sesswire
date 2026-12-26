@@ -17,9 +17,17 @@ const windows = process.platform === 'win32'
 function windowsScript(directory, script, port, ...args) {
   try {
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-      join(directory, 'scripts', script + '.ps1'), ...args], { windowsHide: true, stdio: 'ignore',
+      join(directory, 'scripts', script + '.ps1'), ...args], { windowsHide: true, stdio: script === 'stop' ? ['ignore', 'ignore', 'pipe'] : 'ignore',
       env: { ...process.env, SESSWIRE_INSTALL_START: '1', SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_PORT: String(port) } })
-  } catch { throw new Error('Failed to run ' + script + '.ps1') }
+  } catch (error) {
+    // Never relay raw PowerShell output or process arguments to the installer log.
+    if (script === 'stop' && error.stderr?.includes('Unexpected Sesswire process command line.')) {
+      throw new Error('stop.ps1 refused to stop a process whose command line does not match this installation. ' +
+        'Verify the saved supervisor PID and script path. If you started Sesswire from another checkout, ' +
+        'run npm run stop in the original checkout, then retry the installer.')
+    }
+    throw new Error('Failed to run ' + script + '.ps1')
+  }
 }
 
 async function targetSettings(root, values, state, readUser) {
@@ -76,7 +84,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     const migration = migrationChanges(record, selection)
     const apply = async prepare => {
       if (windows && values.uninstall === undefined) await installLaunchers(root)
-      return configure({ root, current: paths.current, selection, record, prepare })
+      return configure({ root, current: paths.current, selection, record, prepare, rollback: values.rollback })
     }
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {

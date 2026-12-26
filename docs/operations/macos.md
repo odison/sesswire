@@ -11,7 +11,9 @@ node --version
 sh ./install.sh --products codex,claude,copilot --accept-experimental
 ```
 
-不指定产品时，交互终端会逐项询问是否接入和自动加入。`--no-auto-join codex` 可关闭 Codex 自动加入。`--non-interactive` 不指定产品时只安装路由器。安装器默认要求工作区干净，开发调试可显式用 `--allow-dirty`。新版本会在独立目录运行 `npm ci` 和 `npm test`，自检通过后切换 `app/current` 符号链接。重复安装保留已有选择。
+不指定产品时，交互终端会逐项询问是否接入。`--no-auto-join codex` 可关闭 Codex 的自动加入选项。`--non-interactive` 不指定产品时只安装路由器。安装器默认要求工作区干净，开发调试可显式用 `--allow-dirty`。新版本会在独立目录运行 `npm ci` 和 `npm test`，自检通过后切换 `app/current` 符号链接。重复安装保留已有选择。
+
+如需接入 OpenCode，可用 `sh ./install.sh --products opencode`。新建交互式主会话后需调用 `sesswire_join` 手动加入。OpenCode 接入也**待 Mac 实机验证**。
 
 第一个终端进入安装器输出的 `app/current` 目录，前台启动路由器。以下是默认路径，使用旧目录或覆盖设置时按第 2 节调整。
 

@@ -23,6 +23,11 @@ export function runProduct(command, args, home) {
     CODEX_HOME: home, COPILOT_HOME: home, CLAUDE_CONFIG_DIR: home, XDG_CONFIG_HOME: home,
     XDG_CACHE_HOME: home, XDG_DATA_HOME: home, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1', TMP: home, TEMP: home, TMPDIR: home }
+  if (command === 'opencode') Object.assign(env, {
+    OPENCODE_CONFIG_DIR: join(home, 'config'), XDG_STATE_HOME: join(home, 'state'),
+    OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1',
+    OPENCODE_DISABLE_DEFAULT_PLUGINS: '1', OPENCODE_DISABLE_LSP_DOWNLOAD: '1'
+  })
   for (const key of ['PATH', 'PATHEXT', 'SystemRoot', 'ComSpec', 'WINDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key]
   }

@@ -28,7 +28,31 @@ test('Qoder explicitly selected on the command line reports the potential model 
   assert.match(warning.mock.calls[0].arguments[0], /one model call/)
 })
 
-test('interactive choices default to no new integrations and automatic joining for each selected product', async () => {
+test('interactive OpenCode selection explains explicit join and never prompts about automatic joining', async t => {
+  const ask = t.mock.fn(() => 'yes')
+  const manual = { opencode: { autoJoin: false } }
+  const options = { ask, detected: ['opencode'] }
+  assert.deepEqual(await selectProducts({}, options), { ...none, install: manual })
+  assert.equal(ask.mock.callCount(), 1)
+  assert.match(ask.mock.calls[0].arguments[0], /sesswire_join.*Configure opencode.*y\/N/)
+  assert.deepEqual(await selectProducts({}, { ...options, ask: () => '' }), none)
+})
+
+test('OpenCode command line selections retain manual joining across installs and support removal', async t => {
+  const warning = t.mock.method(console, 'warn', () => {})
+  const manual = { opencode: { autoJoin: false } }
+  assert.deepEqual(await selectProducts({ products: 'OpenCode, claude' }, { ask: noPrompt }),
+    { ...none, install: { ...manual, claude: { autoJoin: true } } })
+  assert.match(warning.mock.calls[0].arguments[0], /OpenCode.*sesswire_join/i)
+  assert.deepEqual(await selectProducts({ products: 'opencode', 'no-auto-join': 'opencode' }, { existing: manual }), none)
+  assert.match(warning.mock.calls[1].arguments[0], /OpenCode.*sesswire_join/i)
+  assert.deepEqual(await selectProducts({ products: 'opencode' }, { existing: { opencode: { autoJoin: true } } }),
+    { ...none, install: manual })
+  assert.deepEqual(await selectProducts({ uninstall: 'opencode' }, { existing: manual }), { ...none, remove: ['opencode'] })
+  assert.deepEqual(await selectProducts({ uninstall: 'all' }, { existing: manual }), { ...none, remove: ['opencode'], all: true })
+})
+
+test('interactive choices default to no new integrations and automatic joining where available', async () => {
   const questions = []
   const answers = [' ', 'bad', 'YES', '', 'y', 'N', '', 'Y', 'no']
   const ask = question => { questions.push(question); return answers.shift() }
@@ -76,6 +100,7 @@ test('interactive detection checks only PATH executables and uses qodercli for Q
   const ext = process.platform === 'win32' ? '.exe' : ''
   await mkdir(join(directory, 'codex' + ext))
   await writeFile(join(directory, 'qodercli' + ext), '', { mode: 0o700 })
+  await writeFile(join(directory, 'opencode' + ext), '', { mode: 0o700 })
   if (!ext) await writeFile(join(directory, 'claude'), '', { mode: 0o600 })
   const questions = []
   const old = process.env.PATH
@@ -83,6 +108,7 @@ test('interactive detection checks only PATH executables and uses qodercli for Q
     process.env.PATH = directory
     await selectProducts({}, { ask: question => { questions.push(question); return 'n' } })
   } finally { process.env.PATH = old }
-  assert.equal(questions.length, 1)
+  assert.equal(questions.length, 2)
   assert.match(questions[0], /qoder/i)
+  assert.match(questions[1], /opencode/i)
 })

@@ -1,17 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { addCodex, removeCodex, validateCodex } from './codex.js'
 import { atomicWrite, readOptional } from './files.js'
 import { addKey, removeKey, readJson } from './json.js'
+import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin, validateOpenCode } from './opencode.js'
 import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
 
 const launcher = 'sesswire-qoder.mjs'
 const qoderCommand = "import '../app/current/tools/sessions/qoder-sdk.js'\n"
 const names = {
   codex: ['config.toml'], claude: ['settings.json', known, installed],
-  copilot: ['settings.json'], qoder: [launcher]
+  copilot: ['settings.json'], qoder: [launcher], opencode: entries
 }
 
 function directories(root, env) {
@@ -19,7 +20,8 @@ function directories(root, env) {
     codex: resolve(env.CODEX_HOME || join(homedir(), '.codex')),
     claude: resolve(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')),
     copilot: resolve(env.COPILOT_HOME || join(homedir(), '.copilot')),
-    qoder: join(root, 'bin')
+    qoder: join(root, 'bin'),
+    opencode: openCodeDirectory(env)
   }
 }
 
@@ -88,6 +90,7 @@ export function reverseMigration(record, plan, warn = console.warn) {
 
 async function loadFiles(product, directory) {
   const files = {}
+  if (product === 'opencode') await checkPluginPath(directory)
   for (const name of names[product]) {
     const path = join(directory, name)
     const original = await readFile(path)
@@ -102,6 +105,7 @@ function undoFile(product, file, change, warn) {
     const edit = change.edits[index]
     let result
     if (product === 'codex') result = removeCodex(file.text, edit)
+    else if (product === 'opencode') result = file.text === edit.after ? { text: '' } : { modified: true }
     else if (product === 'qoder') result = file.text === qoderCommand ? { text: '' } : { modified: true }
     else if (change.file === installed && edit.keys[0] === 'version' && Object.keys(readJson(file.text).plugins ?? {}).length) continue
     else result = removeKey(file.text, edit)
@@ -111,21 +115,26 @@ function undoFile(product, file, change, warn) {
     file.removed ??= []
     file.removed.unshift(index)
   }
-  if (file.original === undefined || (!change.existed && file.text === '')) file.text = undefined
+  if (file.original === undefined || (!change.existed && file.text === '' && file.removed)) file.text = undefined
 }
 
 async function validate({ product, files, run, current, removing }) {
   if (product === 'codex') {
     await isolated(home => validateCodex({ text: files['config.toml'].text ?? '', home, run }))
+  } else if (product === 'opencode') {
+    if (!removing) await validateOpenCode(files, run)
   } else if (product !== 'qoder') {
     await validatePlugin({ product, files, run, current, removing })
   }
 }
 
 async function replace(file, value, expected) {
+  if (file.product === 'opencode') await checkPluginPath(dirname(file.path))
   if (await readFile(file.path) !== expected) throw new Error('Product configuration changed during installation. Please retry.')
-  if (value === undefined) await rm(file.path, { force: true })
-  else await atomicWrite(file.path, value)
+  if (value === undefined) {
+    await rm(file.path, { force: true })
+    if (file.product === 'opencode') await removeEmptyPlugin(dirname(file.path))
+  } else await atomicWrite(file.path, value)
 }
 
 function digest(text) {
@@ -204,6 +213,7 @@ async function readProductBackup(root, plan, env, record) {
     const path = index === files.length - 1 ? record.path
       : Object.hasOwn(products, product) && names[product]?.includes(name) && join(homes[product], name)
     if (file.path !== path) throw new Error('Product profile changed. Retry with the original configuration directories.')
+    if (product === 'opencode') await checkPluginPath(homes.opencode)
     file.original = await readFile(join(dir, String(index) + '.bak'))
     if (digest(file.original) !== file.before) throw new Error('Damaged product backup')
   }
@@ -227,7 +237,11 @@ function restoreRegistrations(registry, products, before, record, warn) {
         continue
       }
       if (before.products[product] && data.products[product]) {
-        data.products[product].autoJoin = before.products[product].autoJoin
+        // An upgrade may also have replaced the owned OpenCode entry points.
+        data.products[product] = before.products[product]
+        const prior = before.changes.filter(item => item.product === product)
+        data.changes = data.changes.map(item => item.product === product
+          ? prior.find(change => change.file === item.file) : item)
       } else if (before.products[product]) {
         data.products[product] = before.products[product]
         data.changes.push(...before.changes.filter(item => item.product === product))
@@ -256,7 +270,7 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
     if (current === file.original) continue
     let text = file.original
     if (digest(current) !== file.after) {
-      if (!current || file.product === 'qoder') {
+      if (!current || file.product === 'qoder' || file.product === 'opencode') {
         warn('Preserved a changed or missing ' + file.product + ' file.')
         continue
       }
@@ -274,19 +288,25 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
 
 // Validate all proposed files before the first replacement. Keep the rollback
 // function available until the router health check and release commit finish.
-export async function configure({ root, current, selection, record, prepare, env = process.env, run = runProduct, warn = console.warn }) {
+export async function configure({ root, current, selection, record, prepare, rollback = false, env = process.env, run = runProduct, warn = console.warn }) {
   const { install, remove, experimental } = selection
   const data = structuredClone(record.data)
   const homes = directories(root, env)
   const pending = []
-  for (const product of [...remove, ...Object.keys(install)]) {
-    const removing = remove.includes(product)
+  const products = new Set([...remove, ...Object.keys(install)])
+  // Rebuild owned entry points when a release changes, even with no new selections.
+  if (data.products.opencode && (rollback || (!remove.length && !selection.all))) products.add('opencode')
+  for (const product of products) {
+    const legacy = product === 'opencode' && rollback && !remove.includes(product) && !await hasOpenCodeAdapter(current)
+    if (legacy) warn('This release predates OpenCode support. Removing unchanged Sesswire plugin entries.')
+    const removing = remove.includes(product) || legacy
     if (removing && !data.products[product]) continue
-    if (!removing && data.products[product]) { data.products[product].autoJoin = install[product].autoJoin; continue }
+    if (!removing && data.products[product] && product !== 'opencode') { data.products[product].autoJoin = install[product].autoJoin; continue }
     const directory = homes[product]
     const files = await loadFiles(product, directory)
+    const changes = data.changes.filter(item => item.product === product)
     if (removing) {
-      for (const change of data.changes.filter(item => item.product === product)) {
+      for (const change of changes) {
         undoFile(product, files[change.file], change, warn)
       }
       delete data.products[product]
@@ -302,11 +322,15 @@ export async function configure({ root, current, selection, record, prepare, env
         if (file.original !== undefined) throw new Error('Qoder launcher conflict')
         file.text = qoderCommand
         file.edits.push({ key: launcher, before: null, after: qoderCommand })
+      } else if (product === 'opencode') {
+        await openCodeEntries({ directory, current, files, changes, env })
       } else await addPlugin({ product, files, directory, current, run, experimental })
-      data.products[product] = install[product]
+      data.products[product] = product === 'opencode' ? { autoJoin: false } : install[product]
       const installationId = selection.installationId ?? randomUUID()
       for (const [name, file] of Object.entries(files)) {
-        data.changes.push({ product, installationId, file: name, path: file.path, existed: file.original !== undefined, edits: file.edits })
+        const previous = changes.find(item => item.file === name)
+        if (previous) previous.edits = file.edits
+        else data.changes.push({ product, installationId, file: name, path: file.path, existed: file.original !== undefined, edits: file.edits })
       }
     }
     const changed = Object.values(files).filter(file => file.original !== file.text)

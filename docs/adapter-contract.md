@@ -34,7 +34,7 @@ If a product cannot provide a stable or per-call identity, the adapter should re
 
 After the host supplies a native ID, observe the session in the background. Resume delivery for an existing member even when automatic joining is off. Follow the [membership protocol](protocol.md#membership-and-automatic-joining) for a new session. Only the user can reverse an explicit exit. Joining updates the local directory without publishing a LAN card or submitting a prompt.
 
-The per-product switch lives in `integrations.json` in the router data directory. Version 1 enables automatic joining with a literal `true` at `products.<product>.autoJoin`. Unlisted products, unreadable files, malformed JSON and unknown versions disable it. If the file is absent, only the standalone Qoder launcher defaults to automatic joining. Adapters leave `changes` to the installer.
+The per-product switch lives in `integrations.json` in the router data directory. For adapters that support it, version 1 enables automatic joining with a literal `true` at `products.<product>.autoJoin`. Unlisted products, unreadable files, malformed JSON and unknown versions disable it. If the file is absent, only the standalone Qoder launcher defaults to automatic joining. Adapters leave `changes` to the installer.
 
 Resolve `SESSWIRE_URL` and `SESSWIRE_NAMESPACE` independently. When either is missing, read `router.json` from the data directory. The installer supplies a usable integer port and a nonblank namespace of up to 128 characters, for example `{"port":43129,"namespace":"local"}`. Ignore values overridden by the environment. Skip the file entirely when both variables are set. Use the defaults only when the file is absent.
 
@@ -85,9 +85,9 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 ## Tool surface
 
-All four adapters expose nine tools. Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
+All five adapters expose nine tools. Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
 
-| Operation | Codex CLI / Copilot CLI / Qoder SDK | Claude Code |
+| Operation | Codex CLI / Copilot CLI / Qoder SDK / OpenCode CLI | Claude Code |
 | --- | --- | --- |
 | Inspect identity | `sesswire_identity` | `mcp__sesswire__identity` |
 | Set or clear a nickname | `sesswire_rename(nickname)` | `mcp__sesswire__rename(nickname)` |
@@ -109,6 +109,7 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 - **Claude Code** registers tools at `session.start` and uses the current session ID. Only interactive sessions with the `claude` switch enabled can automatically join. A one-shot `-p` invocation cannot. Subagents share the main session identity.
 - **GitHub Copilot CLI** starts background observation when `joinSession` returns and reads the `copilot` switch. It checks every tool invocation against that session ID, including subagent calls. The CLI normally skips extensions with `-p`. If a user forces the extension to load there, it cannot reliably identify that mode. The adapter calls `session.send({ prompt, mode: 'immediate' })`. An idle session starts a turn. A busy session receives the message at the next step of its current task, or in a follow-up turn if the final model request is already running. A nonempty message ID confirms that the CLI accepted the message, not that the model has read it. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
 - **Qoder** uses the SDK's `system/init` session ID and an input queue. Direct calls to `createQoderSdkSession` default to `autoJoin: false` regardless of installation settings. Pass `autoJoin: true` for a guarded automatic request. Directly opened Qoder CLI and desktop sessions are outside this integration.
+- **OpenCode CLI** uses a server plugin for tools and a TUI plugin to bind each interactive root session. Call `sesswire_join` explicitly in each new root session. Child sessions and one-shot runs cannot join. A matching native queue receipt confirms handoff. See [OpenCode limitations](harness-compatibility.md#opencode-cli-verification).
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.

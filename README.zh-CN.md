@@ -39,6 +39,7 @@
 | Claude Code | 正式支持 | 本地插件和 Hook，消息何时显示由 Claude 决定 |
 | GitHub Copilot CLI | 实验性 | 本地扩展将消息放入当前 CLI 会话的队列 |
 | Qoder CLI | 实验性 | 新建独立的 SDK 会话，不附着到已打开的桌面窗口 |
+| OpenCode CLI | 实验性 | 终端界面和服务端插件，新建交互会话需手动加入 |
 | CodeBuddy | 探针阶段 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -64,7 +65,7 @@ npm run open-console
 
 ### 2. 接入两个会话
 
-安装器不改用户环境变量或 Codex 状态栏，产品配置不含路由器令牌。适配器会自行读取本机凭据和 `router.json`。Codex 会话目前仍需调用 `sesswire_join` 加入。
+安装器不改用户环境变量或 Codex 状态栏，产品配置不含路由器令牌。适配器会自行读取本机凭据和 `router.json`。Codex 和 OpenCode 的新会话需调用 `sesswire_join` 加入。
 
 **终端一 · Codex CLI。** 确认 `codex.exe` 支持 `queue`。安装器会把 Sesswire MCP 加入 `config.toml`，保留已有设置和注释。照常运行 `codex` 即可。
 
@@ -74,6 +75,13 @@ npm run open-console
 <summary>也可选择 GitHub Copilot CLI 作为接收方（实验性）</summary>
 
 同意开启实验功能后，在仓库根目录执行 `.\install.ps1 -Products copilot -AcceptExperimental`。运行 `copilot` 并按提示批准扩展启动。保持会话打开以接收消息。单次运行模式和离线测试见[安装指南](docs/getting-started/install.md#copilot)。
+
+</details>
+
+<details>
+<summary>也可选择 OpenCode CLI 作为接收方（实验性）</summary>
+
+在仓库根目录执行 `.\install.ps1 -Products opencode`。新开终端运行 `opencode`，在主会话中按下表手动加入。插件位置、共享标签、服务重启和跨机共享名片的限制见[安装指南](docs/getting-started/install.md#opencode)。
 
 </details>
 
@@ -95,14 +103,14 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 
 ### 3. 让会话加入 Sesswire
 
-已开启自动加入的交互式 Claude Code 和 Copilot 扩展可直接收信。手动加载且未配置时，按下表加入。Codex 仍需手动加入。如果接收方是 Qoder，确认终端显示 `joined as` 和短码，再从 Codex 发送。保持两个会话打开。
+已开启自动加入的交互式 Claude Code 和 Copilot 扩展可直接收信。Codex、OpenCode 和其他未开启自动加入的会话按下表手动加入。如果接收方是 Qoder，确认终端显示 `joined as` 和短码，再从 Codex 发送。保持两个会话打开。
 
 | 会话 | 提示 |
 | --- | --- |
-| Codex 或 Copilot | 调用 `sesswire_join`，告诉我本会话的短码。 |
+| Codex、Copilot 或 OpenCode | 调用 `sesswire_join`，告诉我本会话的短码。 |
 | Claude | 调用 `mcp__sesswire__join`，告诉我本会话的短码。 |
 
-以后需要查找已加入的会话时，在 Codex 或 Copilot 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
+以后需要查找已加入的会话时，在 Codex、Copilot 或 OpenCode 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
 
 **可选昵称。** 让接收方调用 `sesswire_rename`（Claude 用 `mcp__sesswire__rename`），参数为 `{"nickname":"小舟"}`。重名时路由器会追加四位数字。第 4 步可以直接用返回的 `nickname` 代替短码。[昵称](docs/operations/windows.md#nicknames)只在本机有效，断线后仍会保留。
 

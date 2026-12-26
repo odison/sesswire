@@ -1,6 +1,6 @@
 # Windows 本机运维与演示
 
-首次安装、接入 Codex CLI、Claude Code 或 Qoder，并用短码验证消息往返，见 [Windows 安装与启用](../getting-started/install.md)。下列 PowerShell 命令从 Sesswire 仓库根目录运行，需要 Node.js 24 或更高版本。跨机器连接尚未实现。
+首次安装、接入 Codex CLI、Claude Code、Copilot、Qoder 或 OpenCode，并用短码验证消息往返，见 [Windows 安装与启用](../getting-started/install.md)。下列 PowerShell 命令从 Sesswire 仓库根目录运行，需要 Node.js 24 或更高版本。跨机器连接尚未实现。
 
 <a id="console-cli"></a>
 
@@ -96,7 +96,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 ## 会话自动加入与退出
 
-适配器启动时读取 `%LOCALAPPDATA%\Sesswire\integrations.json`。第 1 版配置里对应产品的 `autoJoin` 为布尔值 `true` 时启用。配置损坏、版本未知或未列出该产品时关闭。文件缺失时，只有 Qoder 启动命令保留自动加入。已加入的会话重新绑定后仍能收信。自动加入只登记到本机目录，局域网分享仍需另外授权。
+支持自动加入的适配器启动时读取 `%LOCALAPPDATA%\Sesswire\integrations.json`。第 1 版配置里对应产品的 `autoJoin` 为布尔值 `true` 时启用。配置损坏、版本未知或未列出该产品时关闭。文件缺失时，只有 Qoder 启动命令保留自动加入。已加入的会话重新绑定后仍能收信。自动加入只登记到本机目录，局域网分享仍需另外授权。
 
 | 产品 | 生效范围 |
 | --- | --- |
@@ -104,6 +104,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 | Copilot CLI | 扩展取得会话 ID 后读取 `products.copilot.autoJoin`。子代理沿用主会话身份。`-p` 默认不加载扩展，强制加载时无法可靠识别该模式。 |
 | Qoder SDK | 启动命令读取 `products.qoder.autoJoin`，首次请求 READY 可能消耗一次模型调用。直接调用 SDK 时 `autoJoin` 默认为 `false`。直接打开的 Qoder CLI 不接入。 |
 | Codex CLI | 首次调用工具后才绑定线程，当前仍需手动加入。 |
+| [OpenCode CLI](../getting-started/install.md#opencode) | 安装器将 `products.opencode.autoJoin` 设为 `false`。仅交互式主会话可调用 `sesswire_join` 主动加入。 |
 
 运行 `npm run qoder:session` 时，若已关闭自动加入，命令会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因、关闭会话并以非零退出码结束。
 

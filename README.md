@@ -40,6 +40,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | Claude Code | Supported | Local plugin and hooks. Claude controls when the message appears. |
 | GitHub Copilot CLI | Experimental | A local extension queues messages in the current CLI session. |
 | Qoder CLI | Experimental | Starts a separate SDK session, independent of any open desktop window. |
+| OpenCode CLI | Experimental | TUI and server plugins. New interactive sessions require an explicit join. |
 | CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
@@ -65,7 +66,7 @@ The [web console](http://127.0.0.1:43129/console/) connects automatically. A fre
 
 ### 2. Connect two sessions
 
-The installer leaves user environment variables and the Codex status bar unchanged. Product settings contain no router token. Adapters read the local credentials and `router.json` themselves. Codex sessions still need an explicit `sesswire_join`.
+The installer leaves user environment variables and the Codex status bar unchanged. Product settings contain no router token. Adapters read the local credentials and `router.json` themselves. New Codex and OpenCode sessions require an explicit `sesswire_join`.
 
 **Terminal 1 · Codex CLI.** Use a version that supports `queue`. The installer adds the Sesswire MCP entry to `config.toml` and preserves existing settings and comments. Start `codex` as usual.
 
@@ -75,6 +76,13 @@ The installer leaves user environment variables and the Codex status bar unchang
 <summary>Use GitHub Copilot CLI as the recipient (experimental)</summary>
 
 In the repository root, run `.\install.ps1 -Products copilot -AcceptExperimental` if you agree to enable experimental features. Start `copilot` and approve the extension launch. Keep the session open to receive messages. See the [Windows guide](docs/getting-started/install.md#copilot) for prompt mode and offline tests.
+
+</details>
+
+<details>
+<summary>Use OpenCode CLI as the recipient (experimental)</summary>
+
+Run `.\install.ps1 -Products opencode` in the repository root. Start `opencode` in a new terminal and use the join prompt below in a main session. See the [Windows guide](docs/getting-started/install.md#opencode) for plugin locations and [known limits](docs/harness-compatibility.md#opencode-cli-verification) for shared tabs, service restarts and LAN sharing.
 
 </details>
 
@@ -96,14 +104,14 @@ A local Codex → Qoder → Codex test on December 24, 2026 verified the reply t
 
 ### 3. Join both sessions
 
-Interactive Claude Code sessions and Copilot extensions can receive messages on startup when automatic joining is enabled. For manual setups and Codex, use the prompts below. If you chose Qoder, check that it prints `joined as` and a short code before sending from Codex. Keep both sessions open.
+Interactive Claude Code sessions and Copilot extensions can receive messages on startup when automatic joining is enabled. For Codex, OpenCode and manual setups, use the prompts below. If you chose Qoder, check that it prints `joined as` and a short code before sending from Codex. Keep both sessions open.
 
 | Session | Prompt |
 | --- | --- |
-| Codex or Copilot | Call `sesswire_join` and give me this session's short code. |
+| Codex, Copilot or OpenCode | Call `sesswire_join` and give me this session's short code. |
 | Claude | Call `mcp__sesswire__join` and give me this session's short code. |
 
-To find joined sessions later, use `sesswire_directory` in Codex or Copilot, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
+To find joined sessions later, use `sesswire_directory` in Codex, Copilot or OpenCode, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
 
 **Optional nickname.** Ask the recipient to call `sesswire_rename` (Claude uses `mcp__sesswire__rename`) with `{"nickname":"Atlas"}`. Use the returned `nickname` as the target in step 4. If the name is taken, the router adds four digits. [Local nicknames](docs/protocol.md#local-nicknames) stay on this node and survive disconnects.
 

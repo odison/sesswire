@@ -10,6 +10,16 @@ Use Python with assertions enabled and the `pywinpty` package installed. Put `no
 
 The script creates a temporary Windows profile, verifies the OpenCode data paths, and loads [both plugin entry points](../../../src/adapters/opencode/) into that profile with their relative imports resolved to this checkout. The router, OpenCode service and scripted model use separate random loopback ports. The script launches real OpenCode windows in pseudoterminals, sends test prompts through the native API and reads the router through its observation API. The local model returns scripted tool calls. No provider account, installed Sesswire service or production session is needed. On exit, the test stops its processes and removes its temporary directory.
 
+## Test the Windows installer
+
+Run the following command in a clean Git checkout with Git and npm on PATH. Allow time for the installer's own `npm ci` and `npm test`.
+
+```powershell
+python tools/acceptance/opencode/smoke.py --installer
+```
+
+This mode calls the installation core used by `install.ps1` with a disposable startup directory and an empty set of user-level routing overrides. The installer supplies the plugins and starts a temporary supervisor. The test checks repeat installation, explicit joining and the exchanges below, then removes OpenCode, reinstalls it and uninstalls all integrations. It verifies that the original OpenCode settings and a separate plugin remain byte-for-byte intact and that the router port is released.
+
 ## Expected results
 
 - A one-shot `opencode run` completes before any TUI opens. Both the CLI and the scripted model report `opencode-no-open-window` for `sesswire_join`. The router still has zero sessions.
@@ -18,4 +28,4 @@ The script creates a temporary Windows profile, verifies the OpenCode data paths
 - Closing B leaves its membership intact. With the OpenCode service still running, the next PING remains pending with zero attempts and appears in neither B's inbox nor its transcript. Reopening B keeps its address and shortcode and delivers that message once. Both sessions explicitly leave.
 - For each exchange the script prints the PING and linked PONG IDs. It checks sender and recipient identities, the original reply link, one accepted attempt per message and a single matching envelope in the intended native transcript. Failures exit with a nonzero status.
 
-These checks cover the checkout plugin and a scripted local model. Installer behavior, hosted models, network peers and simultaneous ownership of the same session need separate coverage.
+Hosted models, network peers and simultaneous ownership of the same session need separate coverage.

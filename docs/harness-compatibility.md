@@ -21,7 +21,7 @@ Status in this document is current as of December 26, 2026.
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
-| OpenCode CLI | TUI and server plugins | Experimental | Explicit join. Shared tabs affect background availability. Installer integration is pending. |
+| OpenCode CLI | [TUI and server plugins](getting-started/install.md#opencode) | Experimental | Explicit join. Shared tabs affect background availability. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -44,7 +44,7 @@ Only the first two layers can be inferred from a normal `accepted` delivery reco
 
 The [adapter design](archive/engineering-history/specs/2026-12-26-opencode-adapter-design.md) covers the local interactive CLI. The server plugin registers all nine shared tools. The TUI plugin maintains a separate binding for each root session opened in this process. Use `sesswire_join` to join explicitly. Closing the window preserves membership. Use `sesswire_leave` to opt out. A child session or a one-shot run cannot create its own binding.
 
-Windows tests with OpenCode 2.5.1, a temporary router and a scripted local model exercised all nine tools, linked replies in both directions, zero delivery attempts while the recipient window was closed, and recovery of the original shortcode on reopen. Run the [isolated acceptance check](../tools/acceptance/opencode/smoke.py) from the repository root with Python, pywinpty, OpenCode CLI and Node.js 24 on PATH. The check loads both plugin entry points in a disposable profile. The installer does not configure these plugins yet.
+Windows tests with OpenCode 2.5.1, a temporary router and a scripted local model exercised all nine tools, linked replies in both directions, zero delivery attempts while the recipient window was closed, and recovery of the original shortcode on reopen. Run the [isolated acceptance check](../tools/acceptance/opencode/README.md) from the repository root with Python, pywinpty, OpenCode CLI and Node.js 24 on PATH. The check loads both plugin entry points in a disposable profile. To cover installation and removal, run `python tools/acceptance/opencode/smoke.py --installer` in a clean Git checkout.
 
 If a session is still closing, reopening it waits for the previous client to release its binding. Closing the tab again or switching away during that wait cancels the reopen. A competing owner reports `active-runtime-binding`. A transient service inspection timeout keeps existing bindings online. The adapter retries the inspection before submission. A failed check leaves the prompt unsent. A missing receipt after submission yields `unknown` and does not trigger a resend.
 

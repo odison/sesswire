@@ -1,8 +1,11 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, resolve } from 'node:path'
 
-const products = ['codex', 'claude', 'copilot', 'qoder']
-const qoderNotice = 'Starting a Qoder SDK session may use one model call.'
+const products = ['codex', 'claude', 'copilot', 'qoder', 'opencode']
+const notices = {
+  qoder: 'Starting a Qoder SDK session may use one model call.',
+  opencode: 'OpenCode requires an explicit sesswire_join in each new interactive session.'
+}
 
 export function productCommand(product) {
   const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
@@ -61,13 +64,14 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
   if (accept && !selected.includes('copilot')) throw new Error('--accept-experimental requires Copilot.')
   for (const name of selected) {
     const prior = existing[name]
-    let autoJoin = prior?.autoJoin ?? true
+    const manualOnly = name === 'opencode'
+    let autoJoin = manualOnly ? false : (prior?.autoJoin ?? true)
     if (interactive) {
-      const notice = name === 'qoder' ? qoderNotice + ' ' : ''
+      const notice = notices[name] ? notices[name] + ' ' : ''
       if (!await confirm(ask, notice + 'Configure ' + name + '?', !!prior)) continue
-      autoJoin = await confirm(ask, 'Automatically join ' + name + ' sessions?', autoJoin)
+      if (!manualOnly) autoJoin = await confirm(ask, 'Automatically join ' + name + ' sessions?', autoJoin)
     } else {
-      if (name === 'qoder' && !prior) console.warn(qoderNotice)
+      if (notices[name] && (!prior || manualOnly)) console.warn(notices[name])
       if (disabled.includes(name)) autoJoin = false
     }
     if (name === 'copilot' && !prior) {

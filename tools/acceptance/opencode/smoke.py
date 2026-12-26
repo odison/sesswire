@@ -1,5 +1,6 @@
 """Disposable Windows acceptance run for the native OpenCode CLI adapter."""
 
+import argparse
 import base64
 import contextlib
 import http.client
@@ -52,7 +53,11 @@ def isolated(root):
     paths = {key: Path(path).resolve() for key, path in (line.split(None, 1) for line in paths if line.strip())}
     assert {'config', 'db'} <= paths.keys() and all(p.is_relative_to(root) for p in paths.values()), \
         'OpenCode did not honor the disposable profile'
-    plugin = paths['config'] / 'plugins' / 'sesswire'
+    return work, env, paths['config']
+
+
+def checkout_plugins(config):
+    plugin = config / 'plugins' / 'sesswire'
     plugin.mkdir(parents=True)
     for name in ('tui.ts', 'server.ts'):
         # Keep virtual host imports in the plugin directory. Resolve the real
@@ -61,7 +66,66 @@ def isolated(root):
         code = re.sub(r'''(\bfrom\s+)["'](\.\.?/[^"']+)["']''',
                       lambda m: m[1] + json.dumps((ADAPTER / m[2]).resolve().as_uri()), source)
         (plugin / name).write_text(code, encoding='utf8')
-    return work, env, paths['config']
+
+
+@contextlib.contextmanager
+def installed(root, env, config):
+    # Run the same installation core as install.ps1 without consulting the
+    # Windows user's persisted settings or real login shortcuts.
+    startup = root / 'Startup'
+    startup.mkdir()
+    data = root / 'local/Sesswire'
+    setup = {k: v for k, v in env.items() if k not in ('HTTP_PROXY', 'HTTPS_PROXY', 'OPENCODE_SERVER_PASSWORD')}
+    setup['PATH'] = os.pathsep.join([env['PATH'], str(Path(shutil.which('git.exe')).parent),
+                                     str(Path(env['SYSTEMROOT']) / 'System32/WindowsPowerShell/v1.0')])
+
+    def install(*args):
+        script = """
+          import { install } from './src/installer/index.js'
+          const [startupDirectory, ...args] = process.argv.slice(1)
+          await install(args, { readUser: () => ({}), startupDirectory })
+        """
+        command = [NODE, '--input-type=module', '-e', script, '--', startup, '--non-interactive', *args]
+        subprocess.run(command, cwd=REPO, env=setup, check=True, stdin=subprocess.DEVNULL)
+
+    plugin = config / 'plugins/sesswire'
+    other = config / 'plugins/other/server.ts'
+    other.parent.mkdir(parents=True)
+    other.write_text("import { Plugin } from '@opencode/plugin'\n"
+                     "export default Plugin.define({ id: 'other', setup() {} })\n", encoding='utf8')
+    existing = {p: p.read_bytes() for p in [other, config / 'opencode.json']}
+    record = data / 'integrations.json'
+
+    def register():
+        install('--products', 'opencode', '--port', env['SESSWIRE_PORT'])
+        assert json.loads(record.read_bytes())['products']['opencode']['autoJoin'] is False
+        assert all((plugin / name).is_file() for name in ('server.ts', 'tui.ts'))
+        assert all(p.read_bytes() == content for p, content in existing.items())
+
+    def removed():
+        assert 'opencode' not in json.loads(record.read_bytes())['products']
+        assert not plugin.exists() and all(p.read_bytes() == content for p, content in existing.items())
+
+    try:
+        register()
+        first = record.read_bytes()
+        register()
+        assert record.read_bytes() == first, 'repeat install changed registration'
+        print('PASS installer and repeat install with existing OpenCode configuration', flush=True)
+        yield
+        install('--uninstall', 'opencode')
+        removed()
+        assert (data / 'supervisor.pid').exists()
+        print('PASS removed only the installed OpenCode plugin', flush=True)
+        register()
+    finally:
+        if (data / 'supervisor.pid').exists():
+            install('--uninstall', 'all')
+    removed()
+    assert not (data / 'supervisor.pid').exists()
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', int(env['SESSWIRE_PORT'])))
+    print('PASS reinstalled, removed all integrations and released the isolated router port', flush=True)
 
 
 def ports():
@@ -294,8 +358,11 @@ def exercise(work, env, url, api, view, model):
     assert len(view()['messages']) == 6 and len(model.received) == 6
 
 
-def run(root):
+def run(root, installer):
     work, env, config = isolated(root)
+    config.mkdir(parents=True, exist_ok=True)
+    if not installer:
+        checkout_plugins(config)
     router, service, model_port = ports()
     env.update(SESSWIRE_URL=f'http://127.0.0.1:{router}', SESSWIRE_NAMESPACE='opencode-test',
                SESSWIRE_PORT=str(router))
@@ -310,8 +377,9 @@ def run(root):
         return request(router, '/v1/observe', 'Bearer ' + console.read_text().strip(),
                        {'sessionLimit': 10, 'messageLimit': 20, 'messageId': None})
 
-    with provider(model_port, config) as model, \
-         process([NODE, str(REPO / 'src/runtime/main.js')], work, env, view), \
+    router_process = installed(root, env, config) if installer else process(
+        [NODE, str(REPO / 'src/runtime/main.js')], work, env, view)
+    with provider(model_port, config) as model, router_process, \
          process([CLI, 'serve', '--hostname', '127.0.0.1', '--port', str(service)], work, env,
                  lambda: request(service, '/openapi.json', auth)['paths']):
         exercise(work, env, url, api, view, model)
@@ -320,5 +388,10 @@ def run(root):
 if __name__ == '__main__':
     if not __debug__ or not CLI or not NODE or os.name != 'nt':
         raise SystemExit('Requires Windows, node.exe, opencode.exe and Python with assertions enabled')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--installer', action='store_true', help='Install and remove the plugin from a clean checkout')
+    args = parser.parse_args()
+    if args.installer and not shutil.which('git.exe'):
+        raise SystemExit('Installer acceptance requires Git on PATH')
     with tempfile.TemporaryDirectory(prefix='sesswire-opencode-') as directory:
-        run(Path(directory).resolve())
+        run(Path(directory).resolve(), args.installer)

@@ -2,16 +2,16 @@
 
 在 Mac 上请使用 [macOS 前台运行指南（待实机验证）](../operations/macos.md)。下面的安装脚本和后台启停命令仅适用于 Windows。
 
-在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code、GitHub Copilot CLI 或 Qoder CLI SDK 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
+在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code、GitHub Copilot CLI、Qoder CLI SDK 或 OpenCode CLI 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
 
 ## 1. 安装并启动
 
 准备好 Windows PowerShell、Git、Node.js 24 或更高版本及 npm。确认要接入的 CLI 在 PATH 中，可以用原有账号或中转服务正常对话。安装和升级都从 **Sesswire 的 Git 仓库根目录**执行。如果这里已经运行过路由器，请先阅读[升级与回退](#upgrade)。
 
-首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入，选中后默认开启自动加入。也可以直接指定产品。以下示例接入四个产品，保留 Codex 手动加入，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
+首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入。选中后，支持自动加入的产品默认开启该选项。OpenCode 只支持手动加入。也可以直接指定产品。以下示例接入五个产品，保留 Codex 手动加入，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
 
 ```powershell
-.\install.ps1 -Products codex,claude,copilot,qoder -NoAutoJoin codex -AcceptExperimental
+.\install.ps1 -Products codex,claude,copilot,qoder,opencode -NoAutoJoin codex -AcceptExperimental
 ```
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
@@ -30,7 +30,7 @@
 | `integrations.json`、`backups\` | 产品选择、自动加入开关、配置改动记录及备份 |
 | `router.sqlite`、`node.id`、`*.token` | 数据库、节点身份及本机凭据，沿用原位置 |
 
-脚本会备份要修改的配置，并在隔离目录用产品命令验证候选配置。若发现不属于本次安装的同名项，会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
+脚本会备份要修改的配置。Codex、Claude Code 和 Copilot 会在隔离目录验证候选配置，OpenCode 会在隔离目录用 `opencode plugin list --standalone` 检查能否发现插件。若发现不属于本次安装的同名项，会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
 
 ## 2. 确认路由器在线
 
@@ -57,7 +57,7 @@ npm run open-console
 
 安装后新开两个产品会话，分别启动 Codex 和一个接收方。已打开的会话继续使用原来加载的版本。如果产品提示信任工作区、加载本地插件或允许工具调用，请先核对路径和工具。安装器不会设置状态栏，下面用手动加入验证收发。
 
-适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。Codex 目前仍需调用 `sesswire_join`。
+适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。Codex 和 OpenCode 的新会话需调用 `sesswire_join`。
 
 ### Codex CLI
 
@@ -158,6 +158,22 @@ node .\tools\probes\native\copilot-idle.mjs
 
 两项测试都使用临时配置、独立路由器和本地模拟模型，已在 Copilot CLI 1.0.129 上通过。扩展通过本地长连接通知路由器释放绑定。若连接未能建立，异常退出后可能需要等待默认的 30 秒租约到期才能恢复。
 
+<a id="opencode"></a>
+
+### 选择 D · OpenCode CLI（实验性）
+
+在仓库根目录运行 `.\install.ps1 -Products opencode`。安装器在 OpenCode 配置目录的 `plugins\sesswire` 下添加 `server.ts` 和 `tui.ts`，两个入口都指向 `app\current`。已有的 `opencode.json`、`opencode.jsonc` 和其他插件保持原样。遇到同名冲突时，先核对现有插件的来源，安装器不会接管它。
+
+配置目录依次取 `OPENCODE_CONFIG_DIR`、`%XDG_CONFIG_HOME%\opencode` 或默认的 `%USERPROFILE%\.config\opencode`。自定义目录请用绝对路径，安装、运行和卸载时使用同一目录。项目内的 `.opencode` 也可能加载插件，请避免在项目中重复注册 Sesswire。回退到尚无 OpenCode 适配器的旧版本时，安装器会移除未被改动的插件入口。重新升级后需再次指定 `-Products opencode`。
+
+运行 `opencode` 打开本机交互窗口。在新建的主会话中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”确认 `joined` 为 `true` 后保持窗口打开，继续第 4 步。子会话和一次性 `opencode run` 无法独立加入。关闭窗口会保留加入状态，主动退出请调用 `sesswire_leave`。
+
+使用时注意以下三点。
+
+- 同一目录的窗口共享标签列表。在另一个窗口关闭标签，可能让本窗口的后台会话离线。
+- OpenCode 服务重启后，已经入队的消息可能要等下一条消息到达才会处理。仅重开窗口可能无法唤醒它。
+- 跨机共享 OpenCode 名片前，先升级所有接收或转发该目录的节点。旧节点可能拒绝整批目录更新，影响其他产品的名片。
+
 ## 4. 用短码验证第一次往返
 
 把下面的 `@ABCDE` 替换为接收方的短码。每次复测换一个标记，例如 `SW-TEST-7C42`。在 Codex 中输入：
@@ -166,7 +182,7 @@ node .\tools\probes\native\copilot-idle.mjs
 只调用一次 sesswire_send，target 为 @ABCDE，body 为“PING SW-TEST-7C42。请用 Sesswire 的回复工具关联这条消息，正文只写 PONG SW-TEST-7C42，只回复一次。”报告发送消息 ID。收到回复后报告回复正文和消息 ID，不要再次回信。
 ```
 
-Claude 使用 `mcp__sesswire__reply`，参数为 `replyTo` 和 `body`。Qoder、Copilot 和 Codex 使用 `sesswire_reply`，参数为 `message_id` 和 `body`。回复都应引用收到的原消息 ID。
+Claude 使用 `mcp__sesswire__reply`，参数为 `replyTo` 和 `body`。Qoder、Copilot、Codex 和 OpenCode 使用 `sesswire_reply`，参数为 `message_id` 和 `body`。回复都应引用收到的原消息 ID。
 
 在控制台或另一个终端核对：
 
@@ -236,9 +252,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sessw
 
 | 现象 | 排查步骤 |
 | --- | --- |
+| `stop.ps1 refused to stop` | 核对保存的守护进程 PID 和脚本路径。若旧实例由另一份仓库启动，回到原仓库目录运行 `npm run stop`，确认停机后再回到目标仓库重试安装。 |
 | 找不到工具、`session-not-observed` 或 `SESSWIRE_TOKEN must contain at least 32 characters` | 核对第 3 节的配套适配器版本、插件配置和本机凭据，重新打开产品会话。 |
 | `router-config-invalid` | 修复 `%LOCALAPPDATA%\Sesswire\router.json`，再重开会话或重启适配器。路由器暂时离线无需重开，适配器会自动重试。 |
-| `session-not-joined` | 在 Codex、Copilot 或 Qoder 中调用 `sesswire_join`，在 Claude 中调用 `mcp__sesswire__join`。 |
+| `session-not-joined` | 在 Codex、Copilot、Qoder 或 OpenCode 中调用 `sesswire_join`，在 Claude 中调用 `mcp__sesswire__join`。 |
 | `target-not-found` | 先用短码测试，再检查作用域、默认值和名称拼写。 |
 | `recipient-left` | 让接收方重新加入，或由管理员更新名称映射。 |
 | `version-conflict` | 用 `node .\src\cli\index.js scope show project` 查当前版本再修改。 |
@@ -253,6 +270,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sessw
 | 目的 | PowerShell 命令 |
 | --- | --- |
 | 仅撤销 Codex 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall codex` |
+| 仅撤销 OpenCode 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall opencode` |
 | 撤销全部接入并停止路由器 | `.\install.ps1 -Uninstall all` |
 
 卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。全部卸载还会检查当前用户的 `Sesswire.lnk`。只有描述、PowerShell 程序、工作目录和完整参数均与本次安装的 `bin\start.ps1` 或旧版 `app\current\scripts\start.ps1` 匹配时才会删除。旧仓库版或手动修改过的快捷方式会保留并提示，请在 Windows 启动文件夹中自行核对。
