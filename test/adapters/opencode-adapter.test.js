@@ -260,3 +260,69 @@ test('safe tool argument diagnostics distinguish missing input and oversized tex
   await assert.rejects(call(a, 'send', { target: peer.shortcode, body: 'a'.repeat(16385) }), /message-too-large/)
   await assert.rejects(call(a, 'reply', { body: 'private', message_id: 'wrong' }), /invalid-reply/)
 })
+
+for (const mode of ['once', 'persistent', 'hung', 'replaced']) {
+  test('service inspection before queue submission: ' + mode, async t => {
+    const { open, call, get, store, rpc, plugin } = await fixture(t)
+    const w = open({ queueTimeoutMs: 850 })
+    w.show(a, [a]); await w.refresh()
+    const first = await until(async () => call(a, 'join').catch(() => null))
+    w.show(b, [a, b]); await until(async () => call(b, 'join').catch(() => null))
+    const before = [get(a).generation, get(b).generation]
+    const next = mode === 'replaced' && await plugin()
+    const gate = Promise.withResolvers()
+    let inspections = 0
+    w.client.rpc = () => ({ async inspect(input) {
+      if (store.observe({ sessionLimit: 3, messageLimit: 3, messageId: null }).messages.length) {
+        inspections++
+        if (next) return next.rpc.inspect(input)
+        if (mode === 'hung') await gate.promise // RPC ignores cancellation and answers late.
+        else if (inspections === 1 || mode === 'persistent') throw new DOMException('timeout', 'TimeoutError')
+      }
+      return rpc.inspect(input)
+    } })
+    const sent = await call(b, 'send', { target: first.shortcode, body: 'verify' })
+    const delivery = () => store.getDelivery(sent.messageId, get(a).address).delivery
+    try {
+      await until(() => delivery().detail?.startsWith('opencode-'))
+      assert.equal(delivery().state, mode === 'once' ? 'accepted' : 'failed')
+      if (next) {
+        await until(() => !get(a).online && !get(b).online)
+        assert.equal(delivery().detail, 'opencode-stale-window')
+      } else {
+        if (mode !== 'hung') assert.ok(inspections >= 2)
+        if (mode !== 'once') assert.equal(delivery().detail, 'opencode-instance-unavailable')
+        if (mode === 'persistent') await w.refresh()
+        assert.ok(get(a).online && get(b).online)
+        assert.deepEqual([get(a).generation, get(b).generation], before)
+      }
+    } finally { gate.resolve() }
+    await delay(80)
+    assert.equal(w.prompts.length, mode === 'once' ? 1 : 0)
+    assert.equal(delivery().attemptCount, 1)
+  })
+}
+
+test('a transient RPC timeout during registration, refresh or tool lookup preserves the owner', async t => {
+  const { open, call, get, rpc } = await fixture(t)
+  const w = open()
+  await w.refresh()
+  let fail = true
+  w.client.rpc = () => ({ async inspect(input) {
+    if (fail) {
+      fail = false
+      throw new DOMException('timeout', 'TimeoutError')
+    }
+    return rpc.inspect(input)
+  } })
+  w.show(a, [a])
+  await until(() => !fail)
+  const generation = get(a).generation
+  await w.refresh()
+  await until(async () => call(a, 'join').catch(() => null))
+  fail = true
+  await w.refresh()
+  fail = true
+  assert.equal((await call(a, 'identity')).joined, true)
+  assert.equal(get(a).generation, generation)
+})

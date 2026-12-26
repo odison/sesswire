@@ -13,9 +13,24 @@ const rpc = { id: 'sesswire', methods: { inspect: {
 
 export const directory = env => join(localPaths(env).root, 'opencode')
 
-export async function inspectService(client) {
+// Some native calls can settle after cancellation. Do not wait for a late
+// answer or use it as proof of the current service instance.
+export async function within(signal, task) {
+  signal.throwIfAborted()
+  let abort
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try { return await Promise.race([task(), cancelled]) }
+  finally { signal.removeEventListener('abort', abort) }
+}
+
+export async function inspectService(client, deadline) {
   const probe = randomUUID()
-  const result = await client.rpc(rpc).inspect({ probe }, { signal: AbortSignal.timeout(2500) })
+  const timeout = AbortSignal.timeout(2500)
+  const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout
+  const result = await within(signal, () => client.rpc(rpc).inspect({ probe }, { signal }))
   if (result?.probe !== probe || !UUID.test(result.instance)) throw new Error('opencode-instance-unavailable')
   return result.instance
 }

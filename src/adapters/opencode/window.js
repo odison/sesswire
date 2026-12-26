@@ -1,10 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { createSessionClient, reconnectDelay } from '../session-client.js'
 import { connectWindow } from './channel.js'
 import { readEndpoint } from './discovery.js'
-import { directory, inspectService } from './service.js'
+import { directory, inspectService, within } from './service.js'
 import { deliver } from './delivery.js'
 
-export function createWindow({ ui, data, client }, { env = process.env, ...options } = {}) {
+export function createWindow({ ui, data, client }, { env = process.env, queueTimeoutMs = 10000, ...options } = {}) {
   const opened = new Set()
   const entries = new Map()
   const closing = new Map()
@@ -25,6 +26,7 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
   }
   function stop(entry) {
     entries.delete(entry.id)
+    entry.stop.abort()
     const { channel } = entry.link
     if (channel.connected) channel.release(entry.binding ?? { nativeId: entry.id })
     if (!entry.client) return // Reopened and closed again while waiting for the previous owner.
@@ -43,18 +45,44 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
     for (const entry of entries.values()) stop(entry)
     connection.channel.close()
   }
-  async function verify(connection) {
-    try {
-      if (connection === link && await inspectService(client) === connection.instance && connection === link && connection.channel.connected) return true
-    } catch { /* No proof of service continuity. */ }
-    lose(connection)
+  async function verify(connection, deadline) {
+    // A missed probe proves neither continuity nor replacement. Refresh can
+    // wait for its next tick. An active operation retries only its inspection.
+    while (connection === link && connection.channel.connected && !deadline?.aborted) {
+      let instance
+      try { instance = await inspectService(client, deadline) }
+      catch {
+        if (!deadline || deadline.aborted) return false
+        await delay(100, undefined, { signal: deadline }).catch(() => {})
+        continue
+      }
+      if (instance !== connection.instance) lose(connection)
+      return connection === link && connection.channel.connected && !deadline?.aborted
+    }
     return false
+  }
+  function register(entry) {
+    const binding = entry.binding
+    if (entry.ready || !binding) return
+    entry.ready = (async () => {
+      const deadline = AbortSignal.any([entry.stop.signal, AbortSignal.timeout(5500)])
+      if (!await verify(entry.link, deadline) || !current(entry, binding)) return false
+      try { return await entry.link.channel.bind(binding) }
+      catch { return false }
+    })()
+    void entry.ready.then(ok => {
+      if (!ok && entry.binding === binding) entry.ready = undefined // Retry on refresh.
+    })
   }
   async function handle(frame) {
     const entry = entries.get(frame.nativeId)
     const binding = entry?.binding
     if (!binding || binding.bindingId !== frame.bindingId || binding.generation !== frame.generation ||
-        !await verify(entry.link) || !current(entry, binding)) throw new Error('opencode-stale-window')
+        !current(entry, binding)) throw new Error('opencode-stale-window')
+    const deadline = AbortSignal.any([entry.stop.signal, AbortSignal.timeout(5500)])
+    const verified = await verify(entry.link, deadline)
+    if (!current(entry, binding)) throw new Error('opencode-stale-window')
+    if (!verified) throw new Error('opencode-instance-unavailable')
     try { return await entry.client.callTool(entry.id, frame.name, frame.args) }
     catch (error) {
       if (error.message === 'invalid-identity') throw new Error('router-upgrade-required')
@@ -62,7 +90,7 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
     }
   }
   async function start(id) {
-    const entry = { id, link }
+    const entry = { id, link, stop: new AbortController() }
     const { channel } = link
     entries.set(id, entry)
     // A second observe before the old client's offline acknowledgement would
@@ -80,23 +108,26 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
     function observed(session) {
       if (entries.get(id) !== entry || !session.bindingId || session.nativeId !== id) return
       if (entry.binding?.bindingId === session.bindingId && entry.binding.generation === session.generation) return
-      const binding = { nativeId: id, bindingId: session.bindingId, generation: session.generation }
-      entry.binding = binding
-      entry.ready = (async () => {
-        if (!await verify(entry.link) || !current(entry, binding)) return false
-        try { return await channel.bind(binding) }
-        catch { lose(entry.link); return false }
-      })()
+      entry.binding = { nativeId: id, bindingId: session.bindingId, generation: session.generation }
+      entry.ready = undefined
+      register(entry)
     }
     async function enqueue(nativeId, text, signal, messageId) {
       const binding = entry.binding
-      if (nativeId !== id || !binding || !await entry.ready || !await verify(entry.link) || !current(entry, binding)) {
-        return { outcome: 'failed', evidence: 'opencode-stale-window' }
-      }
+      const stale = { outcome: 'failed', evidence: 'opencode-stale-window' }
+      if (nativeId !== id || !binding || !current(entry, binding)) return stale
+      // Finish preflight before the shared client's queue-observation timeout.
+      // Only a prompt that has actually started can have an unknown outcome.
+      const deadline = AbortSignal.any([signal, entry.stop.signal, AbortSignal.timeout(Math.floor(queueTimeoutMs * 0.9))])
+      register(entry)
+      const ready = await within(deadline, () => entry.ready).catch(() => false)
+      const verified = ready && await verify(entry.link, deadline)
+      if (!current(entry, binding)) return stale
+      if (!verified || deadline.aborted) return { outcome: 'failed', evidence: 'opencode-instance-unavailable' }
       return deliver({ client, nativeId, text, signal, messageId, current: () => current(entry, binding) })
     }
     try {
-      entry.client = createSessionClient({ ...options, env, product: 'opencode', displayName: 'OpenCode CLI',
+      entry.client = createSessionClient({ ...options, env, queueTimeoutMs, product: 'opencode', displayName: 'OpenCode CLI',
         projectPath: process.cwd(), watchDisconnect: true, onObserved: observed,
         onWarning: () => { problem = 'router-config-invalid' },
         retryDelay(attempt, conflict) {
@@ -135,7 +166,10 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
       if (!visible(id)) opened.delete(id)
       if (!opened.has(id) || !root(id)) {
         if (entries.has(id)) stop(entries.get(id))
-      } else if (link?.channel.connected && !entries.has(id)) void start(id)
+      } else if (link?.channel.connected) {
+        if (entries.has(id)) register(entries.get(id))
+        else void start(id)
+      }
     }
   }
   async function check() {
@@ -153,7 +187,7 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
     if (await verify(connection)) update()
   }
   function refresh() {
-    if (!closed && !checking) checking = check().catch(() => lose(link)).finally(() => { checking = undefined })
+    if (!closed && !checking) checking = check().catch(() => {}).finally(() => { checking = undefined })
     return checking
   }
   async function close() {
