@@ -46,6 +46,8 @@ The [adapter design](archive/engineering-history/specs/2026-12-26-opencode-adapt
 
 Windows tests with OpenCode 2.5.1, a temporary router and a scripted local model exercised all nine tools, linked replies in both directions, zero delivery attempts while the recipient window was closed, and recovery of the original shortcode on reopen. Run the [isolated acceptance check](../tools/acceptance/opencode/smoke.py) from the repository root with Python, pywinpty, OpenCode CLI and Node.js 24 on PATH. The check loads both plugin entry points in a disposable profile. The installer does not configure these plugins yet.
 
+If a session is still closing, reopening it waits for the previous client to release its binding. Closing the tab again or switching away during that wait cancels the reopen. A competing owner reports `active-runtime-binding`. A transient service inspection timeout keeps existing bindings online. The adapter retries the inspection before submission. A failed check leaves the prompt unsent. A missing receipt after submission yields `unknown` and does not trigger a resend.
+
 Three limits apply.
 
 - Windows that share a tab list can remove each other's background tabs. A visited root stays bound while its tab exists or the window shows that root or one of its child pages. Reopening a shared tab elsewhere does not restore this window's released binding.
