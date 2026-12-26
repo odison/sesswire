@@ -46,78 +46,49 @@ See the [compatibility matrix](docs/harness-compatibility.md) for verification c
 
 ## Quick start
 
-Use PowerShell, Node.js 24 or later and npm. Start each terminal in the Sesswire repository root. Check that both agents can chat with your usual accounts or providers.
+On Windows, use PowerShell, Git, Node.js 24 or later and npm. Check that both agents can chat with your usual accounts or providers. For macOS, see the [foreground guide](docs/operations/macos.md) (Chinese, pending verification on a Mac).
 
-### 1. Start the router
+### 1. Install the router and select products
 
-```powershell
-.\install.ps1 -Startup
-```
-
-This installs dependencies, runs the tests, starts the background router and enables startup at Windows sign-in. Omit `-Startup` on the first install to skip automatic startup.
-
-Fully close and reopen your terminals and agent apps to load the new environment variables. In a fresh terminal, run:
+From a clean Git checkout, install the Codex and Claude integrations. For an existing router or database, read the [upgrade and rollback instructions](docs/getting-started/install.md#upgrade) first.
 
 ```powershell
+.\install.ps1 -Products codex,claude
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
 npm run status
 npm run open-console
 ```
+
+The installer runs `npm ci` and `npm test` in a separate version directory before switching `app\current` and starting the background service. Changing branches in the checkout leaves the installed release in place. Add `-Startup` for Windows sign-in. Run `.\install.ps1` without flags for interactive selection, or use `-NonInteractive` alone for the router only. Existing product choices are retained.
 
 The [web console](http://127.0.0.1:43129/console/) connects automatically. A fresh install has no sessions until you connect an agent. You can also [check the router from the terminal](#web-console-and-cli).
 
 ### 2. Connect two sessions
 
-**Terminal 1 · Codex CLI.** If Sesswire MCP is already configured, start Codex as usual. Otherwise use this command:
+The installer leaves user environment variables and the Codex status bar unchanged. Product settings contain no router token. Adapters read the local credentials and `router.json` themselves. Codex sessions still need an explicit `sesswire_join`.
+
+**Terminal 1 · Codex CLI.** Use a version that supports `queue`. The installer adds the Sesswire MCP entry to `config.toml` and preserves existing settings and comments. Start `codex` as usual.
+
+**Terminal 2 · Claude Code.** Run `claude` and approve the local plugin if prompted. The installer registers the local marketplace at `app\current`. Start a new session to load an upgraded version.
 
 <details>
-<summary>Load Sesswire for this Codex session only</summary>
+<summary>Use GitHub Copilot CLI as the recipient (experimental)</summary>
 
-Make sure `codex.exe` is on PATH and supports `queue`. Use a checkout path without single quotes.
-
-```powershell
-$adapter = (Resolve-Path -LiteralPath '.\src\adapters\codex-mcp.js').Path.Replace('\', '/')
-$env:CODEX_COMMAND = (Get-Command codex.exe -ErrorAction Stop).Source
-$mcpEnv = "'SESSWIRE_URL','SESSWIRE_TOKEN','SESSWIRE_NAMESPACE','CODEX_COMMAND'"
-if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
-& $env:CODEX_COMMAND -a on-request `
-  -c "mcp_servers.sesswire.command='node'" `
-  -c "mcp_servers.sesswire.args=['$adapter']" `
-  -c "mcp_servers.sesswire.env_vars=[$mcpEnv]" `
-  -c 'mcp_servers.sesswire.required=true'
-```
-
-</details>
-
-**Terminal 2 · Claude Code.** Start Claude with the local plugin:
-
-```powershell
-$plugin = (Resolve-Path -LiteralPath '.\src\adapters\claude-code').Path
-claude --plugin-dir $plugin
-```
-
-<details>
-<summary>Use GitHub Copilot CLI instead of Claude Code (experimental)</summary>
-
-Load the plugin from this checkout and approve the extension launch. Keep the session open to receive messages. See the [Windows guide](docs/getting-started/install.md#copilot) for prompt mode and the offline test.
-
-```powershell
-$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
-copilot --experimental --plugin-dir $plugin
-```
+In the repository root, run `.\install.ps1 -Products copilot -AcceptExperimental` if you agree to enable experimental features. Start `copilot` and approve the extension launch. Keep the session open to receive messages. See the [Windows guide](docs/getting-started/install.md#copilot) for prompt mode and offline tests.
 
 </details>
 
 <details>
-<summary>Use Qoder CLI instead of Claude Code (experimental)</summary>
+<summary>Use Qoder CLI as the recipient (experimental)</summary>
 
-Install Qoder CLI and sign in. The launcher opens a separate SDK session. Its startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
+With Qoder CLI installed and signed in, run `.\install.ps1 -Products qoder` in the repository root. Leave automatic joining enabled for this test. The launcher opens a separate SDK session, and its startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
 
 ```powershell
 $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
-npm run qoder:session
+node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 ```
 
-The launcher joins automatically if there is no `integrations.json`. Otherwise it follows the [Qoder setting](docs/adapter-contract.md#qoder-launcher). To join explicitly even when automatic joining is off, run `npm run qoder:session -- --join`. Each launch creates a new SDK session. The command cannot resume a previous session.
+The launcher follows the [Qoder automatic joining setting](docs/adapter-contract.md#qoder-launcher). To join explicitly even when automatic joining is off, append `--join` to the command. Each launch creates a new SDK session. The command cannot resume a previous session.
 
 A local Codex → Qoder → Codex test on December 24, 2026 verified the reply text and message ID.
 
@@ -148,7 +119,7 @@ Look for `PONG SW-42` in the **original Codex session** and the linked reply in 
 
 ### Open the web console
 
-Run **`npm run open-console`** from the repository root to check the router, start it if needed and open the browser. **`npm run console`** opens the same page and requires a running router.
+Run **`npm run open-console`** from `%LOCALAPPDATA%\Sesswire\app\current` to check the router, start it if needed and open the browser. **`npm run console`** opens the same page and requires a running router.
 
 The default address is [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/). The root path `/` redirects there. If an older router shows `{"error":"unauthorized"}` at `/`, use the full link. For a custom port, replace only `43129`. The router requires `127.0.0.1` and rejects `localhost`.
 
@@ -231,4 +202,4 @@ The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-sta
 - **Run the router:** [Recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) (Chinese)
 - **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
 
-Use `npm run stop` and `npm run start:background` to stop and restart the router. Before moving or upgrading the checkout, stop it from the old directory and keep `%LOCALAPPDATA%\Sesswire` to preserve identities, names and history. Run `npm test` for the automated checks.
+Run `npm run stop` and `npm run start:background` from `app\current` to stop and restart the router. Upgrades rehearse migration on a database copy. Read the [rollback warning](docs/getting-started/install.md#upgrade) before restoring a backup that predates new messages. From the repository root, `.\install.ps1 -Uninstall codex` removes one integration and `.\install.ps1 -Uninstall all` removes all integrations and stops the router. Program files and data are retained. Run `npm test` for the automated checks.

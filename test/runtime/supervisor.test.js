@@ -265,7 +265,9 @@ test('Windows stop retains the PID on timeout and can stop a supervisor between 
   await mkdir(runtime, { recursive: true })
   await mkdir(scripts)
   await mkdir(join(local, 'Sesswire'))
-  await copyFile(new URL('../../scripts/stop.ps1', import.meta.url), join(scripts, 'stop.ps1'))
+  for (const script of ['stop.ps1', 'resolve-install.ps1']) {
+    await copyFile(new URL('../../scripts/' + script, import.meta.url), join(scripts, script))
+  }
   const script = join(runtime, 'supervisor.js')
   await writeFile(script, 'process.send("ready"); process.on("disconnect", () => process.exit())')
   const owner = spawn(process.execPath, [script], { env, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })

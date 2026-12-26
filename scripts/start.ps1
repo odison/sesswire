@@ -1,9 +1,13 @@
-param([switch]$Wait)
+param([switch]$Wait, [switch]$RecordCandidate)
 
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+. (Join-Path $PSScriptRoot 'resolve-install.ps1')
+$repo = Get-SesswireRoot (Split-Path -Parent $PSScriptRoot)
 $supervisorScript = Join-Path $repo 'src\runtime\supervisor.js'
 $dataDir = Join-Path $env:LOCALAPPDATA 'Sesswire'
+if ((Test-Path -LiteralPath (Join-Path $dataDir 'app\restore.json')) -and $env:SESSWIRE_INSTALL_START -ne '1') {
+  throw 'An interrupted installation needs recovery. Run the installer first.'
+}
 $pidPath = Join-Path $dataDir 'supervisor.pid'
 $logPath = Join-Path $dataDir 'supervisor.log'
 $errorLogPath = Join-Path $dataDir 'supervisor.error.log'
@@ -12,7 +16,7 @@ $startLockPath = Join-Path $dataDir 'supervisor.start.lock'
 try { $startLock = [System.IO.File]::Open($startLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) }
 catch { throw 'Another Sesswire start is already in progress.' }
 try {
-  $env:SESSWIRE_URL = if ($env:SESSWIRE_URL) { $env:SESSWIRE_URL } elseif ($env:SESSWIRE_PORT) { "http://127.0.0.1:$($env:SESSWIRE_PORT)" } else { 'http://127.0.0.1:43129' }
+  $env:SESSWIRE_URL = Get-SesswireUrl
   try {
     $routerUri = [System.Uri]$env:SESSWIRE_URL
     if ($routerUri.Scheme -ne 'http' -or $routerUri.Host -ne '127.0.0.1' -or $routerUri.AbsolutePath -notin @('/', '') -or $routerUri.Query -or $routerUri.Fragment -or $routerUri.Port -lt 1 -or $routerUri.Port -gt 65535) { throw 'invalid-url' }
@@ -35,7 +39,7 @@ try {
     $token = (Get-Content -LiteralPath (Join-Path $dataDir 'router.token') -Raw).Trim()
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
       try {
-        $response = Invoke-RestMethod -Method Post -Uri ($env:SESSWIRE_URL + '/v1/health') -Headers @{ Authorization = "Bearer $token" } -Body '{}' -ContentType 'application/json' -TimeoutSec 2
+        $response = Invoke-RestMethod -Method Post -Uri ($env:SESSWIRE_URL + '/v1/health') -Headers @{ Authorization = "Bearer $token" } -Body '{}' -ContentType 'application/json' -TimeoutSec 2 -MaximumRedirection 0
         if ($response.ready -eq $true) {
           Write-Host "Sesswire router healthy at $env:SESSWIRE_URL"
           return
@@ -48,11 +52,29 @@ try {
 
   $node = Get-Command node -ErrorAction Stop
   # A moved checkout or a reused PID alone cannot establish ownership.
-  & $node.Source --disable-warning=ExperimentalWarning (Join-Path $PSScriptRoot 'check-start.js')
+  & $node.Source --disable-warning=ExperimentalWarning (Join-Path $repo 'scripts\check-start.js')
   if ($LASTEXITCODE -ne 0) { throw 'Cannot start Sesswire. Stop the previous instance from its original directory before upgrading.' }
 
+  if ($RecordCandidate) {
+    $marker = Join-Path $dataDir 'app\restore.json'
+    $journal = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($journal.release -ne (Split-Path -Leaf $repo) -or $journal.candidate -or $journal.phase -ne 'starting') {
+      throw 'Unexpected candidate in installation journal.'
+    }
+  }
   $process = Start-Process -FilePath $node.Source -ArgumentList @('"' + $supervisorScript + '"') -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errorLogPath -PassThru
   Set-Content -LiteralPath $pidPath -Value $process.Id -Encoding ascii
+  if ($RecordCandidate) {
+    $journal.candidate = @{ pid = $process.Id; started = [string]$process.StartTime.ToUniversalTime().Ticks; directory = $repo }
+    $temporary = $marker + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+      [IO.File]::WriteAllText($temporary, ($journal | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
+      [IO.File]::Replace($temporary, $marker, ($temporary + '.old'))
+    } finally {
+      [IO.File]::Delete($temporary)
+      [IO.File]::Delete($temporary + '.old')
+    }
+  }
   Write-Host "Sesswire supervisor started (PID $($process.Id))."
 
   if ($Wait) {
@@ -66,7 +88,9 @@ try {
       }
       Start-Sleep -Milliseconds 250
     }
-    try { & (Join-Path $repo 'scripts\stop.ps1') | Out-Null } catch {}
+    if (-not $RecordCandidate) {
+      try { & (Join-Path $PSScriptRoot 'stop.ps1') | Out-Null } catch {}
+    }
     throw "Sesswire did not become healthy. See $errorLogPath"
   }
 } finally {
