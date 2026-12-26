@@ -239,13 +239,16 @@ test('the adapter can read a 500-session directory and a complete 256-member gro
   const client = createSessionClient({ product: 'codex', pollIntervalMs: 60000, ...metadata,
     env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' } })
   try {
-    const sender = await client.callTool('sender', 'sesswire_join')
-    const codes = [sender.shortcode]
+    // Seed peers before joining. Synchronous SQLite writes can otherwise
+    // block the event loop past the first heartbeat's HTTP deadline.
+    const codes = []
     for (let i = 1; i < 500; i++) {
       const peer = router.observe({ ...identity('copilot', 'test', 'peer-' + i, 'runtime-' + i), ...metadata })
       router.join(peer.address)
       codes.push(peer.shortcode)
     }
+    const sender = await client.callTool('sender', 'sesswire_join')
+    codes.unshift(sender.shortcode)
     const directory = await client.callTool('sender', 'sesswire_directory')
     assert.equal(directory.sessions.length, 500)
     assert.ok(directory.sessions.every(s => s.displayName === metadata.displayName && s.projectPath === metadata.projectPath))
