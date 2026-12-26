@@ -41,6 +41,8 @@ Only the first two layers can be inferred from a normal `accepted` delivery reco
 
 ### GitHub Copilot CLI verification
 
+On December 26, 2026, a Windows integration run used Codex CLI 0.177.4 and GitHub Copilot CLI 1.0.129 with their configured model providers and the installed local router. Codex sent a PING, Copilot replied with a linked PONG, and Codex reported the reply ID. A second request stayed pending with zero attempts while Copilot was offline. After `--resume`, Copilot kept its shortcode and returned a linked review suggestion. A second restart in Windows Terminal left all four messages at one accepted delivery attempt each. This run covered one pair of sessions on one computer.
+
 The following checks passed on Windows with CLI 1.0.129, a temporary profile, an isolated router and scripted local model responses. They do not exercise a hosted model.
 
 - `node tools/probes/native/copilot-smoke.mjs` verifies a busy session queues one PING and returns a linked PONG. After exit it sends a second PING while offline and uses `--resume` to verify the same native ID, address, shortcode and membership, with a single delivery and linked reply.

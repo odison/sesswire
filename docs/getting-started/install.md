@@ -63,6 +63,8 @@ if ($env:CODEX_HOME) { $mcpEnv += ",'CODEX_HOME'" }
 
 确认 `joined` 为 `true`。如需发现其他会话，可调用 `sesswire_directory`；已知短码时可直接发送。
 
+如果 `/mcp verbose` 列出了 Sesswire 的 7 个工具，模型却找不到它们，可先用 `codex features list` 确认当前版本提供 `mcp_lazy_stdio_startup`。用上面的命令重新启动时，在 `-a on-request` 后面加上 `--disable mcp_lazy_stdio_startup`。本机使用 Codex CLI 0.177.4 这样启动后，模型成功调用了工具。该参数只影响本次启动。
+
 ### 选择 A：Claude Code
 
 ```powershell
@@ -108,6 +110,15 @@ copilot --experimental --plugin-dir $plugin
 ```
 
 按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 返回了入队消息 ID，模型是否处理需要另行核对。
+
+在 Copilot 终端里输入 `/model` 可以切换本会话的模型。若要换到另一个终端，先用 `/session id` 记下 Copilot 会话 ID，再用 `/exit` 退出。回到仓库根目录，将下面的 `<session-id>` 替换为该 ID，保留引号。这里要用 Copilot 的原生 ID，Sesswire 短码仅用于路由。
+
+```powershell
+$plugin = (Resolve-Path -LiteralPath '.\src\adapters\copilot').Path
+copilot --experimental --plugin-dir $plugin --resume='<session-id>'
+```
+
+按提示确认扩展启动，再调用 `sesswire_identity`。已加入的会话会沿用原短码，离线期间排队的消息会继续投递。
 
 使用 `-p` 单次运行时，先在当前 PowerShell 设置 `$env:GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = 'true'`，并预先批准扩展启动和所需工具。下面的离线测试脚本会在子进程中设置该变量，只预先允许 `extension-launch(plugin:sesswire:sesswire)`、`custom-tool(sesswire_identity)`、`custom-tool(sesswire_join)` 和 `custom-tool(sesswire_reply)`。
 
