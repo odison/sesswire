@@ -199,3 +199,64 @@ test('one group send can be consumed independently by two OpenCode roots', async
   assert.notEqual(w.prompts[0].id, w.prompts[1].id)
   for (const prompt of w.prompts) assert.ok(prompt.text.includes(sent.messageId))
 })
+
+for (const cancel of [false, true]) {
+  test('reopening while a prompt drains waits for the old owner, cancel=' + cancel, async t => {
+    const { open, call, get, store } = await fixture(t)
+    const gate = Promise.withResolvers()
+    let observes = 0
+    const w = open({ prompt: () => gate.promise, retryDelay: () => 30000, fetchImpl(url, init) {
+      if (url.endsWith('/observe') && JSON.parse(init.body).nativeId === a) observes++
+      return fetch(url, init)
+    } })
+    w.show(a, [a]); await w.refresh()
+    const first = await until(async () => call(a, 'join').catch(() => null))
+    w.show(b, [a, b]); await until(async () => call(b, 'join').catch(() => null))
+    const sent = await call(b, 'send', { target: first.shortcode, body: 'hold' })
+    await until(() => w.prompts.length)
+    const count = observes
+    const generation = get(a).generation
+    try {
+      w.show(b, [b]); w.show(a, [a, b])
+      await delay(60)
+      assert.equal(observes, count)
+      await assert.rejects(call(a, 'identity'), /active-runtime-binding/)
+      if (cancel) w.show(b, [b])
+    } finally { gate.resolve() }
+    await until(() => store.getDelivery(sent.messageId, get(a).address).delivery.state === 'accepted')
+    if (cancel) {
+      await until(() => !get(a).online)
+      await delay(80)
+      assert.equal(observes, count)
+      await assert.rejects(call(a, 'identity'), /no-open-window/)
+    } else {
+      await until(() => get(a).generation > generation && get(a).online)
+      assert.equal(get(a).shortcode, first.shortcode)
+    }
+    assert.equal(w.prompts.length, 1)
+  })
+}
+
+test('a second service with an occupied session reports the actual binding conflict', async t => {
+  const { open, plugin, call } = await fixture(t)
+  const first = open()
+  first.show(a, [a]); await first.refresh()
+  await until(async () => call(a, 'join').catch(() => null))
+  const second = await plugin()
+  const other = open()
+  other.client.rpc = () => second.rpc
+  other.show(a, [a]); await other.refresh()
+  await until(async () => second.call(a, 'identity').then(() => false, e => e.message !== 'opencode-no-open-window'))
+  await assert.rejects(second.call(a, 'join'), /active-runtime-binding/)
+  assert.equal((await call(a, 'identity')).joined, true)
+})
+
+test('safe tool argument diagnostics distinguish missing input and oversized text', async t => {
+  const { open, call } = await fixture(t)
+  const w = open()
+  w.show(a, [a]); await w.refresh()
+  const peer = await until(async () => call(a, 'join').catch(() => null))
+  await assert.rejects(call(a, 'send', { target: peer.shortcode }), /missing-tool-argument/)
+  await assert.rejects(call(a, 'send', { target: peer.shortcode, body: 'a'.repeat(16385) }), /message-too-large/)
+  await assert.rejects(call(a, 'reply', { body: 'private', message_id: 'wrong' }), /invalid-reply/)
+})

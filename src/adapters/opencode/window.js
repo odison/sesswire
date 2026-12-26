@@ -1,4 +1,4 @@
-import { createSessionClient } from '../session-client.js'
+import { createSessionClient, reconnectDelay } from '../session-client.js'
 import { connectWindow } from './channel.js'
 import { readEndpoint } from './discovery.js'
 import { directory, inspectService } from './service.js'
@@ -7,7 +7,7 @@ import { deliver } from './delivery.js'
 export function createWindow({ ui, data, client }, { env = process.env, ...options } = {}) {
   const opened = new Set()
   const entries = new Map()
-  const closing = new Set()
+  const closing = new Map()
   let link, checking, closed = false
 
   function root(id) {
@@ -20,21 +20,22 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
       (ui.tabs.enabled() && ui.tabs.list().some(tab => tab.sessionID === id))
   }
   function current(entry, binding) {
-    return !closed && link?.channel.connected && entries.get(entry.id) === entry &&
+    return !closed && entry.link === link && link?.channel.connected && entries.get(entry.id) === entry &&
       entry.binding === binding && root(entry.id) && visible(entry.id)
   }
   function stop(entry) {
     entries.delete(entry.id)
     const { channel } = entry.link
     if (channel.connected) channel.release(entry.binding ?? { nativeId: entry.id })
+    if (!entry.client) return // Reopened and closed again while waiting for the previous owner.
     // Do not let close() abort observation of a prompt already submitted. The
     // shared client's timeout still bounds this wait and records unknown.
     const done = (async () => {
       if (entry.draining) await entry.draining
       await entry.client.close()
     })()
-    closing.add(done)
-    void done.finally(() => closing.delete(done))
+    closing.set(entry.id, done)
+    void done.finally(() => closing.delete(entry.id))
   }
   function lose(connection) {
     if (!connection || link !== connection) return
@@ -60,10 +61,21 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
       throw error
     }
   }
-  function start(id) {
+  async function start(id) {
     const entry = { id, link }
     const { channel } = link
     entries.set(id, entry)
+    // A second observe before the old client's offline acknowledgement would
+    // cause a full conflict backoff, even for a single window.
+    const previous = closing.get(id)
+    if (previous) {
+      channel.problem(id, 'active-runtime-binding')
+      await previous
+      if (!current(entry) || !await verify(entry.link) || !current(entry)) {
+        if (entries.get(id) === entry) stop(entry)
+        return
+      }
+    }
     let problem = 'router-unavailable'
     function observed(session) {
       if (entries.get(id) !== entry || !session.bindingId || session.nativeId !== id) return
@@ -87,6 +99,10 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
       entry.client = createSessionClient({ ...options, env, product: 'opencode', displayName: 'OpenCode CLI',
         projectPath: process.cwd(), watchDisconnect: true, onObserved: observed,
         onWarning: () => { problem = 'router-config-invalid' },
+        retryDelay(attempt, conflict) {
+          if (conflict) problem = 'active-runtime-binding'
+          return (options.retryDelay ?? reconnectDelay)(attempt, conflict)
+        },
         async fetchImpl(url, init) {
           const response = await (options.fetchImpl ?? fetch)(url, init)
           if (url.endsWith('/observe') && response.status === 400) problem = 'router-upgrade-required'
@@ -119,7 +135,7 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
       if (!visible(id)) opened.delete(id)
       if (!opened.has(id) || !root(id)) {
         if (entries.has(id)) stop(entries.get(id))
-      } else if (link?.channel.connected && !entries.has(id)) start(id)
+      } else if (link?.channel.connected && !entries.has(id)) void start(id)
     }
   }
   async function check() {
@@ -144,7 +160,7 @@ export function createWindow({ ui, data, client }, { env = process.env, ...optio
     closed = true
     lose(link)
     await checking
-    await Promise.all(closing)
+    await Promise.all(closing.values())
   }
   return { update, refresh, close }
 }
