@@ -199,9 +199,15 @@ test('a fully escaped maximum body survives send and claim without blocking the 
   const { service, router } = fixture(t)
   const { port } = await listen(service)
   const prompts = []
+  const nativeIds = []
   const client = createSessionClient({ product: 'copilot', pollIntervalMs: 10,
     env: { SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'test' },
-    enqueue: async (_, prompt) => { prompts.push(prompt); return { outcome: 'accepted', evidence: 'test' } } })
+    enqueue: async (_, prompt, signal, messageId) => {
+      assert.ok(signal instanceof AbortSignal)
+      nativeIds.push(messageId)
+      prompts.push(prompt)
+      return { outcome: 'accepted', evidence: 'test' }
+    } })
   try {
     const { shortcode } = await client.callTool('receiver', 'sesswire_join')
     const sender = router.observe(identity('codex', 'test', 'sender', 'runtime'))
@@ -218,6 +224,7 @@ test('a fully escaped maximum body survives send and claim without blocking the 
     const deadline = Date.now() + 5000
     while (prompts.length < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
     assert.equal(prompts.length, 2)
+    assert.deepEqual(nativeIds, ids)
     for (const [i, id] of ids.entries()) {
       assert.equal(prompts[i], '[Sesswire message ' + id + ' from ' + sender.shortcode + ']\n' + bodies[i] +
         '\n\nTo reply, call sesswire_reply with message_id "' + id + '".')
