@@ -25,7 +25,8 @@ export function createQoderSdkSession({
   sdk,
   fetchImpl = fetch,
   cwd = process.cwd(),
-  autoJoin,
+  autoJoin = false,
+  explicitJoin = false,
   onWarning,
   pollIntervalMs = 1000,
   heartbeatIntervalMs = 5000,
@@ -198,7 +199,7 @@ export function createQoderSdkSession({
             if (nativeId) throw new Error('Qoder SDK session identity changed')
             nativeId = message.session_id
             // SDK output must keep flowing while the local router reconnects.
-            void client.start(nativeId, { autoJoin }).then(session => settleReady(null, identity(session)))
+            void client.start(nativeId, { autoJoin, explicitJoin }).then(session => settleReady(null, identity(session)))
           }
           if (message?.type === 'result' && message.is_error && !readySettled) {
             settleReady(new Error(message.error_message || message.errors?.[0] || 'Qoder SDK session failed'))

@@ -96,11 +96,16 @@ function launcherFixture(t) {
       return next(specifier, context)
     } })
     export const qodercliAuth = () => ({})
-    export const tool = () => ({})
+    let leave, identity
+    export function tool(name, description, schema, handler) {
+      if (name === 'sesswire_leave') leave = handler
+      if (name === 'sesswire_identity') identity = handler
+      return { name }
+    }
     export const createSdkMcpServer = config => config
     const done = Promise.withResolvers()
     export function query({ prompt }) {
-      const timer = setTimeout(() => { console.log('unexpected timeout'); done.resolve() }, 2500)
+      const timer = setTimeout(() => { console.log('unexpected timeout'); done.resolve() }, 4000)
       return {
         async *[Symbol.asyncIterator]() {
           const input = await prompt.next()
@@ -113,18 +118,42 @@ function launcherFixture(t) {
     }
     const mode = process.env.TEST_MODE
     let unavailable = mode.includes('offline')
+    let joinAttempts = 0
+    let disconnected = false
     const session = { online: true, joined: false, left: mode.includes('left'), shortcode: '@ABCDE', bindingId: 'binding', generation: 1 }
     globalThis.fetch = async (url, init) => {
       const payload = JSON.parse(init.body)
       if (unavailable) { unavailable = false; throw new Error('router stopped') }
+      if (url.endsWith('/observe') && disconnected) {
+        console.log('reconnected ' + (session.left ? 'left' : 'active'))
+        setTimeout(done.resolve, 10)
+      }
       if (url.endsWith('/join')) {
         console.log('join ' + (Object.hasOwn(payload, 'automatic') ? String(payload.automatic) : 'explicit'))
+        joinAttempts++
+        if (mode.includes('join-outage') && joinAttempts === 1) throw new Error('router stopped before join')
         if (mode.includes('old') && 'automatic' in payload) return Response.json({ error: 'invalid-fields' }, { status: 400 })
+        if (mode === 'leave-race' && payload.automatic) return Response.json({ session: { ...session, left: true } })
         session.joined = true
         session.left = false
+        if (mode.includes('lost-ack') && joinAttempts === 1) {
+          if (mode === 'lost-ack-leave') { session.joined = false; session.left = true }
+          throw new Error('lost join response')
+        }
+      }
+      if (url.endsWith('/leave')) {
+        console.log('left by tool')
+        session.joined = false
+        session.left = true
       }
       if (url.endsWith('/claim')) {
-        setTimeout(done.resolve, 10)
+        if (!session.joined) console.log('unexpected claim')
+        if (mode === 'leave-reconnect' && !disconnected) {
+          await leave({})
+          disconnected = true
+          unavailable = true
+          await identity({})
+        } else setTimeout(done.resolve, 10)
         return Response.json({ message: null })
       }
       if (url.endsWith('/offline')) console.log('binding released')
@@ -161,7 +190,7 @@ test('Qoder launcher exits before SDK startup on disabled or broken settings wit
   const launch = launcherFixture(t)
   for (const data of ['{', 'null', qoderSettings(false), qoderSettings('true'), qoderSettings(true).replace('qoder', 'codex'), qoderSettings(true).replace('1', '2')]) {
     const result = launch(data)
-    assert.match(result.stderr, /--join/)
+    assert.match(result.stderr, /npm run qoder:session -- --join.*new SDK session.*cannot resume/i)
     assert.equal(result.stdout, '')
     assert.equal(result.status, 1)
   }
@@ -174,13 +203,14 @@ test('Qoder launcher exits before SDK startup on disabled or broken settings wit
 
 test('Qoder launcher explains a prior exit or old router, releases the binding and never falls back', t => {
   const launch = launcherFixture(t)
-  for (const [mode, reason] of [['left', /left.*--join/], ['offline-old', /router-upgrade-required/]]) {
+  for (const [mode, reason] of [['left', /left/], ['leave-race', /left/], ['offline-old', /router-upgrade-required/]]) {
     const result = launch(undefined, mode)
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, reason)
+    assert.match(result.stderr, /npm run qoder:session -- --join.*new SDK session.*cannot resume/i)
     assert.doesNotMatch(result.stderr, /joined as/)
     assert.match(result.stdout, /binding released/)
-    assert.doesNotMatch(result.stdout, /unexpected timeout|join explicit/)
+    assert.doesNotMatch(result.stdout, /unexpected timeout|unexpected claim|join explicit/)
     assert.equal((result.stdout.match(/join true/g) ?? []).length, mode === 'left' ? 0 : 1)
   }
 })
@@ -196,7 +226,37 @@ test('Qoder --join requests one explicit join even when automatic joining is dis
   }
 })
 
-test('Qoder automatic activation uses the guarded join and honors a leave on reopen', async t => {
+test('Qoder --join waits through an interrupted request and checks membership before retrying', t => {
+  const launch = launcherFixture(t)
+  for (const [mode, count] of [['join-outage-left', 2], ['lost-ack', 1]]) {
+    const result = launch('{', mode, ['--join'])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /retry/i)
+    assert.match(result.stderr, /joined as @ABCDE/)
+    assert.deepEqual(result.stdout.match(/join \w+/g), Array(count).fill('join explicit'))
+    assert.equal(result.stdout.match(/READY/g)?.length, 1)
+    assert.doesNotMatch(result.stdout, /unexpected timeout/)
+  }
+})
+
+test('Qoder --join never overwrites a later leave, including after a lost acknowledgement', t => {
+  const launch = launcherFixture(t)
+  const lost = launch(undefined, 'lost-ack-leave', ['--join'])
+  assert.equal(lost.status, 1, lost.stderr)
+  assert.match(lost.stderr, /left.*--join/)
+  assert.doesNotMatch(lost.stderr, /joined as/)
+  assert.deepEqual(lost.stdout.match(/join \w+/g), ['join explicit'])
+  assert.match(lost.stdout, /binding released/)
+  const result = launch(undefined, 'leave-reconnect', ['--join'])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stderr, /joined as @ABCDE/)
+  assert.match(result.stdout, /left by tool/)
+  assert.match(result.stdout, /reconnected left/)
+  assert.deepEqual(result.stdout.match(/join \w+/g), ['join explicit'])
+  assert.doesNotMatch(result.stdout, /unexpected timeout/)
+})
+
+test('Qoder SDK defaults to observing even with an enabled installation and honors a leave on reopen', async t => {
   const f = await fixture(t)
   const requests = []
   const root = join(f.dir, 'Sesswire')
@@ -220,7 +280,10 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
     assert.deepEqual(harness.received, [])
     return { ready, close, call, join: session.join }
   }
-  const a = await start('original')
+  const defaults = await start('defaults')
+  assert.equal(defaults.ready.joined, false)
+  assert.deepEqual(requests, [])
+  const a = await start('original', true)
   assert.equal(a.ready.joined, true)
   assert.equal(requests[0].namespace, 'from-file')
   assert.deepEqual(requests.map(r => r.automatic), [true])
@@ -235,6 +298,44 @@ test('Qoder automatic activation uses the guarded join and honors a leave on reo
   assert.deepEqual(requests.map(r => r.automatic), [true, undefined])
   const c = await start('other', false)
   assert.equal(c.ready.joined, false)
+})
+
+test('Qoder explicit startup clears a previous leave once and preserves a subsequent leave on recovery', async t => {
+  const f = await fixture(t)
+  const nativeId = 'explicit-startup'
+  const prior = f.router.observe({ product: 'qoder', namespace: 'qoder-test-profile', nativeId, runtimeId: 'previous' })
+  f.router.leave(prior.address)
+  f.store.setOffline(prior.address, prior.bindingId, prior.generation)
+  const harness = createSdkHarness(nativeId)
+  const joins = []
+  let disconnect = false
+  let recovered = false
+  const session = createQoderSdkSession({ env: envFor(f), sdk: harness.sdk, explicitJoin: true, heartbeatIntervalMs: 20,
+    async fetchImpl(url, init) {
+      if (url.endsWith('/join')) joins.push(JSON.parse(init.body))
+      if (disconnect && url.endsWith('/heartbeat')) throw new Error('router stopped')
+      const response = await fetch(url, init)
+      if (disconnect && url.endsWith('/observe')) {
+        disconnect = false
+        recovered = true
+      }
+      return response
+    } })
+  const completion = session.run()
+  t.after(async () => { await session.close(); await completion })
+  const ready = await session.ready
+  assert.equal(ready.shortcode, prior.shortcode)
+  assert.equal(ready.joined, true)
+  assert.equal(ready.left, false)
+  const reply = await harness.toolDefinitions.get('sesswire_leave').handler({})
+  assert.ok(!reply.isError, reply.content[0].text)
+  disconnect = true
+  await waitFor(() => recovered, 'failed to observe again after an outage')
+  const identity = await harness.toolDefinitions.get('sesswire_identity').handler({})
+  assert.equal(JSON.parse(identity.content[0].text).left, true)
+  assert.equal(f.store.getSessionByAddress(prior.address).joined, false)
+  assert.deepEqual(joins.map(request => Object.hasOwn(request, 'automatic')), [false])
+  assert.deepEqual(harness.received, [])
 })
 
 test('Qoder SDK stays available on invalid router settings and closes a pending first binding', async t => {

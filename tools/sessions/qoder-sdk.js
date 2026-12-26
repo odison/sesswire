@@ -14,6 +14,7 @@ const printAssistantText = message => {
   }
 }
 
+const joinHint = 'Pass --join to the launcher or run npm run qoder:session -- --join to join a new SDK session. This command cannot resume a previous session.'
 let session
 let stopping = false
 const stop = async signal => {
@@ -32,11 +33,11 @@ try {
   // This standalone command predates the installer. Preserve its behavior
   // only when there is no installation record at all.
   if (!explicit && !readAutoJoin(process.env, 'qoder', { whenMissing: true })) {
-    throw new Error('Automatic joining is disabled for Qoder. Run with --join to join explicitly.')
+    throw new Error('Automatic joining is disabled for Qoder. ' + joinHint)
   }
   const allowedTools = process.env.SESSWIRE_QODER_ALLOWED_TOOLS?.split(',').map(name => name.trim())
   let warning
-  const sdk = createQoderSdkSession({ autoJoin: !explicit, allowedTools, onMessage: printAssistantText,
+  const sdk = createQoderSdkSession({ autoJoin: !explicit, explicitJoin: explicit, allowedTools, onMessage: printAssistantText,
     onWarning: message => { warning = message } })
   if (warning) throw new Error(warning)
   session = sdk
@@ -47,12 +48,11 @@ try {
   const identity = await session.ready.finally(() => clearTimeout(timer))
   if (!identity.online) process.stderr.write('[Qoder Sesswire] waiting for a router binding, retrying in the background\n')
   const bound = await session.firstBinding
-  if (warning) throw new Error(warning)
+  if (warning) throw new Error(warning + '. ' + joinHint)
   if (bound && !stopping) {
-    if (bound.left && !explicit) throw new Error('This session left Sesswire. Run with --join to rejoin explicitly.')
-    const member = explicit && !bound.joined ? await session.join() : bound
-    if (!member.joined) throw new Error('Session did not join Sesswire.')
-    process.stderr.write(`[Qoder Sesswire] joined as ${member.shortcode}, SDK session ${identity.nativeId}\n`)
+    if (bound.left) throw new Error('This session left Sesswire. ' + joinHint)
+    if (!bound.joined) throw new Error('Session did not join Sesswire.')
+    process.stderr.write(`[Qoder Sesswire] joined as ${bound.shortcode}, SDK session ${identity.nativeId}\n`)
   }
   await completion
 } catch (error) {

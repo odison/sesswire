@@ -108,14 +108,20 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 - **Codex CLI** obtains the native thread ID on an MCP tool call. It retries observation for known threads. Automatic joining remains disabled until the status provider can identify the active thread.
 - **Claude Code** registers tools at `session.start` and uses the current session ID. Only interactive sessions with the `claude` switch enabled can automatically join. A one-shot `-p` invocation cannot. Subagents share the main session identity.
 - **GitHub Copilot CLI** starts background observation when `joinSession` returns and reads the `copilot` switch. It checks every tool invocation against that session ID, including subagent calls. The CLI normally skips extensions with `-p`. If a user forces the extension to load there, it cannot reliably identify that mode. A nonempty message ID from `session.send({ prompt, mode: 'enqueue' })` confirms queue acceptance only. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
-- **Qoder** uses the SDK's `system/init` session ID and an input queue. The SDK option `autoJoin: true` uses the guarded automatic request. When omitted, the adapter reads the `qoder` switch. The launcher opens a separate SDK session. Its initial READY prompt may cost a model call. Directly opened Qoder CLI and desktop sessions are outside this integration.
+- **Qoder** uses the SDK's `system/init` session ID and an input queue. Direct calls to `createQoderSdkSession` default to `autoJoin: false` regardless of installation settings. Pass `autoJoin: true` for a guarded automatic request. Directly opened Qoder CLI and desktop sessions are outside this integration.
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.
 
 ### Qoder launcher
 
-When automatic joining is disabled, the launcher exits before starting the SDK or sending READY. Run `npm run qoder:session -- --join` or pass `--join` to the installed command for an explicit join at startup. This leaves the installation settings unchanged. Without the flag, a recorded exit or unsupported automatic request ends the launcher with an explanation. It never retries an automatic request as an ordinary join.
+Run `npm run qoder:session` to open a new SDK session. The initial READY prompt may cost one model call. The launcher joins automatically when `integrations.json` is absent. If the file exists, only version 1 with `products.qoder.autoJoin` set to `true` enables automatic joining.
+
+Without `--join`, disabled automatic joining stops the launcher before SDK startup or READY. A recorded exit or an older router rejecting the automatic request causes the launcher to explain the reason, close the session and exit with a nonzero status. It never falls back to an ordinary join.
+
+Run `npm run qoder:session -- --join` or append `--join` to the installed command for an explicit join, including on older routers. The launcher passes `explicitJoin: true` for this startup only. It creates a new SDK session and cannot resume a previous one. Installation settings stay unchanged.
+
+During a router outage the launcher keeps the SDK running and retries the binding without sending READY again. It checks membership before retrying an interrupted join. Once membership is confirmed, a later disconnect cannot replay the explicit join or undo a subsequent leave.
 
 The SDK's `ready` promise can resolve while the router is offline. The launcher waits for `firstBinding` to report the first successful observation, including after a retry, before reporting membership. Closing the session before that observation resolves `firstBinding` to `null`.
 

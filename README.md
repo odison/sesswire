@@ -117,7 +117,7 @@ $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
 npm run qoder:session
 ```
 
-The launcher joins automatically if there is no `integrations.json`. With an installation record, it follows the [Qoder setting](docs/adapter-contract.md#starting-and-reconnecting). If automatic joining is off or you previously left, run `npm run qoder:session -- --join` to join explicitly.
+The launcher joins automatically if there is no `integrations.json`. Otherwise it follows the [Qoder setting](docs/adapter-contract.md#qoder-launcher). To join explicitly even when automatic joining is off, run `npm run qoder:session -- --join`. Each launch creates a new SDK session. The command cannot resume a previous session.
 
 A local Codex → Qoder → Codex test on December 24, 2026 verified the reply text and message ID.
 

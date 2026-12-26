@@ -147,7 +147,7 @@ export function createSessionClient({
   const joined = new Set()
   const observed = new Map()
   const observing = new Map()
-  const automatic = new Set()
+  const joinModes = new Map()
   const retries = new Map()
   let upgradeRequired = false
   const watches = new Map()
@@ -233,9 +233,10 @@ export function createSessionClient({
     retries.set(nativeId, { timer, conflict })
   }
 
-  async function start(nativeId, { autoJoin = readAutoJoin(env, product) } = {}) {
+  async function start(nativeId, { autoJoin = readAutoJoin(env, product), explicitJoin = false } = {}) {
     if (closed) return null
-    if (autoJoin === true) automatic.add(nativeId)
+    if (explicitJoin === true) joinModes.set(nativeId, 'explicit')
+    else if (autoJoin === true) joinModes.set(nativeId, 'automatic')
     // A failed first attempt leaves the native host and its tools available.
     try { return await observe(nativeId) } catch { return null }
   }
@@ -248,8 +249,20 @@ export function createSessionClient({
       let { session } = await post('/v1/session/observe', {
         ...identity(nativeId), displayName, projectPath
       })
+      const previous = observed.get(nativeId)
       observed.set(nativeId, session)
-      if (!closed && automatic.has(nativeId) && !upgradeRequired && !session.joined && !session.left) {
+      const mode = joinModes.get(nativeId)
+      if (!closed && mode === 'explicit') {
+        // A startup --join survives an outage only until membership is confirmed.
+        // After a lost response, respect a leave recorded since the first attempt.
+        const leftSinceAttempt = session.left && previous?.left === false
+        if (!session.joined && !leftSinceAttempt) {
+          const value = await post('/v1/session/join', identity(nativeId))
+          session = value.session
+          observed.set(nativeId, session)
+        }
+        joinModes.delete(nativeId)
+      } else if (!closed && mode === 'automatic' && !upgradeRequired && !session.joined && !session.left) {
         try {
           const value = await post('/v1/session/join', { ...identity(nativeId), automatic: true })
           session = value.session

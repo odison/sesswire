@@ -116,7 +116,7 @@ $env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
 npm run qoder:session
 ```
 
-没有 `integrations.json` 时，启动命令会自动加入。已有这个文件时，按 [Qoder 的自动加入设置](docs/operations/windows.md#会话自动加入与退出)执行。自动加入已关闭或会话曾主动退出时，可运行 `npm run qoder:session -- --join` 明确加入。
+没有 `integrations.json` 时，启动命令会自动加入。已有这个文件时，按 [Qoder 的自动加入设置](docs/operations/windows.md#会话自动加入与退出)执行。即使关闭了自动加入，也可运行 `npm run qoder:session -- --join` 明确加入。每次启动都会新建 SDK 会话，无法用这条命令恢复原会话。
 
 2026 年 12 月 24 日的本机 Codex → Qoder → Codex 往返测试核对了回复正文和消息 ID。
 

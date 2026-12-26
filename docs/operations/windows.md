@@ -102,10 +102,12 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 | --- | --- |
 | Claude Code | 交互会话启动时读取 `products.claude.autoJoin`。`-p` 不自动加入，子代理沿用主会话身份。 |
 | Copilot CLI | 扩展取得会话 ID 后读取 `products.copilot.autoJoin`。子代理沿用主会话身份。`-p` 默认不加载扩展，强制加载时无法可靠识别该模式。 |
-| Qoder SDK | 读取 `products.qoder.autoJoin`。启动命令会请求一次 READY，可能消耗一次模型调用。直接打开的 Qoder CLI 不接入。 |
+| Qoder SDK | 启动命令读取 `products.qoder.autoJoin`，首次请求 READY 可能消耗一次模型调用。直接调用 SDK 时 `autoJoin` 默认为 `false`。直接打开的 Qoder CLI 不接入。 |
 | Codex CLI | 首次调用工具后才绑定线程，当前仍需手动加入。 |
 
-Qoder 启动命令在自动加入关闭时会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因并退出。要明确加入，请运行 `npm run qoder:session -- --join`，或在安装后的启动命令末尾加 `--join`。此选项只对本次启动生效，不会改写安装设置。
+运行 `npm run qoder:session` 时，若已关闭自动加入，命令会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因、关闭会话并以非零退出码结束。
+
+要明确加入，请运行 `npm run qoder:session -- --join`，或在安装后的启动命令末尾加 `--join`。旧版路由器也支持这种方式。每次启动都会新建 SDK 会话，无法用这条命令恢复原会话。`--join` 只对本次启动生效，不会改写安装设置。路由器暂时不可用时，命令会保留会话并重试，不重复发送 READY。确认加入后，即使断线重连，也不会再次执行这次明确加入。
 
 调用 `sesswire_identity`（Claude Code 用 `mcp__sesswire__identity`）可查看短码、昵称、在线状态和加入状态。`left` 为 `true` 表示会话已主动退出，旧版路由器无法判断时返回 `null`。
 
