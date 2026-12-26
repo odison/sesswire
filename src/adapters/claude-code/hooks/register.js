@@ -1,3 +1,5 @@
+import { readRouterSettings, validNamespace } from './router-settings.js'
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHORTCODE = /^@[A-HJ-NP-Z2-9]{5}$/i
 const BODY_LIMIT = 16_384
@@ -43,7 +45,6 @@ const unusablePorts = new Set([
   4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080
 ])
 const isRouterPort = port => Number.isInteger(port) && port >= 1 && port <= 65535 && !unusablePorts.has(port)
-const validNamespace = value => typeof value === 'string' && value.length <= 128 && value.trim().length > 0 && !/[\0\uD800-\uDFFF]/u.test(value)
 const validBase = value => {
   if (typeof value !== 'string') return false
   const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(value)
@@ -77,31 +78,23 @@ async function configure($, state, event) {
   ])
   const interactive = event?.isInteractive === true && event.agentId == null
   const needsRouter = base == null || namespace == null
-  let root, router
-  state.configInvalid = false
+  let root, contents
   try {
     if (needsRouter || token == null || interactive) root = await localRoot($)
-    if (needsRouter && !root) throw new Error('router-config-invalid')
-    if (needsRouter && await $.fs.exists(root + '/router.json')) {
-      router = JSON.parse(await $.fs.read(root + '/router.json'))
-      if (!isRouterPort(router?.port) || !validNamespace(router.namespace) || Object.keys(router).length !== 2) {
-        throw new Error('router-config-invalid')
-      }
+    if (needsRouter && !root) contents = null
+    else if (needsRouter && await $.fs.exists(root + '/router.json')) contents = await $.fs.read(root + '/router.json') ?? null
+  } catch { contents = null }
+  const router = readRouterSettings(base, namespace, contents, isRouterPort)
+  state.configInvalid = !router
+  if (!router) {
+    state.base = undefined
+    if (interactive) {
+      try { await $.ui.toast('Sesswire router-config-invalid: 请检查本机 router.json') } catch {}
     }
-  } catch {
-    if (needsRouter) {
-      state.configInvalid = true
-      state.base = undefined
-      if (interactive) {
-        try { await $.ui.toast('Sesswire router-config-invalid: 请检查本机 router.json') } catch {}
-      }
-      return
-    }
+    return
   }
-  const url = base ?? 'http://127.0.0.1:' + (router?.port ?? 43129)
-  state.base = validBase(url) ? url : undefined
-  state.namespace = namespace ?? router?.namespace ?? 'local'
-  if (!validNamespace(state.namespace)) state.namespace = undefined
+  state.base = validBase(router.baseUrl) ? router.baseUrl : undefined
+  state.namespace = validNamespace(router.namespace) ? router.namespace : undefined
   state.token = typeof token === 'string' && token.length >= 32 ? token : undefined
   state.tokenPath = token == null && root ? root + '/router.token' : undefined
   state.autoJoin = false

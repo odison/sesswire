@@ -295,7 +295,9 @@ test('Claude reads router.json only for missing settings and applies each enviro
     const fake = installed()
     fake.env.SESSWIRE_URL = url
     fake.env.SESSWIRE_NAMESPACE = namespace
-    fake.files.set(config, url && namespace ? '{' : JSON.stringify({ port: 65535, namespace: 'configured' }))
+    fake.files.set(config, url && namespace ? '{' : JSON.stringify({
+      port: url ? 'invalid' : 65535, namespace: namespace ? null : 'configured'
+    }))
     await fake.start(interactive)
     await settle()
     assert.equal(fake.reads.includes(config), !url || !namespace)
@@ -315,6 +317,7 @@ test('Claude reports a damaged or inaccessible router.json once and sends no req
   for (const contents of ['{', 'unreadable', 'unknown', ...invalid.map(value => JSON.stringify(value))]) {
     const fake = installed()
     delete fake.env.SESSWIRE_NAMESPACE
+    delete fake.env.SESSWIRE_URL
     fake.files.set(config, contents)
     if (contents === 'unreadable') fake.$.fs.read = async () => { throw new Error('never-include') }
     if (contents === 'unknown') fake.$.fs.exists = async () => { throw new Error('never-include') }
@@ -328,6 +331,27 @@ test('Claude reports a damaged or inaccessible router.json once and sends no req
     assert.equal(fake.hasTimer(1000), false)
     assert.equal(fake.calls.length, 0)
   }
+})
+
+test('Claude picks up repaired router settings on session start without reading them during tool calls', async () => {
+  const fake = installed()
+  const path = 'C:/test/Sesswire/router.json'
+  delete fake.env.SESSWIRE_NAMESPACE
+  fake.files.set(path, '{' + fake.env.SESSWIRE_TOKEN)
+  await fake.start(interactive)
+  fake.files.set(path, JSON.stringify({ port: 12345, namespace: 'repaired' }))
+  const error = await fake.call('identity')
+  assert.equal(error.deny, 'router-config-invalid')
+  assert.equal(JSON.stringify([error, fake.warnings]).includes(fake.env.SESSWIRE_TOKEN), false)
+  assert.equal(fake.reads.filter(name => name === path).length, 1)
+  assert.equal(fake.calls.length, 0)
+  await fake.end()
+  fake.setId(ids.b)
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.calls[0].url, fake.env.SESSWIRE_URL + '/v1/session/observe')
+  assert.equal(fake.sessions.get(ids.b).namespace, 'repaired')
+  assert.equal(fake.sessions.get(ids.b).joined, true)
 })
 
 test('Claude stops automatic join on legacy invalid-fields and warns once without sending a prompt', async () => {

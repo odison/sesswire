@@ -109,7 +109,9 @@ test('adapters resolve the loopback port and namespace independently and only re
   for (const [overrides, settings] of [
     [{}, { port, namespace }],
     [{ SESSWIRE_URL: env.SESSWIRE_URL }, { port: 43128, namespace }],
+    [{ SESSWIRE_URL: env.SESSWIRE_URL }, { port: 'invalid', namespace }],
     [{ SESSWIRE_NAMESPACE: namespace }, { port, namespace: 'different' }],
+    [{ SESSWIRE_NAMESPACE: namespace }, { port, namespace: null }],
     [{ SESSWIRE_URL: env.SESSWIRE_URL, SESSWIRE_NAMESPACE: namespace }, null]
   ]) {
     const original = JSON.stringify(settings)
@@ -139,7 +141,7 @@ test('invalid or unreadable router.json keeps Copilot tools registered without a
     if (data === undefined) { rmSync(path); mkdirSync(path) } else writeFileSync(path, data)
     const warnings = []
     let requests = 0
-    const adapter = await connect({ env: { ...env, SESSWIRE_URL: undefined },
+    const adapter = await connect({ env: { LOCALAPPDATA: env.LOCALAPPDATA, SESSWIRE_TOKEN: token },
       fetchImpl() { requests++; throw new Error('unexpected router request') }, onWarning: text => warnings.push(text) })
     assert.equal(adapter.tools.size, 9)
     for (const name of ['identity', 'join']) {
@@ -154,6 +156,35 @@ test('invalid or unreadable router.json keeps Copilot tools registered without a
     await adapter.close()
     assert.equal(requests, 0)
   }
+})
+
+test('Copilot uses repaired settings only on restart and never exposes the token or falls back to a default port', async t => {
+  const { connect, env, root } = await fixture(t, enabled)
+  const path = join(root, 'router.json')
+  const requests = [], warnings = []
+  const options = {
+    sessionId: randomUUID(), env: { LOCALAPPDATA: env.LOCALAPPDATA, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: namespace },
+    onWarning: message => warnings.push(message), retryDelay: () => 10,
+    fetchImpl(url, init) {
+      requests.push(url)
+      if (!url.startsWith(env.SESSWIRE_URL + '/')) throw new Error('wrong endpoint')
+      return fetch(url, init)
+    }
+  }
+  writeFileSync(path, '{' + token)
+  const initial = await connect(options)
+  writeFileSync(path, JSON.stringify({ port: Number(new URL(env.SESSWIRE_URL).port), namespace: 'other' }))
+  await delay(30)
+  const failure = await initial.invoke('identity')
+  assert.match(failure.textResultForLlm, /router-config-invalid/)
+  assert.equal(JSON.stringify([warnings, failure]).includes(token), false)
+  assert.deepEqual(requests, [])
+  await initial.close()
+  const restarted = await connect(options)
+  assert.equal((await restarted.call('identity')).joined, true)
+  assert.equal(restarted.current().namespace, namespace)
+  assert.equal(requests[0], env.SESSWIRE_URL + '/v1/session/observe')
+  assert.equal(warnings.length, 1)
 })
 
 test('the fallback endpoint stays local and retries back off with jitter capped at thirty seconds', async t => {
