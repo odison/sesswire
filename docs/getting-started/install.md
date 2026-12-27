@@ -140,6 +140,12 @@ copilot
 
 按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 已收下消息并返回消息 ID，模型是否处理需要另行核对。Copilot 正忙时，消息会在当前步骤结束后加入正在进行的任务，正在等待的命令可能转到后台继续运行。
 
+安装器接入 Copilot 状态栏时，会把现有的 `statusLine.command` 保存在本机数据目录，并把它包装为 `app\current` 下的 Sesswire 状态栏命令。原命令仍会执行，输出会保留在 Sesswire 信息之前。若原配置没有 `refreshInterval`，安装器会写入 `1` 秒，因此原命令也会每秒执行一次。已有刷新周期会保持不变。
+
+状态栏格式无法识别、用户隐藏了自定义底栏，或发现来源不明的同名包装文件时，安装器只跳过状态栏接入并给出警告，Copilot 的收发接入仍会完成。请先处理冲突，再运行 `-Uninstall copilot` 后重新安装。卸载、回退和中断恢复会逐项撤销仍与 Sesswire 写入值一致的设置，用户后来修改的字段会保留。回退时，如果用户改过命令但它仍指向 Sesswire 包装器，安装器会拒绝回退，以免留下失效命令。
+
+原命令可能含有密钥。安装器只把它保存到 `%LOCALAPPDATA%\Sesswire\copilot-statusline.json` 和受保护的事务备份中，不写入日志、`integrations.json` 或警告，不在输出中回显命令内容。
+
 在 Copilot 终端里输入 `/model` 可以切换本会话的模型。若要换到另一个终端，先用 `/session id` 记下 Copilot 会话 ID，再用 `/exit` 退出。将下面的 `<session-id>` 换成该原生 ID，保留引号。Sesswire 短码仅用于路由。
 
 ```powershell
