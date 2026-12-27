@@ -12,6 +12,23 @@ const flag = 'tui_extensions_statusline = true'
 const provider = '{ server = "sesswire", tool = "sesswire_statusline" }'
 const mcp = '[mcp_servers.sesswire]'
 
+for (const operation of ['uninstall', 'recover', 'rollback']) {
+  test('Codex normalizing CRLF and adding screen reader detection does not prevent ' + operation, async t => {
+    const original = '# preserve\r\n[features] # existing\r\ndaemon_updates=false\r\n[tui]\r\nstatus_line=["model"]'
+    const { apply, read, path, uninstall, recover, warnings } = await fixture(t, original)
+    await apply(install)
+    const normalize = text => text.replaceAll('\r\n', '\n').replace('[tui]\n', '[tui]\nscreen_reader_detection_done = true\n')
+    const edited = normalize(await read())
+    await writeFile(path, edited)
+    if (operation === 'uninstall') await uninstall()
+    if (operation === 'recover') await recover()
+    if (operation === 'rollback') await apply({}, { rollback: true })
+    const expected = normalize(original) + (operation === 'rollback' ? '\n' + edited.slice(edited.indexOf(mcp)) : '')
+    assert.equal(await read(), expected)
+    assert.deepEqual(warnings, [])
+  })
+}
+
 test('a clean checkout imports the installer before npm ci and uses the prepared release for Codex', async t => {
   const { root, current, path, read } = await fixture(t)
   const source = join(root, 'checkout')

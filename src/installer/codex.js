@@ -82,6 +82,13 @@ export function addCodex(text, current, after = {
 }
 
 export function removeCodex(text, change) {
+  // Codex can rewrite the whole file with LF on first launch (for example
+  // when recording screen reader detection). Match our lines in that style
+  // without normalizing the user's file or ignoring any other differences.
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  if (eol !== change.eol && (!text.includes('\r\n') || !/(?<!\r)\n/.test(text))) {
+    change = { ...change, eol, separator: change.separator ? eol : '' }
+  }
   if (change.key !== key) return removeSetting(text, change)
   const { entries } = declarations(text)
   const start = entries[0]
