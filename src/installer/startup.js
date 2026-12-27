@@ -7,7 +7,7 @@ const source = join(import.meta.dirname, '../..')
 
 // Keep the same launch scripts and router.json reader even when current points
 // to a checkout predating the installer. Never patch a verified release.
-export async function installLaunchers(root) {
+export async function installLaunchers(root, platform = process.platform) {
   const bin = join(root, 'bin')
   for (const name of ['', 'src', 'src/core', 'src/runtime', 'src/installer']) {
     const dir = join(bin, name)
@@ -18,7 +18,8 @@ export async function installLaunchers(root) {
   for (const file of ['core/text.js', 'runtime/is-main.js', 'runtime/port.js', 'installer/files.js', 'installer/router-settings.js']) {
     await atomicWrite(join(bin, 'src', file), await readFile(join(source, 'src', file)))
   }
-  for (const file of ['resolve-install.ps1', 'stop.ps1', 'start.ps1']) {
+  const scripts = platform === 'darwin' ? ['mac-supervisor.mjs'] : ['resolve-install.ps1', 'stop.ps1', 'start.ps1']
+  for (const file of scripts) {
     await atomicWrite(join(bin, file), await readFile(join(source, 'scripts', file)))
   }
 }

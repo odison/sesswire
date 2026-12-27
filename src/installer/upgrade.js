@@ -35,7 +35,7 @@ async function checkPort(port) {
   await new Promise(resolve => server.close(resolve))
 }
 
-async function healthy(root, port) {
+export async function healthy(root, port) {
   const token = (await readOptional(join(root, 'router.token')))?.trim()
   if (!token) return false
   try {
