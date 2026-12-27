@@ -74,7 +74,8 @@ export function createStatusLine() {
       publish()
     },
     fail(nativeId, conflict = false) {
-      if (enabled && (nativeId == null || nativeId === id)) publish({ disconnected: true, conflict })
+      // An unaddressed failure only applies before a new ID has been selected.
+      if (enabled && nativeId === id) publish({ disconnected: true, conflict })
     }
   }
 }

@@ -351,6 +351,39 @@ test('Claude isolates windows, ignores child completion and clears the old displ
   assert.equal(b.line(), '● SW ' + other)
 })
 
+test('Claude shows a disconnected footer when /resume selects a session still marked ended', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  fake.sessions.get(ids.a).nickname = '始皇'
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW 始皇 ' + target)
+  const delayed = fake.responseBarrier('/v1/session/heartbeat')
+  fake.heartbeat()
+  await delayed.arrived
+  await fake.end(ids.a, 'clear')
+  fake.setId(ids.b)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + other)
+  await fake.end(ids.b, 'resume')
+  assert.equal(fake.line(), '◌ SW 连接中')
+  const calls = fake.calls.length
+  fake.setId(ids.a)
+  fake.tick()
+  await settle()
+  const refreshes = fake.refreshes.length
+  delayed.release()
+  await settle()
+  fake.tick()
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.line('original'), 'original\n○ SW 已断开')
+  assert.equal(fake.refreshes.length, refreshes)
+  assert.equal(fake.calls.length, calls, 'the footer cannot reacquire an ended session')
+})
+
 test('Claude never republishes an earlier heartbeat over a completed leave', async () => {
   const fake = installed()
   await fake.start(interactive)

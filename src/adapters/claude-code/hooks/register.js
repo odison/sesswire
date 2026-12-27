@@ -451,6 +451,11 @@ async function tick($, state, generation) {
     if (state.closed || generation !== state.generation) return
     const nativeId = await $.session.id()
     flight.nativeId = nativeId
+    // /resume can select an ID ended earlier in this same window. The existing
+    // poller cannot bind it. Do not keep an unbound footer in “connecting”.
+    if (state.pollFlight === flight && generation === state.generation && state.ending.has(nativeId)) {
+      updateStatus($, state, 'fail')
+    }
     let handoff = state.handoffs.get(nativeId)
     if (handoff?.phase === 'submitting' || handoff?.result) return
     const observed = await backgroundBinding($, state, nativeId, generation)
