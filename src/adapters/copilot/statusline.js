@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { lstatSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
@@ -26,17 +26,17 @@ function savedCommand(env) {
     if (!info.isFile() || info.nlink !== 1 || info.size > 128 * 1024) return
     const { command } = JSON.parse(readFileSync(path, 'utf8'))
     if (typeof command !== 'string' || !command.trim() || command.includes('\0')) return
-    const home = env.HOME || homedir()
-    return command.replace(/^~(?=[\\/]|$)/, () => home)
-      .replace(/\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}|\$HOME\b/g, (_, name, fallback) =>
-        name && name !== 'HOME' ? env[name] || fallback || '' : home)
+    // Copilot 1.0.129 expands variables once, before the leading tilde and shell.
+    return command.replace(/\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}|\$([A-Za-z_]\w*)/g,
+      (match, name, fallback, bare) => Object.hasOwn(env, name ?? bare) ? env[name ?? bare] : fallback ?? match)
+      .replace(/^~(?=[\\/]|$)/, () => homedir())
   } catch { /* The original command is optional. */ }
 }
 
 function stopTree(child) {
   if (!child.pid) return
   if (windows) {
-    const kill = join(process.env.SystemRoot || 'C:\Windows', 'System32', 'taskkill.exe')
+    const kill = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
     execFile(kill, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 1000 }, error => {
       if (error) child.kill()
     })
@@ -48,7 +48,7 @@ function stopTree(child) {
 function originalOutput(command, input) {
   return new Promise(resolve => {
     const child = spawn(command, {
-      shell: true, detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+      shell: windows || !existsSync(command), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
       env: { ...process.env, SESSWIRE_COPILOT_STATUS_ACTIVE: '1' }
     })
     const chunks = []

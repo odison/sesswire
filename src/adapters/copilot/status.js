@@ -8,6 +8,7 @@ import { privateJsonFiles, privateMode } from '../../runtime/private-json.js'
 
 const directory = (env, id) => join(localPaths(env).root, 'copilot-status', id)
 const maxAge = 15000
+const retryRefreshMs = 5000
 const readable = info => process.platform === 'win32' || privateMode(info)
 
 // The wrapper only has a session ID. Prefer the live owner over a second
@@ -55,23 +56,27 @@ export function publishCopilotStatus(id, env, snapshot) {
       return
     }
     const { session, retrying, conflict, disconnected } = current
+    const updatedAt = Date.now()
     // A heartbeat replaces the session object. A stuck client must not refresh
     // a stale online result merely because the extension timer still runs.
     if (previous && previous.session === session && previous.retrying === retrying &&
-        previous.conflict === conflict && previous.disconnected === disconnected) return
-    const record = { id, updatedAt: Date.now(), retrying, conflict, disconnected }
+        previous.conflict === conflict && previous.disconnected === disconnected &&
+        (!(retrying || conflict) || updatedAt - previous.updatedAt < retryRefreshMs)) return
+    const record = { id, updatedAt, retrying, conflict, disconnected }
     if (session?.nativeId === id) {
       const { nickname, shortcode, online, joined, left } = session
       record.session = { nativeId: id, nickname, shortcode, online, joined, left }
     }
     const temp = path + '.' + randomUUID() + '.tmp'
+    let published = false
     try {
       await writeFile(temp, JSON.stringify(record), { flag: 'wx', mode: 0o600 })
       // No publication can race past synchronous stdin.end cleanup.
       if (stop.signal.aborted) return
       renameSync(temp, path)
-      previous = current
-    } finally { if (previous !== current) await unlink(temp).catch(() => {}) }
+      published = true
+      previous = { session, retrying, conflict, disconnected, updatedAt }
+    } finally { if (!published) await unlink(temp).catch(() => {}) }
   }
 
   function refresh() {
