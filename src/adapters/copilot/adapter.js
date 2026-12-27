@@ -1,4 +1,5 @@
 import { createSessionClient, sessionTools } from '../session-client.js'
+import { publishCopilotStatus } from './status.js'
 
 export async function attachCopilot({ joinSession, ...options }) {
   let session
@@ -36,5 +37,9 @@ export async function attachCopilot({ joinSession, ...options }) {
     throw new Error('Copilot CLI did not supply a session ID')
   }
   void client.start(nativeId)
-  return { close: client.close }
+  const stopStatus = publishCopilotStatus(nativeId, options.env, () => {
+    if (session.sessionId !== nativeId) return null
+    return client.snapshot?.(nativeId) ?? { disconnected: true }
+  })
+  return { async close() { await Promise.all([stopStatus(), client.close()]) } }
 }

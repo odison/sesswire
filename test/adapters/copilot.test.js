@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -89,6 +89,74 @@ async function waitFor(check, message) {
 }
 
 const enabled = JSON.stringify({ version: 1, products: { copilot: { autoJoin: true } }, changes: [] })
+
+function statusFiles(root, id) {
+  const dir = join(root, 'copilot-status', id)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter(name => name.endsWith('.json')).map(name => join(dir, name))
+}
+
+async function waitStatus(root, id, matches) {
+  const deadline = Date.now() + 15000
+  do {
+    for (const file of statusFiles(root, id)) {
+      const record = JSON.parse(readFileSync(file, 'utf8'))
+      if (matches(record)) return { file, record }
+    }
+    await delay(30)
+  } while (Date.now() < deadline)
+  assert.fail('No matching Copilot status file for ' + id)
+}
+
+test('Copilot publishes only private display fields, follows membership and removes its own record', async t => {
+  const { root, connect } = await fixture(t)
+  const a = await connect()
+  const { shortcode } = await a.call('identity')
+  const { file } = await waitStatus(root, a.sessionId, s => s.session?.joined === false)
+  if (process.platform === 'win32') {
+    const check = '$ErrorActionPreference = "Stop"; $rules = [IO.FileInfo]::new($env:SW_TEST_FILE).GetAccessControl().Access; ' +
+      'if ($rules.Count -ne 1 -or $rules[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -ne [Security.Principal.WindowsIdentity]::GetCurrent().User) { exit 1 }'
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], {
+      windowsHide: true, env: { ...process.env, SW_TEST_FILE: file }
+    })
+  } else {
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assert.equal(statSync(join(root, 'copilot-status', a.sessionId)).mode & 0o777, 0o700)
+  }
+  await a.call('join')
+  await a.call('rename', { nickname: '始皇' })
+  const { record } = await waitStatus(root, a.sessionId, s => s.session?.nickname === '始皇')
+  assert.deepEqual(record.session, { nativeId: a.sessionId, nickname: '始皇', shortcode, online: true, joined: true, left: false })
+  assert.ok(!JSON.stringify(record).includes(token))
+  assert.ok(!JSON.stringify(record).includes(a.current().runtimeId))
+  await a.call('leave')
+  await waitStatus(root, a.sessionId, s => s.session?.left === true)
+  const b = await connect({ sessionId: a.sessionId })
+  await waitStatus(root, a.sessionId, s => s.conflict)
+  await b.close()
+  assert.deepEqual(statusFiles(root, a.sessionId), [file])
+  const closing = a.close()
+  // Windows Copilot can terminate the extension as soon as stdin.end returns.
+  assert.deepEqual(statusFiles(root, a.sessionId), [], 'cleanup must precede the first await')
+  await closing
+  assert.deepEqual(statusFiles(root, a.sessionId), [])
+})
+
+test('Copilot publishes a disconnection and recovery without changing delivery or automatic joining', async t => {
+  const { root, connect } = await fixture(t, enabled)
+  let online = true
+  const a = await connect({ retryDelay: () => 100, fetchImpl(url, init) {
+    if (!online) throw new Error('offline')
+    return fetch(url, init)
+  } })
+  const { record } = await waitStatus(root, a.sessionId, s => s.session?.joined)
+  online = false
+  await waitStatus(root, a.sessionId, s => s.retrying && !s.conflict)
+  online = true
+  const back = await waitStatus(root, a.sessionId, s => !s.retrying && s.session?.online)
+  assert.equal(back.record.session.shortcode, record.session.shortcode)
+  assert.deepEqual(a.inputs, [])
+})
 
 test('Copilot ignores broken, unknown or other product settings and uses explicit credentials first', async t => {
   const { connect, root } = await fixture(t)
