@@ -335,7 +335,12 @@ export function createSessionClient({
         if (observed.get(nativeId) !== session) return observed.get(nativeId)
         // Retain the proven native identity throughout an outage. observe preserves
         // persisted membership and refuses to replace another active runtime.
-        return observe(nativeId)
+        const pending = observe(nativeId)
+        // A stale heartbeat starts recovery immediately, without a retry timer.
+        // Keep the address visible but mark it offline until observation finishes.
+        const recovery = observing.get(nativeId)
+        if (recovery) recovery.retry ??= { conflict: false }
+        return pending
       }
       if (observed.get(nativeId) === session) scheduleRetry(nativeId, error)
       throw error

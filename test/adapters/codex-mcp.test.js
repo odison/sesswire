@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -803,7 +804,7 @@ async function displayFixture(t, options = {}, autoJoin = true) {
     const message = f.router.send({ senderAddress: sender.address, target: recipient.shortcode, body })
     return () => f.store.getDelivery(message.id, recipient.address).delivery
   }
-  return { ...f, adapter: open(), open, current, send, calls, requests }
+  return { ...f, home, adapter: open(), open, current, send, calls, requests }
 }
 
 const readStatus = async (adapter, ...args) => {
@@ -844,6 +845,38 @@ test('Codex only accepts display IDs from the advertised resource and never bloc
   assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
 })
 
+test('a resumed thread with usage answers before slow configuration and credential reads', async t => {
+  const { home, url, open, current } = await displayFixture(t)
+  const root = join(home, 'Sesswire')
+  writeFileSync(join(root, 'router.token'), token)
+  const adapter = open({ env: { LOCALAPPDATA: home, SESSWIRE_URL: url, SESSWIRE_NAMESPACE: 'test-profile' } })
+  const files = [join(root, 'integrations.json'), join(root, 'router.token')]
+  const events = []
+  const read = fs.readFileSync
+  const slow = t.mock.method(fs, 'readFileSync', (path, ...args) => {
+    if (files.includes(path)) {
+      events.push(path)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600)
+    }
+    return read(path, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const start = performance.now()
+    const first = await readStatus(adapter, threadA, { total: { total_input_tokens: 42 } })
+    const elapsed = performance.now() - start
+    events.push('response')
+    t.diagnostic('First read with usage took ' + elapsed.toFixed(1) + ' ms')
+    assert.match(JSON.stringify(first), /连接中/)
+    assert.ok(elapsed < 1000, 'first read exceeded the one-second deadline')
+    await waitFor(() => current()?.joined, 'background join missing')
+    assert.deepEqual(events, ['response', ...files])
+  } finally {
+    slow.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 test('status resources keep the native line and never reuse a nickname when the display switches', async t => {
   const { adapter, current } = await displayFixture(t)
   const show = async id => {
@@ -878,6 +911,27 @@ test('a provider forced over unsupported items warns instead of initiating auto-
   assert.match(response.result.contents[0].text, /task-progress/)
   await tick()
   assert.equal(requests.length, 0)
+})
+
+test('switching to unsupported status items releases the old display without claiming or binding the new ID', async t => {
+  const { adapter, current, requests, send, calls } = await displayFixture(t)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'initial binding missing')
+  const request = statusRead(threadB)
+  request.params._meta['com.openai/codex-statusline-state'].config = { statusline_items: ['task-progress'] }
+  const response = await adapter.handle(request)
+  assert.match(response.result.contents[0].text, /task-progress/)
+  const delivery = send('after display switch')
+  await waitFor(() => !current().online || delivery().attemptCount, 'old display was not released')
+  assert.equal(delivery().attemptCount, 0)
+  assert.equal(delivery().state, 'pending')
+  assert.equal(current().joined, true)
+  assert.equal(current().online, false)
+  assert.equal(requests.some(x => x.nativeId === threadB), false)
+  assert.equal(calls.length, 0)
+  await readStatus(adapter)
+  await waitFor(() => delivery().state === 'accepted', 'returning to the original display did not resume delivery')
+  assert.equal(calls.length, 1)
 })
 
 test('Codex tools never borrow display identity or auto-join background and exec threads', async t => {
@@ -932,6 +986,33 @@ for (const retry of [false, true]) {
     assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [undefined])
   })
 }
+
+test('a stale heartbeat hides the online marker throughout a pending re-observation', async t => {
+  const resume = deferred()
+  let stale = false
+  let held = false
+  let completed = 0
+  const { adapter, current } = await displayFixture(t, {
+    onObserved: () => completed++,
+    async fetchImpl(url, init) {
+      if (stale && url.endsWith('/heartbeat')) return Response.json({ error: 'stale-runtime-binding' }, { status: 409 })
+      if (stale && url.endsWith('/observe')) { held = true; await resume.promise }
+      return fetch(url, init)
+    }
+  })
+  const line = async () => (await readStatus(adapter)).children.at(-1).children[0]
+  await readStatus(adapter)
+  await waitFor(() => completed === 1, 'initial observation failed')
+  const code = current().shortcode
+  assert.equal(await line(), '● SW ' + code)
+  try {
+    stale = true
+    await waitFor(() => held, 'heartbeat did not trigger re-observation')
+    assert.equal(await line(), '○ SW ' + code + ' 已断开')
+  } finally { stale = false; resume.resolve() }
+  await waitFor(() => completed === 2, 're-observation did not finish')
+  assert.equal(await line(), '● SW ' + code)
+})
 
 test('a pending router retry keeps the previous binding offline until observation succeeds', async t => {
   const resume = deferred()

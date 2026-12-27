@@ -79,8 +79,12 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
     await client(thread).start(thread.id, { autoJoin })
   }
 
-  function read({ id, usage }) {
+  function read({ id, usage }, supported) {
     if (closed) return
+    // An unsupported display still replaces the previous one. Release it
+    // immediately, without creating a client or reserving firstId for this ID.
+    if (display && (display.thread.id !== id || !supported)) release()
+    if (!supported) return
     const thread = state(id)
     const count = usageCount(usage)
     if (count && count !== thread.count) {
@@ -88,8 +92,7 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
       thread.paused = false
       thread.count = count
     }
-    if (display?.thread !== thread) {
-      release()
+    if (!display) {
       firstId ??= id
       thread.displayed = true
       display = { thread }
@@ -101,7 +104,9 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
       display.started = true
       display.waiting = false
       const view = display
-      void bind(view).catch(() => { view.failed = true })
+      // Let the MCP response writer run before any synchronous file reads,
+      // even when a resumed thread can skip the daemon probe.
+      setImmediate(() => { void bind(view).catch(() => { view.failed = true }) })
     }
     if (display.waiting || thread.paused) return { waiting: true }
     if (display.failed) return { disconnected: true }

@@ -106,9 +106,9 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
       const state = request.params._meta?.['com.openai/codex-statusline-state']
       const thread = state?.thread
       let current = { disconnected: true }
-      if (typeof thread?.id === 'string' && UUID.test(thread.id) &&
-          checkCodexStatusline({ status_line: state.config?.statusline_items }).supported) {
-        try { current = bindings.read(thread) } catch { /* Preserve the native line. */ }
+      if (typeof thread?.id === 'string' && UUID.test(thread.id)) {
+        const { supported } = checkCodexStatusline({ status_line: state.config?.statusline_items })
+        try { current = bindings.read(thread, supported) } catch { /* Preserve the native line. */ }
       }
       const text = JSON.stringify(render(state, current))
       const { uri, mimeType } = statusResource
