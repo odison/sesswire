@@ -1,7 +1,8 @@
 import { readRouterSettings, validNamespace } from './router-settings.js'
+import { SHORTCODE } from './address-line.js'
+import { createStatusLine } from './statusline.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const SHORTCODE = /^@[A-HJ-NP-Z2-9]{5}$/i
 const BODY_LIMIT = 16_384
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const BODY_HINT = 'The body limit is ' + BODY_LIMIT + ' UTF-8 bytes.'
@@ -158,6 +159,7 @@ async function observe($, state, nativeId, generation = state.generation) {
   const caller = identity(state.namespace, state.runtimeId, nativeId)
   state.seen.add(nativeId)
   state.activeNativeId = nativeId
+  state.status.select($, nativeId)
   const result = await request($, state, '/v1/session/observe', {
     ...caller, displayName: null, projectPath: null
   })
@@ -181,23 +183,26 @@ async function observe($, state, nativeId, generation = state.generation) {
   state.bindings.set(nativeId, result.session)
   state.lost.delete(nativeId)
   state.invalid.delete(nativeId)
+  state.status.update($, result.session)
   return { caller, session: result.session }
 }
 
-function loseBinding(state, nativeId, binding) {
+function loseBinding($, state, nativeId, binding) {
   const current = state.bindings.get(nativeId)
   if (current && (current.bindingId !== binding.bindingId || current.generation !== binding.generation || current.runtimeId !== binding.runtimeId)) return
   state.bindings.delete(nativeId)
   state.lost.add(nativeId)
+  state.status.fail($, nativeId)
 }
 
 async function renewBinding($, state, caller, binding, generation) {
+  const revision = state.status.revision
   try {
     const result = await request($, state, '/v1/session/heartbeat', {
       ...caller, bindingId: binding.bindingId, generation: binding.generation
     }, { timeoutMs: 1000 })
     if (!sameBinding(result?.session, caller, binding)) {
-      loseBinding(state, caller.nativeId, binding)
+      loseBinding($, state, caller.nativeId, binding)
       state.invalid.add(caller.nativeId)
       throw new Error('router-binding-mismatch')
     }
@@ -205,9 +210,12 @@ async function renewBinding($, state, caller, binding, generation) {
       throw new Error('native-binding-changed')
     }
     state.bindings.set(caller.nativeId, result.session)
+    // A delayed heartbeat must not undo a newer membership or nickname change.
+    if (revision === state.status.revision) state.status.update($, result.session)
     return result.session
   } catch (error) {
-    if (error?.status === 409) loseBinding(state, caller.nativeId, binding)
+    if (error?.status === 409) loseBinding($, state, caller.nativeId, binding)
+    else if (revision === state.status.revision && live(state, caller.nativeId, generation)) state.status.fail($, caller.nativeId)
     throw error
   }
 }
@@ -216,6 +224,7 @@ async function renewBinding($, state, caller, binding, generation) {
 // A new native ID after /clear is free to start immediately.
 async function deferRetry($, state, nativeId, generation, error) {
   const conflict = error?.status === 409 && error.message === 'active-runtime-binding'
+  if (live(state, nativeId, generation)) state.status.fail($, nativeId, conflict)
   if (!conflict && error?.status && error.status < 500) return
   const now = await $.clock.now()
   const previous = state.retries.get(nativeId)
@@ -242,9 +251,11 @@ async function joinAutomatically($, state, caller, session, generation) {
   if (!live(state, id, generation) || state.bindings.get(id) !== session) return null
   if (!sameBinding(result?.session, caller, session)) {
     state.invalid.add(id)
+    state.status.fail($, id)
     return null
   }
   state.bindings.set(id, result.session)
+  state.status.update($, result.session)
   return { caller, session: result.session }
 }
 
@@ -254,6 +265,7 @@ async function backgroundBinding($, state, nativeId, generation) {
   if (!live(state, nativeId, generation) || state.invalid.has(nativeId)) return null
   const caller = identity(state.namespace, state.runtimeId, nativeId)
   state.activeNativeId = nativeId
+  state.status.select($, nativeId)
   const cached = state.bindings.get(nativeId)
   try {
     let current = cached ? { caller, session: await renewBinding($, state, caller, cached, generation) }
@@ -297,10 +309,11 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
   await $.tool.register(tool(name, description ?? 'Route an explicit Sesswire request using the current Claude Code session identity.', schema, readOnly))
   on('tool.call', { tool: fullName }, async ($call, event) => {
     const generation = state.generation
+    let nativeId
     try {
       if (state.configInvalid) return { deny: 'router-config-invalid' }
       if (!state.base || (!state.token && !state.tokenPath) || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
-      const nativeId = await $call.session.id()
+      nativeId = await $call.session.id()
       if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
       const retry = state.retries.get(nativeId)
       if (retry && await $call.clock.now() < retry.until) return { deny: retry.conflict ? 'active-runtime-binding' : 'router-unavailable' }
@@ -328,6 +341,8 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
         if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
         if (result?.session?.address !== session.address) return { deny: 'Sesswire session response did not match this session' }
         state.bindings.set(nativeId, result.session)
+        if (sameIdentity(result.session, caller)) state.status.update($call, result.session)
+        else state.status.fail($call, nativeId)
         return sessionResult(result.session, name === 'join')
       }
       if (method === 'nickname') {
@@ -335,6 +350,11 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
         try {
           const result = await request($call, state, path, payload)
           if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+          const current = state.bindings.get(nativeId)
+          const holder = name === 'rename' ? result?.shortcode : result?.holder
+          if (current?.shortcode === holder && sameBinding(current, caller, session)) {
+            state.status.update($call, { ...current, nickname: name === 'rename' ? result.nickname : null })
+          }
           return { result: JSON.stringify(result) }
         } catch (error) {
           if (error.status === 404 && error.message === 'not-found') return { deny: 'router-upgrade-required: 路由器需要升级' }
@@ -371,6 +391,9 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
     } catch (error) {
       const status = Number(error?.status)
       const code = typeof error?.message === 'string' ? error.message : ''
+      if (status === 409 && ['stale-runtime-binding', 'session-not-observed'].includes(code) && live(state, nativeId, generation)) {
+        state.status.fail($call, nativeId)
+      }
       if (status === 413 && code === 'message-too-large') return { deny: TOO_LARGE }
       if (status === 400 && code === 'invalid-message') return { deny: code }
       if (status === 404) return { deny: 'Sesswire target or message was not found' }
@@ -453,7 +476,7 @@ async function tick($, state, generation) {
           if (error.message === 'claim-no-longer-active') {
             if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
           }
-          else loseBinding(state, nativeId, observed.session)
+          else loseBinding($, state, nativeId, observed.session)
         }
         throw error
       }
@@ -465,6 +488,7 @@ async function tick($, state, generation) {
           !message || !validUuid(message.id) || message.recipientAddress !== observed.session.address || messageBodyError(message.body)) {
         state.handoffs.delete(nativeId)
         state.invalid.add(nativeId)
+        state.status.fail($, nativeId)
         return
       }
       handoff.attempt = attempt
@@ -501,7 +525,7 @@ async function tick($, state, generation) {
       } catch (error) {
         if (error?.status === 409) {
           if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
-          if (error.message === 'stale-runtime-binding' || error.message === 'session-not-observed') loseBinding(state, nativeId, handoff.session)
+          if (error.message === 'stale-runtime-binding' || error.message === 'session-not-observed') loseBinding($, state, nativeId, handoff.session)
         }
         throw error
       }
@@ -582,7 +606,7 @@ async function report($, state, handoff) {
 }
 
 export function register(on) {
-  const state = { base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
+  const state = { status: createStatusLine(on), base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
     timer: undefined, heartbeatTimer: undefined, pollFlight: undefined, heartbeatFlight: undefined,
     closed: false, activeNativeId: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
     generation: 0, bindings: new Map(), handoffs: new Map(), retries: new Map() }
@@ -597,6 +621,7 @@ export function register(on) {
     state.ending.add(nativeId)
     state.bindings.delete(nativeId)
     state.retries.delete(nativeId)
+    if (endsActive && !alreadyEnding) state.status.reset($, event.reason === 'clear' || event.reason === 'resume')
     const handoff = state.handoffs.get(nativeId)
     if (handoff && !['start', 'started', 'submitting'].includes(handoff.phase) && !handoff.result) state.handoffs.delete(nativeId)
     if (state.pollFlight?.nativeId === nativeId) state.pollFlight = undefined
@@ -626,6 +651,7 @@ export function register(on) {
   on('session.start', async ($, event, next) => {
     try {
       state.closed = false
+      state.status.reset($, event?.isInteractive === true && event.agentId == null)
       await configure($, state, event)
       state.runtimeId = 'claude-' + newId()
 
@@ -670,9 +696,10 @@ export function register(on) {
         state.timer = $.clock.every(1000, () => { void tick($, state, started) })
         state.heartbeatTimer = $.clock.every(5000, () => { void heartbeat($, state, started) })
         if (event?.isInteractive === true) void tick($, state, started)
-      }
+      } else state.status.fail($)
     } catch {
       // Registration errors are surfaced by the host. Do not start a partially configured poller.
+      state.status.fail($)
       if (state.timer) state.timer.cancel()
       if (state.heartbeatTimer) state.heartbeatTimer.cancel()
       state.timer = undefined

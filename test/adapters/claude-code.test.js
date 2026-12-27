@@ -21,6 +21,7 @@ async function waitFor(check, message) {
 }
 
 function host() {
+  const host = {}
   const hooks = new Map()
   const registered = []
   const sessions = new Map()
@@ -43,15 +44,17 @@ function host() {
   const files = new Map()
   const reads = []
   const warnings = []
+  const refreshes = []
   let now = 0
   register((name, matcher, handler) => {
     if (name === 'tool.call') hooks.set(matcher.tool, handler)
+    else if (name === 'ui.render') hooks.set(matcher.component, handler)
     else hooks.set(name, matcher)
   })
   const $ = {
     session: { id: async () => currentId, info: async () => ({ platform: 'windows' }) },
     env: { get: async name => env[name] ?? null },
-    ui: { toast: async text => warnings.push(text) },
+    ui: { toast: async text => warnings.push(text), invalidate: name => refreshes.push(name) },
     fs: { read: async path => {
       reads.push(path)
       if (!files.has(path)) throw new Error('file not found')
@@ -151,6 +154,10 @@ function host() {
   host.files = files
   host.reads = reads
   host.warnings = warnings
+  host.refreshes = refreshes
+  host.render = (props = {}, next = event => event) => hooks.get('StatusLine')?.($, { component: 'StatusLine', props }, next)
+  host.line = (text = null, props) => host.render({ text, ...props })?.props?.text
+  host.complete = event => hooks.get('turn.complete')?.($, event, value => value)
   host.advance = ms => { now += ms }
   host.push = value => pollQueue.push(value)
   host.results = results
@@ -213,6 +220,168 @@ function installed() {
   fake.files.set('C:/test/Sesswire/integrations.json', enabled)
   return fake
 }
+
+test('Claude renders the cached address synchronously and leaves the original text and props intact', async () => {
+  const fake = installed()
+  const gate = fake.barrier('/v1/session/observe')
+  await fake.start(interactive)
+  await gate.arrived
+  const text = '\x1b[36mwork\x1b[0m\n  branch  '
+  const props = Object.freeze({ text, maxRows: 3, columns: 40, isWorking: true })
+  try {
+    const calls = fake.calls.length
+    const reads = fake.reads.length
+    assert.deepEqual(fake.render(props), { component: 'StatusLine', props: { ...props, text: text + '\n◌ SW 连接中' } })
+    assert.equal(fake.line(), '◌ SW 连接中')
+    assert.equal(fake.calls.length, calls)
+    assert.equal(fake.reads.length, reads)
+  } finally { gate.release() }
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.line('', { isManaged: true, maxRows: 1 }), '● SW ' + target)
+  assert.equal(fake.line(text, { maxRows: 2 }), text)
+  assert.equal(fake.line(null, { maxRows: 0 }), null)
+  assert.equal(fake.line(text, { columns: 5 }), text)
+  assert.equal(fake.line(text + '\n'), text + '\n● SW ' + target)
+  const bad = { text, get maxRows() { throw new Error('bad viewport') } }
+  assert.equal(fake.render(bad).props, bad)
+  const invalidations = fake.refreshes.length
+  assert.ok(invalidations && fake.refreshes.every(x => x === 'ui.render'))
+  fake.tick()
+  await settle()
+  assert.equal(fake.refreshes.length, invalidations, 'unchanged heartbeat should not redraw')
+})
+
+test('Claude refreshes membership, nickname and transfer from trusted responses without waiting for a poll', async () => {
+  const fake = host()
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.line(), '– SW 未加入')
+  await fake.call('join')
+  assert.equal(fake.line(), '● SW ' + target)
+  const fetch = fake.$.http.fetch
+  fake.$.http.fetch = async (url, init) => {
+    const session = fake.sessions.get(ids.a)
+    if (url.endsWith('/rename')) {
+      session.nickname = '始皇9527'
+      return { ok: true, text: JSON.stringify({ shortcode: target, nickname: session.nickname }) }
+    }
+    if (url.endsWith('/transfer')) {
+      session.nickname = null
+      return { ok: true, text: JSON.stringify({ holder: target, recipient: other, nickname: '始皇9527' }) }
+    }
+    return fetch(url, init)
+  }
+  const before = fake.refreshes.length
+  await fake.call('rename', { nickname: '始皇' })
+  assert.equal(fake.line(), '● SW 始皇9527 ' + target)
+  await fake.call('leave')
+  assert.equal(fake.line(), '– SW 始皇9527 ' + target + ' 已退出')
+  await fake.call('transfer_nickname', { recipient: other })
+  assert.equal(fake.line(), '– SW ' + target + ' 已退出')
+  assert.ok(fake.refreshes.length >= before + 3)
+  const session = fake.sessions.get(ids.a)
+  session.nickname = '\x1b[31m李\n白\x1b[0m\x1b]0;SECRET\x07\u202e'
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.line(), '– SW 李白 ' + target + ' 已退出')
+  assert.equal(fake.line('work', { columns: 19 }), 'work\n– SW ' + target + ' 已退出')
+})
+
+test('Claude hides a stale binding before re-observation, then shows conflict, outage and recovery', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  const session = fake.sessions.get(ids.a)
+  const before = fake.refreshes.length
+  session.runtimeId = 'another-window'
+  fake.heartbeat()
+  await settle()
+  const offline = '○ SW ' + target + ' 已断开'
+  assert.equal(fake.line(), offline)
+  assert.ok(fake.refreshes.length > before)
+  const gate = fake.barrier('/v1/session/observe')
+  fake.tick()
+  await gate.arrived
+  try { assert.equal(fake.line(), offline) } finally { gate.release() }
+  await settle()
+  assert.equal(fake.line(), '◌ SW ' + target + ' 连接中')
+  session.online = false
+  fake.advance(31000)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  fake.setUnavailable(true)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line('work'), 'work\n' + offline)
+  fake.setUnavailable(false)
+  fake.advance(5000)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.calls.filter(x => x.path.endsWith('/join')).length, 1)
+})
+
+test('Claude isolates windows, ignores child completion and clears the old display before releasing it', async () => {
+  const a = installed()
+  const b = installed()
+  b.setId(ids.b)
+  await Promise.all([a.start(interactive), b.start(interactive)])
+  await settle()
+  assert.equal(a.line(), '● SW ' + target)
+  assert.equal(b.line(), '● SW ' + other)
+  const count = a.refreshes.length
+  await a.complete({ agentId: ids.b, sessionId: ids.b })
+  assert.equal(a.refreshes.length, count)
+  assert.equal(a.line(), '● SW ' + target)
+  const gate = a.barrier('/v1/session/offline')
+  const ending = a.end(ids.a, 'clear')
+  await gate.arrived
+  try { assert.equal(a.line(), '◌ SW 连接中') } finally { gate.release() }
+  await ending
+  a.setId(ids.b)
+  a.tick()
+  await settle()
+  assert.equal(a.line(), '● SW ' + other)
+  await a.end(ids.a, 'prompt_input_exit')
+  assert.equal(a.line(), '● SW ' + other)
+  await a.end(ids.b)
+  assert.equal(a.line('original'), 'original')
+  assert.equal(b.line(), '● SW ' + other)
+})
+
+test('Claude never republishes an earlier heartbeat over a completed leave', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  const gate = fake.responseBarrier('/v1/session/heartbeat')
+  fake.heartbeat()
+  await gate.arrived
+  try { await fake.call('leave') } finally { gate.release() }
+  await settle()
+  assert.equal(fake.line(), '– SW ' + target + ' 已退出')
+})
+
+test('Claude UI failures cannot interrupt startup or tools and a bad config never displays credentials', async () => {
+  const fake = installed()
+  fake.$.ui.invalidate = () => { throw new Error('no surface') }
+  await fake.start(interactive)
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  fake.$.ui.invalidate = async () => { throw new Error('closed surface') }
+  assert.equal(JSON.parse((await fake.call('leave')).result).left, true)
+  await fake.end()
+  const invalid = installed()
+  delete invalid.env.SESSWIRE_NAMESPACE
+  invalid.files.set('C:/test/Sesswire/router.json', '{' + invalid.env.SESSWIRE_TOKEN)
+  await invalid.start(interactive)
+  assert.equal(invalid.line('orig'), 'orig\n○ SW 已断开')
+  const quiet = installed()
+  await quiet.start({ isInteractive: false })
+  assert.equal(quiet.line('orig'), 'orig')
+  assert.deepEqual(quiet.refreshes, [])
+})
 
 test('Claude starts receiving before first input, shares the main identity and honors leave across reconnect and clear', async () => {
   const fake = installed()

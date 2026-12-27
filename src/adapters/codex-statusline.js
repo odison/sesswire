@@ -1,7 +1,7 @@
 import { homedir, userInfo } from 'node:os'
 import { relative, isAbsolute, join, sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { SHORTCODE } from '../core/addressing.js'
+import { addressLine } from './claude-code/hooks/address-line.js'
 import { readCodexWorkspace } from './codex-workspace.js'
 
 const defaults = ['model-with-reasoning', 'current-dir', 'thread-name']
@@ -126,20 +126,6 @@ function nativeValues({ thread, config, account, app }, home) {
   }
 }
 
-function addressLine(id, current) {
-  if (current?.waiting) return '◌ SW 发送第一条消息后上线'
-  const session = id && current?.session?.nativeId === id ? current.session : null
-  const code = typeof session?.shortcode === 'string' && SHORTCODE.test(session.shortcode) ? session.shortcode : ''
-  const nickname = plain(session?.nickname).trim().slice(0, 256).toWellFormed()
-  const label = ['SW', nickname, code].filter(Boolean).join(' ')
-  if (current?.conflict) return '◌ ' + label + ' 连接中'
-  if (!id || current?.disconnected || current?.retrying) return '○ ' + label + ' 已断开'
-  if (!session) return '◌ SW 连接中'
-  if (session.left) return '– ' + label + ' 已退出'
-  if (session.joined === false) return '– SW 未加入'
-  return session.joined === true && session.online === true ? '● ' + label : '○ ' + label + ' 已断开'
-}
-
 const text = (value, color) => ({ type: 'text', props: color ? { color } : {}, children: [value] })
 function column(children) {
   return { type: 'col', props: { gap: 0 }, children }
@@ -188,7 +174,7 @@ export function createCodexStatusline({ home = profileHome(), readWorkspace = re
       }
       const rows = []
       if (spans.length) rows.push({ type: 'text', props: { maxLines: 1, preserveWhitespace: true }, children: spans })
-      const line = supported ? addressLine(state.thread.id, current)
+      const line = supported ? addressLine(state.thread.id, current, plain)
         : 'SW 请使用原生状态栏 ' + plain(missing.join(', ')).slice(0, 180).toWellFormed()
       rows.push({ type: 'text', props: { maxLines: 1 }, children: [line] })
       return column(rows)

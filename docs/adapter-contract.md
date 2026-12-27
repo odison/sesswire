@@ -114,6 +114,12 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.
 
+### Claude Code status line
+
+The plugin adds the Sesswire address below the original terminal status text through the `StatusLine` render hook. It leaves the user's `statusLine` setting unchanged. Without an existing command, the address appears on its own. On narrow screens the nickname can be omitted. When no row or too few columns remain, the plugin passes the original text through unchanged.
+
+Rendering reads only the current window's cached label. Observations, heartbeats and tool results refresh it when the label changes. The address stays visible during a disconnect, with an offline marker until the binding recovers. A competing runtime shows as connecting. Session switches clear the previous address immediately. Subagent completion does not switch the displayed session. Use `mcp__sesswire__identity` to check membership when the footer is hidden.
+
 ### Qoder launcher
 
 Run `npm run qoder:session` to open a new SDK session. The initial READY prompt may cost one model call. The launcher joins automatically when `integrations.json` is absent. If the file exists, only version 1 with `products.qoder.autoJoin` set to `true` enables automatic joining.
