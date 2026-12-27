@@ -16,12 +16,12 @@ function width(line) {
   return cells
 }
 
-export function createStatusLine(on) {
+export function createStatusLine() {
   let enabled = false
   let id, session, full, compact
   let revision = 0
 
-  on('ui.render', { component: 'StatusLine' }, ($, event, next) => {
+  function render(event) {
     let output = event
     try {
       const { text, maxRows = Infinity, columns = Infinity } = event.props
@@ -32,10 +32,10 @@ export function createStatusLine(on) {
         output = { ...event, props: { ...event.props, text: prefix + line } }
       }
     } catch { /* Pass through the original event unchanged. */ }
-    return next(output)
-  })
+    return output
+  }
 
-  function publish($, flags) {
+  function publish(flags) {
     let line, short
     if (enabled) {
       try {
@@ -51,30 +51,30 @@ export function createStatusLine(on) {
     full = line
     compact = short
     revision++
-    try { $.ui.invalidate('ui.render')?.catch?.(() => {}) } catch { /* UI is optional. */ }
   }
 
   return {
+    render,
     get revision() { return revision },
-    reset($, interactive) {
+    reset(interactive) {
       enabled = interactive
       id = session = undefined
-      publish($)
+      publish()
     },
-    select($, nativeId) {
+    select(nativeId) {
       if (!enabled || id === nativeId) return
       id = nativeId
       session = undefined
-      publish($)
+      publish()
     },
-    update($, value) {
+    update(value) {
       if (!enabled || value?.nativeId !== id) return
       const { nativeId, nickname, shortcode, joined, left, online } = value
       session = { nativeId, nickname, shortcode, joined, left, online }
-      publish($)
+      publish()
     },
-    fail($, nativeId, conflict = false) {
-      if (enabled && (nativeId == null || nativeId === id)) publish($, { disconnected: true, conflict })
+    fail(nativeId, conflict = false) {
+      if (enabled && (nativeId == null || nativeId === id)) publish({ disconnected: true, conflict })
     }
   }
 }
