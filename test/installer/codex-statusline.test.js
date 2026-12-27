@@ -214,6 +214,41 @@ test('upgrading later never recreates a deleted provider or touches a different 
   await assert.rejects(readFile(path), { code: 'ENOENT' })
 })
 
+for (const [issue, reason, code] of [
+  ['missing CLI', /CLI was not found/, 'ENOENT'],
+  ['CLI timeout', /CLI timed out/, 'ETIMEDOUT'],
+  ['invalid config', /rejected the existing config/, 'CODEX_CONFIG'],
+  ['different home', /original CODEX_HOME/],
+  ['removed config', /config\.toml was removed/],
+  ['missing registration entry', /existing Codex registration/]
+]) {
+  test('Codex saves explicit auto-join changes when status refresh is skipped for ' + issue, async t => {
+    const { root, path, read, legacy, apply, warnings } = await fixture(t)
+    const installed = await legacy()
+    const options = {}
+    if (code) options.run = () => { throw Object.assign(new Error(), { code }) }
+    if (issue === 'invalid config') await writeFile(path, installed + '[tui]\nstatus_line = [?\n')
+    if (issue === 'different home') options.env = { CODEX_HOME: join(root, 'other') }
+    if (issue === 'removed config') await rm(path)
+    if (issue === 'missing registration entry') {
+      const record = await integrations(root)
+      await writeFile(record.path, JSON.stringify({ ...record.data, changes: [] }))
+    }
+    const { data: before } = await integrations(root)
+    const original = issue === 'removed config' ? undefined : await read()
+    for (const autoJoin of [false, true]) {
+      await apply({ codex: { autoJoin } }, options)
+      assert.match(warnings.pop(), reason)
+      const { data } = await integrations(root)
+      assert.equal(data.products.codex.autoJoin, autoJoin)
+      assert.deepEqual(data.changes, before.changes)
+      if (original === undefined) await assert.rejects(read(), { code: 'ENOENT' })
+      else assert.equal(await read(), original)
+      if (options.env) await assert.rejects(readFile(join(options.env.CODEX_HOME, 'config.toml')), { code: 'ENOENT' })
+    }
+  })
+}
+
 test('a rollback with a status resource keeps the installed settings', async t => {
   const { current, apply, read } = await fixture(t)
   await mkdir(join(current, 'src', 'adapters'), { recursive: true })

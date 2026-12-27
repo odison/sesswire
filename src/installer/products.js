@@ -362,6 +362,8 @@ export async function configure({ root, current, selection, record, prepare, rol
     const changes = data.changes.filter(item => item.product === product)
     let files
     if (product === 'codex' && !removing) {
+      // An explicit auto-join choice still applies when status line refresh is skipped.
+      if (data.products.codex && install.codex) data.products.codex.autoJoin = install.codex.autoJoin
       if (data.products.codex && changes.length !== 1) {
         warnCodex(warn, 'check the existing Codex registration')
         continue
@@ -383,7 +385,7 @@ export async function configure({ root, current, selection, record, prepare, rol
         data.products.codex = install.codex
         data.changes.push({ product, installationId: selection.installationId ?? randomUUID(),
           file: file.name, path: file.path, existed: file.original !== undefined, edits: file.edits })
-      } else if (install.codex) data.products.codex.autoJoin = install.codex.autoJoin
+      }
       if (file.original !== file.text) pending.push(file)
       continue
     } else if (product === 'opencode') {
