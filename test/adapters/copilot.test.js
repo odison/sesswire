@@ -135,7 +135,10 @@ test('Copilot publishes only private display fields, follows membership and remo
   await waitStatus(root, a.sessionId, s => s.conflict)
   await b.close()
   assert.deepEqual(statusFiles(root, a.sessionId), [file])
-  await a.close()
+  const closing = a.close()
+  // Windows Copilot can terminate the extension as soon as stdin.end returns.
+  assert.deepEqual(statusFiles(root, a.sessionId), [], 'cleanup must precede the first await')
+  await closing
   assert.deepEqual(statusFiles(root, a.sessionId), [])
 })
 

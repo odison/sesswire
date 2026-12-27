@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { rename, unlink, writeFile } from 'node:fs/promises'
+import { lstatSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { UUID } from '../../core/identity.js'
 import { localPaths } from '../../runtime/config.js'
@@ -67,9 +67,11 @@ export function publishCopilotStatus(id, env, snapshot) {
     const temp = path + '.' + randomUUID() + '.tmp'
     try {
       await writeFile(temp, JSON.stringify(record), { flag: 'wx', mode: 0o600 })
-      await rename(temp, path)
+      // No publication can race past synchronous stdin.end cleanup.
+      if (stop.signal.aborted) return
+      renameSync(temp, path)
       previous = current
-    } finally { await unlink(temp).catch(() => {}) }
+    } finally { if (previous !== current) await unlink(temp).catch(() => {}) }
   }
 
   function refresh() {
@@ -87,6 +89,10 @@ export function publishCopilotStatus(id, env, snapshot) {
   return function close() {
     if (closing) return closing
     clearTimeout(timer)
+    // The CLI can terminate us immediately after the stdin.end callback.
+    if (previous) {
+      try { unlinkSync(path); previous = undefined } catch { /* Retry below. */ }
+    }
     stop.abort()
     closing = (async () => {
       await pending
