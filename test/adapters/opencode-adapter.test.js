@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -356,3 +357,43 @@ test('a lost service disconnects all roots and never resubmits an uncertain prom
   assert.equal(delivery().attemptCount, 1)
   assert.equal(w.prompts.length, 1)
 })
+
+test('closing a window cancels a pending service inspection even if the RPC ignores cancellation', async t => {
+  const { open, get } = await fixture(t)
+  const w = open()
+  const gate = Promise.withResolvers()
+  let pending
+  w.client.rpc = () => ({ inspect(input, { signal }) { pending = signal; return gate.promise } })
+  w.show(a, [a])
+  const checking = w.refresh()
+  try {
+    assert.equal(pending.aborted, false)
+    const closing = w.close()
+    assert.equal(pending.aborted, true)
+    await closing
+  } finally { gate.resolve(); await checking }
+  assert.ok(!get(a))
+})
+
+test('closing a window stops the PowerShell endpoint check without stopping the service',
+  { skip: process.platform !== 'win32' }, async t => {
+    const { open, get, call } = await fixture(t)
+    const w = open()
+    w.show(a, [a])
+    const spawned = Promise.withResolvers()
+    const children = channel('child_process')
+    const track = ({ process: child }) => child.once('spawn', () => {
+      if (/powershell\.exe$/i.test(child.spawnfile)) spawned.resolve(child)
+    })
+    children.subscribe(track)
+    try {
+      const helper = await Promise.race([spawned.promise, w.refresh()])
+      assert.ok(helper, 'endpoint check did not start')
+      await w.close()
+      assert.equal(helper.killed, true)
+      assert.ok(!get(a))
+    } finally { children.unsubscribe(track) }
+    const next = open()
+    next.show(a, [a]); await next.refresh()
+    await until(async () => call(a, 'identity').catch(() => null))
+  })

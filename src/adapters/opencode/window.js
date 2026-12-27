@@ -9,7 +9,8 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
   const opened = new Set()
   const entries = new Map()
   const closing = new Map()
-  let link, checking, closed = false
+  const shutdown = new AbortController()
+  let link, checking
 
   function root(id) {
     const session = data.session.get(id)
@@ -23,7 +24,7 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     return showing(id) || (ui.tabs.enabled() && ui.tabs.list().some(tab => tab.sessionID === id))
   }
   function current(entry, binding) {
-    return !closed && entry.link === link && link?.channel.connected && entries.get(entry.id) === entry &&
+    return !shutdown.signal.aborted && entry.link === link && link?.channel.connected && entries.get(entry.id) === entry &&
       entry.binding === binding && root(entry.id) && visible(entry.id)
   }
   function stop(entry) {
@@ -52,7 +53,7 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     // wait for its next tick. An active operation retries only its inspection.
     while (connection === link && connection.channel.connected && !deadline?.aborted) {
       let instance
-      try { instance = await inspectService(client, deadline) }
+      try { instance = await inspectService(client, deadline ?? shutdown.signal) }
       catch {
         if (!deadline || deadline.aborted) return false
         await delay(100, undefined, { signal: deadline }).catch(() => {})
@@ -164,7 +165,7 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     }
   }
   function update() {
-    if (closed) return
+    if (shutdown.signal.aborted) return
     const route = ui.router.current()
     if (route.type === 'session' && root(route.sessionID)) opened.add(route.sessionID)
     for (const id of opened) {
@@ -185,21 +186,21 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
       if (await verify(link)) update()
       return
     }
-    const instance = await inspectService(client)
-    const endpoint = await readEndpoint(directory(env), instance)
-    if (closed) return
+    const instance = await inspectService(client, shutdown.signal)
+    const endpoint = await readEndpoint(directory(env), instance, shutdown.signal)
+    if (shutdown.signal.aborted) return
     const connection = { instance }
     connection.channel = await connectWindow(endpoint, handle, () => lose(connection))
-    if (closed) return connection.channel.close()
+    if (shutdown.signal.aborted) return connection.channel.close()
     link = connection
     if (await verify(connection)) update()
   }
   function refresh() {
-    if (!closed && !checking) checking = check().catch(() => {}).finally(() => { checking = undefined })
+    if (!shutdown.signal.aborted && !checking) checking = check().catch(() => {}).finally(() => { checking = undefined })
     return checking
   }
   async function close() {
-    closed = true
+    shutdown.abort()
     lose(link)
     await checking
     await Promise.all(closing.values())
