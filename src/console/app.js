@@ -12,7 +12,8 @@
   const ui = Object.fromEntries([
     'auth-panel', 'auth-form', 'console-token', 'connection-indicator', 'connection-state', 'last-refresh', 'connection-controls',
     'connection-error', 'observation', 'node-id', 'session-count', 'joined-count', 'online-count', 'message-count', 'refresh-button', 'logout-button', 'delivery-counts',
-    'session-window', 'message-window', 'sessions-truncated', 'messages-truncated', 'session-list', 'message-list', 'message-search',
+    'session-window', 'message-window', 'sessions-truncated', 'messages-truncated', 'session-list', 'remote-session-list', 'remote-session-count',
+    'local-sessions-tab', 'remote-sessions-tab', 'local-sessions-panel', 'remote-sessions-panel', 'message-list', 'message-search',
     'message-session-filter', 'message-state-filter', 'message-filter-count', 'load-older-messages',
     'message-detail', 'close-detail', 'detail-status', 'detail-content',
   ].map(id => [id, byId(id)]))
@@ -114,6 +115,41 @@
       detailSignature = null
     }
     if (sessions.some(session => session.address === selected)) ui['message-session-filter'].value = selected
+  }
+
+  function renderRemoteSessions(sessions) {
+    const fragment = document.createDocumentFragment()
+    const labels = { unreachable: '暂不可达', online: '在线', offline: '离线' }
+    for (const session of sessions) {
+      const card = element('article', null, 'session-card remote-session-card')
+      const heading = element('div', null, 'session-heading')
+      const title = element('h3', session.name || session.product, 'session-name')
+      const state = !session.reachable ? 'unreachable' : session.online ? 'online' : 'offline'
+      heading.append(title, statusBadge(state, labels))
+      const meta = element('div', null, 'session-meta')
+      meta.append(element('span', `邻居 ${session.node}`))
+      if (session.name) meta.append(element('span', session.product))
+      card.append(heading, element('code', session.qualifiedTarget, 'remote-session-target'), meta)
+      if (session.nameConflict || session.codeConflict) {
+        card.append(element('p', `${session.nameConflict ? '公开名称' : '短码'}重复，请使用上方完整地址。`, 'notice'))
+      }
+      fragment.append(card)
+    }
+    ui['remote-session-list'].replaceChildren(sessions.length ? fragment : emptyState('邻居尚未共享会话'))
+    ui['remote-session-count'].textContent = String(sessions.length)
+  }
+
+  function selectSessionTab(remote) {
+    const selected = remote ? ui['remote-sessions-tab'] : ui['local-sessions-tab']
+    const other = remote ? ui['local-sessions-tab'] : ui['remote-sessions-tab']
+    selected.setAttribute('aria-selected', 'true')
+    selected.tabIndex = 0
+    other.setAttribute('aria-selected', 'false')
+    other.tabIndex = -1
+    ui['remote-sessions-panel'].hidden = !remote
+    ui['local-sessions-panel'].hidden = remote
+    ui['session-window'].hidden = remote
+    return selected
   }
 
   function selectMessage(id, moveFocus = false) {
@@ -295,6 +331,7 @@
     ui['session-window'].textContent = `显示 ${data.sessions.length} / ${data.counts.sessions} 条`
     setNotice(ui['sessions-truncated'], data.hasMore.sessions, `会话列表已截断：显示 ${data.sessions.length} / ${data.counts.sessions} 个会话。`)
     renderSessions(data.sessions)
+    renderRemoteSessions(Array.isArray(data.remoteSessions) ? data.remoteSessions : [])
     renderMessages(messages)
     if (requestedMessageId === selectedMessageId) renderDetail(data.selectedMessage)
     hasMoreOlder = pageHasMore
@@ -303,7 +340,8 @@
   }
 
   function validateSnapshot(data) {
-    if (!data || typeof data.node?.id !== 'string' || !Array.isArray(data.sessions) || !Array.isArray(data.messages) || !data.counts?.deliveries || !data.hasMore) {
+    if (!data || typeof data.node?.id !== 'string' || !Array.isArray(data.sessions) || !Array.isArray(data.messages) ||
+        (data.remoteSessions !== undefined && !Array.isArray(data.remoteSessions)) || !data.counts?.deliveries || !data.hasMore) {
       throw new Error('INVALID_RESPONSE')
     }
     return data
@@ -426,7 +464,7 @@
       messages = [...messages, ...older]
       loadedPageCount += 1
       hasMoreOlder = data.hasMore.messages
-      snapshot = { ...snapshot, messages, counts: data.counts, sessions: data.sessions, node: data.node, capturedAt: data.capturedAt }
+      snapshot = { ...snapshot, messages, counts: data.counts, sessions: data.sessions, remoteSessions: data.remoteSessions, node: data.node, capturedAt: data.capturedAt }
       renderSnapshot(snapshot, null, hasMoreOlder)
       lastSuccessAt = data.capturedAt || new Date().toISOString()
       ui['connection-error'].hidden = true
@@ -475,6 +513,14 @@
   ui['message-search'].addEventListener('input', () => renderMessages(messages))
   ui['message-state-filter'].addEventListener('change', () => renderMessages(messages))
   ui['message-session-filter'].addEventListener('change', () => renderMessages(messages))
+  ui['local-sessions-tab'].addEventListener('click', () => selectSessionTab(false))
+  ui['remote-sessions-tab'].addEventListener('click', () => selectSessionTab(true))
+  for (const tab of [ui['local-sessions-tab'], ui['remote-sessions-tab']]) tab.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const remote = event.key === 'End' || (event.key !== 'Home' && tab === ui['local-sessions-tab'])
+    selectSessionTab(remote).focus()
+  })
   ui['logout-button'].addEventListener('click', () => {
     token = ''
     autoAuth = false
@@ -495,7 +541,9 @@
     ui.observation.hidden = true
     ui['message-detail'].hidden = true
     ui['connection-error'].hidden = true
-    for (const id of ['session-list', 'message-list', 'detail-content', 'delivery-counts', 'message-session-filter']) ui[id].replaceChildren()
+    selectSessionTab(false)
+    ui['remote-session-count'].textContent = '0'
+    for (const id of ['session-list', 'remote-session-list', 'message-list', 'detail-content', 'delivery-counts', 'message-session-filter']) ui[id].replaceChildren()
     setConnection('idle', '已断开')
     ui['console-token'].focus()
   })

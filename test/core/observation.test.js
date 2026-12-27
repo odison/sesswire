@@ -15,6 +15,24 @@ function fixture(t) {
   return { store, session, advance: ms => { now += ms } }
 }
 
+test('observer detects remote conflicts even when a matching local session is outside the page', t => {
+  const { store, session } = fixture(t)
+  const local = [session('a'), session('b')]
+  for (const item of local) store.setJoined(item.address, true)
+  const hidden = store.networkStatusSessions()[1]
+  store.setCardReader(() => ({
+    sharing: [{ address: hidden.address, name: 'reviewer' }],
+    remote: [{ node: 'desk', shortcode: hidden.shortcode, name: 'reviewer', product: 'claude', homeNodeId: randomUUID(), address: randomUUID() }]
+  }))
+  const view = store.observe({ sessionLimit: 1, messageLimit: 1 })
+  assert.notEqual(view.sessions[0].address, hidden.address)
+  assert.equal(view.counts.sessions, 2)
+  assert.equal(view.remoteSessions.length, 1)
+  assert.equal(view.remoteSessions[0].target, `desk:${hidden.shortcode}`)
+  assert.equal(view.remoteSessions[0].nameConflict, true)
+  assert.equal(view.remoteSessions[0].codeConflict, true)
+})
+
 test('operator snapshot shows all sessions and effective leases without changing runtime ownership', t => {
   const { store, session, advance } = fixture(t)
   const a = session('a')

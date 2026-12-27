@@ -132,6 +132,37 @@ test('paired routers exchange only explicitly shared session cards and converge 
   assert.equal(after.remoteSessions.some(item => item.homeNodeId === a.app.nodeId), false)
 })
 
+test('the default observer response includes only already shared neighbor sessions', async t => {
+  const a = await fixture(t), b = await fixture(t)
+  await a.run('enable', await available())
+  await b.run('enable', await available())
+  await pair(a, b)
+  const local = await joinSession(a)
+  const remote = await joinSession(b, { product: 'opencode' })
+  await joinSession(b, { product: 'claude' })
+  await b.post('session/rename', { ...remote.identity, nickname: '本机专用' }, b.adapter)
+  await b.run('share', { address: remote.session.address, shared: true, name: 'reviewer' })
+  await a.run('sync')
+
+  const observed = await a.post('observe', { sessionLimit: 100, messageLimit: 50, messageId: null }, a.observer)
+  assert.deepEqual(observed.sessions.map(item => item.address), [local.session.address])
+  assert.equal(observed.remoteSessions.length, 1)
+  assert.equal(observed.remoteSessions[0].qualifiedTarget, `lab:${remote.session.shortcode}`)
+  assert.equal(observed.remoteSessions[0].product, 'opencode')
+  assert.equal(observed.remoteSessions[0].name, 'reviewer')
+  assert.equal(observed.remoteSessions[0].online, true)
+  assert.equal(observed.remoteSessions[0].reachable, true)
+  for (const field of ['projectPath', 'nativeId', 'runtimeId', 'bindingId', 'nickname', 'grantId', 'peerGrantId']) {
+    assert.equal(Object.hasOwn(observed.remoteSessions[0], field), false)
+  }
+  assert.ok(!JSON.stringify(observed.remoteSessions).includes('本机专用'))
+  await b.run('share', { address: remote.session.address, shared: false, name: null })
+  await a.run('sync')
+  const cookie = (await fetch(a.app.endpoint + '/console/')).headers.get('set-cookie')
+  const refreshed = await a.post('observe', { sessionLimit: 1, messageLimit: 1, messageId: null }, null, { origin: a.app.endpoint, cookie })
+  assert.deepEqual(refreshed.remoteSessions, [])
+})
+
 test('paired routers deliver a remote message and its reply through native queues', async t => {
   const a = await fixture(t), b = await fixture(t)
   await a.run('enable', await available())
@@ -313,20 +344,43 @@ test('network management guides users to direct agent sends and explains saved L
   assert.doesNotMatch(html + await script.text(), /仅发现|不可发送|只用于发现|跨机.*尚未/)
 })
 
-test('the browser exchanges a one-use ticket and cannot promote a read-only console session', async t => {
+test('the default console separates local sessions from shared neighbor sessions', async t => {
+  const { app } = await fixture(t)
+  const html = await (await fetch(app.endpoint + '/console/')).text()
+  const script = await (await fetch(app.endpoint + '/console/app.js')).text()
+  assert.match(html, /role="tablist"[\s\S]*本机[\s\S]*邻居共享/)
+  assert.match(html, /id="remote-session-list"/)
+  assert.match(script, /remoteSessions/)
+  assert.match(script, /qualifiedTarget/)
+  assert.match(script, /reachable/)
+  assert.match(script, /nameConflict/)
+})
+
+test('the network page opens in read-only mode and keeps management behind an admin ticket', async t => {
   const { post, app, observer, adapter } = await fixture(t)
   const origin = app.endpoint
   const landing = await fetch(origin + '/console/network')
   assert.equal(landing.status, 200)
   assert.match(landing.headers.get('content-security-policy'), /frame-ancestors 'none'/)
-  assert.equal(landing.headers.get('set-cookie'), null)
-  const cookie = (await fetch(origin + '/console/')).headers.get('set-cookie')
-  for (const token of [null, observer, adapter]) {
+  const cookie = landing.headers.get('set-cookie')
+  assert.match(cookie, /^sesswire_console=[^;]+; HttpOnly; SameSite=Strict; Path=\//)
+  assert.match(await landing.text(), /管理操作.*解锁/)
+  for (const token of [null, observer, adapter, 'incorrect']) {
     await post('admin/network/ticket', {}, token, { cookie }, 401)
-    await post('network/status', {}, token, { origin, cookie }, 401)
+    await post('admin/network/ticket', {}, token, { origin, cookie }, 401)
   }
-  await post('admin/network/ticket', {}, undefined, { origin }, 403)
-  const ticket = await post('admin/network/ticket')
+  assert.equal((await post('network/status', {}, null, { origin, cookie })).nodeId, app.nodeId)
+  await post('network/status', { action: 'enable' }, null, { origin, cookie }, 400)
+  await post('network/status', {}, null, { origin }, 401)
+  await post('network/status', {}, null, { cookie }, 403)
+  await post('network/status', {}, null, { origin: 'https://example.invalid', cookie }, 403)
+  for (const action of ['enable', 'disable', 'invite', 'confirm', 'share', 'revoke', 'sync']) {
+    await post('network/' + action, {}, null, { origin, cookie }, 401)
+  }
+  await post('admin/network/ticket', {}, undefined, { origin: 'https://example.invalid', cookie }, 403)
+  await post('admin/network/enable', await available(), undefined, { origin, cookie }, 403)
+  await post('admin/scope/show', { scope: 'sample' }, undefined, { origin, cookie }, 403)
+  const ticket = await post('admin/network/ticket', {}, undefined, { origin, cookie })
   await post('network/exchange', ticket, null, { origin: 'https://example.invalid' }, 403)
   const { session } = await post('network/exchange', ticket, null, { origin })
   await post('network/exchange', ticket, null, { origin }, 401)
@@ -338,6 +392,26 @@ test('the browser exchanges a one-use ticket and cannot promote a read-only cons
   await post('observe', {}, session, { origin }, 401)
   await post('network/logout', {}, session, { origin })
   await post('network/status', {}, session, { origin }, 401)
+  await post('network/status', {}, session, { origin, cookie }, 401)
+  assert.equal((await post('network/status', {}, null, { origin, cookie })).nodeId, app.nodeId)
+})
+
+test('a read-only network snapshot counts pending requests without disclosing pairing grants', async t => {
+  const a = await fixture(t), b = await fixture(t)
+  await a.run('enable', await available())
+  const { host, port } = await b.run('enable', await available())
+  await b.run('invite')
+  const { pending: [{ requestId }] } = await a.run('pair', { host, port })
+  const origin = b.app.endpoint
+  const cookie = (await fetch(origin + '/console/network')).headers.get('set-cookie')
+  const view = await b.post('network/status', {}, null, { origin, cookie })
+  assert.equal(view.pendingCount, 1)
+  assert.deepEqual(view.pending, [])
+  assert.ok(!JSON.stringify(view).includes(requestId))
+  const ticket = await b.post('admin/network/ticket')
+  const { session } = await b.post('network/exchange', ticket, null, { origin, cookie })
+  const unlocked = await b.post('network/status', {}, session, { origin, cookie })
+  assert.equal(unlocked.pending[0].requestId, requestId)
 })
 
 test('browser tickets and network-only grants expire independently', () => {

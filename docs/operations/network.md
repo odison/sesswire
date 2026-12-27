@@ -42,7 +42,11 @@
 
 ### 用网页配对
 
-两端分别运行 `npm run network -- open`。普通控制台只读，该命令会打开本机网络管理页。网址 `#` 后的单次票据有效 60 秒，页面会立即清除它并换取 10 分钟的管理权限。刷新、关闭、退出管理或超时后，重新运行命令即可，已保存的设置继续生效。
+两端分别打开本机控制台（默认 `http://127.0.0.1:43129/`），点「网络管理」。也可以直接打开本机的 `/console/network`。允许本机 Cookie 后即可查看监听状态、已信任的邻居、待配对数量和共享目录。
+
+配对或修改共享设置时，在各自电脑上用文本编辑器打开数据目录下的 `admin.token`，把内容粘贴到本机页面的「本机管理令牌」，点「解锁管理」。Windows 在文件资源管理器地址栏输入 `%LOCALAPPDATA%\Sesswire`。Mac 在访达按 ⌘⇧G，输入 `~/Library/Application Support/Sesswire`。请勿把令牌放进网址、发给对方或粘贴到聊天里。
+
+管理权限只在当前标签页有效，最长 10 分钟。刷新、退出管理或到期后仍能查看状态，已保存的设置继续生效。也可在运行目录执行 `npm run network -- open` 直接打开管理页。网页会清除网址片段中有效期为 60 秒的一次性票据，并用它换取相同的管理权限。
 
 1. **两端**在「本机节点」选择各自网卡，点「启用局域网」，确认都显示「正在监听」。
 2. **B** 点「允许请求 2 分钟」，**A** 填写 B 的地址和端口，点「发送请求」。邀请只接收一次请求。收到请求后，另有 2 分钟供双方确认。
@@ -84,20 +88,22 @@
 | A | `codex` | 调用 `sesswire_join`，报告短码和 `joined`。 |
 | B | `claude` | 调用 `mcp__sesswire__join`，报告短码和 `joined`。收到 PING LAN-01 时，用 `mcp__sesswire__reply` 只回一次 PONG LAN-01，`replyTo` 填这条来信的消息 ID。 |
 
-两端确认 `joined: true`，用 `npm run console` 打开各自的只读控制台，核对本机会话在线。记下 B 的短码，下文以 `@VX7C4` 为例。
+两端确认 `joined: true`，在各自控制台「会话」的「本机」标签核对本机会话在线。记下 B 的短码，下文以 `@VX7C4` 为例。
 
 ### 只共享 B 的收件会话
 
 | 电脑 | 网络管理页 | 等价命令 |
 | --- | --- | --- |
-| B | 「会话目录」→「本机会话」，勾选 Claude 的短码。公开名称可选，例如填 `reviewer` 后点「保存」。 | `npm run network -- share '@VX7C4' reviewer` |
-| A | 点「同步目录」，在「邻居会话」核对 `dev`、实际短码、产品和在线状态。 | `npm run network -- sync` |
+| B | 解锁管理后，在「会话目录」→「本机会话」勾选 Claude 的短码。公开名称可选，例如填 `reviewer` 后点「保存」。 | `npm run network -- share '@VX7C4' reviewer` |
+| A | 等待自动同步，或解锁后点「同步目录」。在「邻居会话」核对 `dev`、实际短码、产品和在线状态。 | `npm run network -- sync` |
 
 共享会触发目录交换，之后约每 5 秒自动同步一次。手动同步也会双向交换，在 A 执行一次即可。**B 关联回复时，A 无需共享。** 若要让 B 主动发起新消息，A 也要共享目标会话，B 在同步后可让 Claude Code 调用 `mcp__sesswire__send`，目标填 `desk:@ABCDE`（把 `@ABCDE` 换成 A 的短码）。
 
 默认不共享任何会话。勾选的名片对所有已信任邻居发布，包含地址、产品、短码、在线状态和可选公开名称。不会共享[本机昵称](windows.md#nicknames)、原生会话 ID、项目路径、绑定信息、令牌或聊天历史。
 
-A 可以让 Codex 调用 `sesswire_directory` 查看远端名片，或在 PowerShell 运行 `npm.cmd --silent run network -- status --json`，检查 `remoteSessions` 中的 `node`、`shortcode`、`qualifiedTarget` 和 `sendable`。`sendable: true` 只表示最近同步时节点可达、会话在线。普通 CLI 的 `node src/cli/index.js sessions` 只列本机会话。
+A 在控制台首页切到「邻居共享」即可看到 B 共享的名片。若公开名称或短码重复，使用名片上的完整地址，例如 `dev:@VX7C4`。这里的 `dev` 是 A 给 B 取的别名。页面顶部的会话统计只计算本机会话。
+
+A 也可以让 Codex 调用 `sesswire_directory` 查看远端名片，或在 PowerShell 运行 `npm.cmd --silent run network -- status --json`，检查 `remoteSessions` 中的 `node`、`shortcode`、`qualifiedTarget` 和 `sendable`。`sendable: true` 只表示最近同步时节点可达、会话在线。普通 CLI 的 `node src/cli/index.js sessions` 只列本机会话。
 
 ### 发送一次并核对两端记录
 
@@ -135,12 +141,12 @@ A 可以让 Codex 调用 `sesswire_directory` 查看远端名片，或在 PowerS
 
 | 现象或操作 | 处理方法 |
 | --- | --- |
-| 页面只显示「仅限本机管理」 | 在该机重新运行 `npm run network -- open`。若提示连接不到管理接口，先用 `npm run status` 检查本机路由器是否已启动。 |
+| 页面显示「只读模式」，无法修改设置 | 按「在哪里找到管理令牌？」的说明，用本机 `admin.token` 解锁。若仍显示旧版「仅限本机管理」，可先用 `npm run network -- open`，并检查本机路由器版本。 |
 | `network-bind-failed` 或 `peer-unreachable` | 用 `npm run network -- status` 核对两端实际监听的本机地址和端口，检查端口占用及两端防火墙是否允许对方访问所选 TCP 端口。本机管理端口 `43129` 不用于配对。 |
 | `peer-identity-mismatch` 或 `peer-not-trusted` | 暂停联调，核实地址、两端节点 ID、完整公钥指纹与双方信任记录。不要因地址相同就接受新身份。 |
 | `invite-closed` 或 `request-expired` | 先查看两端待处理请求。邀请已用完或过期时由 B 重新邀请。请求过期后需重新发起并核对身份。 |
 | 确认中断，仅一端保存了邻居 | 若另一端仍有待配对请求，在过期前点「重试确认」或用原请求 ID 和原别名再次 `confirm`。若已过期，在保留邻居的一端撤销旧记录，再重新配对。 |
-| A 看不到 B 的会话 | 在 B 查是否已加入并勾选共享，在 A 运行 `npm run network -- sync`。再查 `remoteSessions` 和 `peers[].syncError`。仅配对不会自动共享会话。 |
+| A 看不到 B 的会话 | 在 B 查是否已加入并勾选共享，在 A 的「邻居共享」查看。必要时在 A 解锁管理并点「同步目录」，再查 `remoteSessions` 和 `peers[].syncError`。仅配对不会自动共享会话。 |
 | `target-not-found` 或 `ambiguous-target` | 核对 A 端看到的 B 别名和实际短码，优先用 `dev:@VX7C4` 这样的节点限定目标。 |
 | 收到 PING 却无法回复 | 确认操作的是 B 的原收件会话，`replyTo` 填 B 端来信的完整 ID。检查 A 的原会话是否退出过，双方是否仍保留原配对。 |
 

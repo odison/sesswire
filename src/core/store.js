@@ -497,7 +497,10 @@ export class Store {
           })) }
         }
       }
-      const result = { capturedAt, counts: { ...totals, messages: this.#db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, deliveries: states },
+      // Compute conflicts against all joined sessions, independent of the local page limit.
+      const cards = this.#readCards()
+      const remoteSessions = cards.remote?.length ? buildRoster(this.networkStatusSessions(), cards).filter(item => item.remote) : []
+      const result = { capturedAt, remoteSessions, counts: { ...totals, messages: this.#db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, deliveries: states },
         sessions: roster.slice(0, sessionLimit).map(row => ({ address: row.address, product: row.product, shortcode: row.shortcode,
           nickname: row.nickname, displayName: row.display_name, projectPath: row.project_path, joined: Boolean(row.joined), online: Boolean(row.online) && row.seen_at > cutoff, lastSeenAt: row.seen_at })),
         messages: rows.slice(0, messageLimit).map(messageView), hasMore: { sessions: roster.length > sessionLimit, messages: rows.length > messageLimit }, selectedMessage }

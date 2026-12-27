@@ -8,7 +8,7 @@
   const pending = new Map()
   const peers = new Map()
   const localDirectory = new Map()
-  let session, expiresAt, timer, poll, noticeTimer, request, view
+  let session, expiresAt, poll, noticeTimer, request, view
   let changing = false
   let remoteDirectorySignature = ''
 
@@ -21,21 +21,27 @@
     if (message && !failed) noticeTimer = setTimeout(() => { box.hidden = true }, 5000)
   }
 
-  function lock(title) {
-    session = null
+  function setManagement(grant) {
+    session = grant?.session
+    expiresAt = grant?.expiresAt
+    byId('controls').hidden = !session
+    byId('admin-unlock').hidden = !!session
+    byId('network').disabled = !session
+    byId('expires').textContent = session ? `授权至 ${time(expiresAt)}` : ''
+    if (!session && view) {
+      // Drop any cached approval forms together with the management grant.
+      view = { ...view, pendingCount: view.pendingCount ?? view.pending.length, pending: [] }
+      renderRequests()
+    }
+  }
+
+  function readOnly(message) {
     request?.abort()
-    clearInterval(timer)
-    clearTimeout(poll)
-    byId('locked-title').textContent = title
-    byId('locked').hidden = false
-    byId('offline').hidden = byId('network').hidden = byId('controls').hidden = true
-    byId('network').replaceChildren()
-    pending.clear()
-    peers.clear()
-    localDirectory.clear()
-    remoteDirectorySignature = ''
-    view = null
-    feedback('')
+    request = null
+    changing = false
+    setManagement(null)
+    feedback(message)
+    void run()
   }
 
   async function post(action, args, signal) {
@@ -43,7 +49,7 @@
     if (session) headers.authorization = 'Bearer ' + session
     const response = await fetch('/v1/network/' + action, {
       method: 'POST', headers, body: JSON.stringify(args), signal,
-      credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error'
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error'
     })
     if (response.status === 401) throw new Error('unauthorized')
     const result = await response.json()
@@ -52,7 +58,10 @@
   }
 
   function tick() {
-    if (!seconds(expiresAt)) return lock('管理授权已到期')
+    if (session && !seconds(expiresAt)) {
+      readOnly('管理授权已到期，页面仍可查看。')
+      return
+    }
     if (!view) return
     const left = view.inviteUntil && seconds(view.inviteUntil)
     byId('invite-time').hidden = !left
@@ -228,6 +237,16 @@
     }
   }
 
+  function renderRequests() {
+    const count = view.pendingCount ?? view.pending.length
+    byId('requests').hidden = !count
+    byId('pending-count').textContent = count
+    byId('pending-hint').textContent = session
+      ? '请在对方电脑的「本机节点」逐项核对下方节点 ID 和完整公钥指纹。双方都确认后才会建立信任。'
+      : '请解锁管理以查看和处理配对请求。'
+    reconcile(pending, view.pending, 'pending-list', 'request-template', requestCard)
+  }
+
   function render(next) {
     const previous = view
     view = next
@@ -252,12 +271,10 @@
       if (interfaces.some(item => item.host === chosen)) select.value = chosen
     }
     if (!previous || previous.port !== port) byId('enable').elements.port.value = port || 43130
-    byId('requests').hidden = !view.pending.length
-    byId('pending-count').textContent = view.pending.length
+    renderRequests()
     byId('empty').hidden = !!view.peers.length
     byId('peer-hint').hidden = !view.peers.length
     byId('peer-count').textContent = view.peers.length
-    reconcile(pending, view.pending, 'pending-list', 'request-template', requestCard)
     reconcile(peers, view.peers, 'peer-list', 'peer-template', peerCard)
     renderDirectory(view)
     if (previous && view.peers.some(item => !previous.peers.some(peer => peer.nodeId === item.nodeId))) {
@@ -265,13 +282,29 @@
     }
     byId('network').hidden = false
     byId('offline').hidden = true
+    byId('locked').hidden = true
     tick()
+  }
+
+  // A router restart or an expired cookie invalidates the read-only session.
+  // Renew it once on the same origin. Never replay a management operation.
+  async function status(signal) {
+    try { return await post('status', {}, signal) }
+    catch (error) {
+      if (session || error.message !== 'unauthorized') throw error
+      const page = await fetch('/console/network', {
+        credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal
+      })
+      if (!page.ok) throw new Error('request-failed')
+      await page.body?.cancel()
+      return post('status', {}, signal)
+    }
   }
 
   // A write supersedes any in-flight poll. An older response must not replace
   // a newer snapshot or restore controls after logout.
   async function run(action = 'status', args = {}) {
-    if (changing || !session) return
+    if (changing || (action !== 'status' && !session)) return
     clearTimeout(poll)
     request?.abort()
     const controller = new AbortController()
@@ -280,8 +313,8 @@
     changing = action !== 'status'
     if (changing) feedback('正在处理…')
     try {
-      const result = await post(action, args, controller.signal)
-      if (controller !== request || !session) return
+      const result = changing ? await post(action, args, controller.signal) : await status(controller.signal)
+      if (controller !== request) return
       if (changing) feedback('')
       render(result)
       if (action === 'probe') feedback('连接成功，已验证对方身份并确认地址。')
@@ -290,15 +323,21 @@
       if (action === 'share') feedback(args.shared ? `已共享 ${args.address ? '会话' : '名片'}，邻居将在下一次同步后看到。` : '已停止共享会话。')
       if (action === 'sync') feedback('目录同步完成。')
     } catch (error) {
-      if (controller !== request || !session) return
-      if (error.message === 'unauthorized') return lock('管理授权已失效')
-      if (changing) feedback(describe(error.message), true)
+      if (controller !== request) return
+      if (error.message === 'unauthorized') {
+        if (session) readOnly('管理授权已失效，页面仍可查看。')
+        else {
+          byId('locked').hidden = false
+          byId('network').hidden = byId('offline').hidden = true
+        }
+      } else if (changing) feedback(describe(error.message), true)
       else byId('offline').hidden = false
     } finally {
       clearTimeout(timeout)
-      if (controller === request && session) {
+      if (controller === request) {
+        request = null
         changing = false
-        poll = setTimeout(run, 2000)
+        if (byId('locked').hidden) poll = setTimeout(run, 2000)
       }
     }
   }
@@ -316,28 +355,56 @@
   byId('sync').onclick = () => run('sync')
   byId('logout').onclick = () => {
     void post('logout', {}, AbortSignal.timeout(5000)).catch(() => {})
-    lock('已退出管理')
+    readOnly('已退出管理。网络状态仍可查看。')
+  }
+
+  async function exchangeTicket(ticket) {
+    const grant = await post('exchange', { ticket }, AbortSignal.timeout(5000))
+    setManagement(grant)
+    byId('locked').hidden = true
+  }
+
+  byId('admin-unlock-form').onsubmit = async event => {
+    event.preventDefault()
+    if (changing || session) return
+    const input = byId('admin-token')
+    const token = input.value.trim()
+    input.value = ''
+    if (!token) return
+    changing = true
+    clearTimeout(poll)
+    request?.abort()
+    request = null
+    const submit = event.currentTarget.querySelector('button[type="submit"]')
+    submit.disabled = true
+    feedback('正在解锁管理操作…')
+    try {
+      const response = await fetch('/v1/admin/network/ticket', {
+        method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: '{}', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
+      })
+      if (!response.ok) throw new Error(response.status === 401 ? 'invalid-token' : 'request-failed')
+      await exchangeTicket((await response.json()).ticket)
+      feedback('管理操作已解锁。')
+    } catch (error) {
+      feedback(error.message === 'invalid-token' ? '本机管理令牌无效，请检查 admin.token。' : '无法解锁管理，请稍后重试。', true)
+    } finally {
+      changing = false
+      submit.disabled = false
+      void run()
+    }
   }
 
   async function open() {
-    if (!location.hash) return
-    const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-    history.replaceState(null, '', location.pathname)
-    if (!ticket) return
-    byId('locked').hidden = true
-    feedback('正在获取管理授权…')
-    try {
-      const grant = await post('exchange', { ticket }, AbortSignal.timeout(5000))
-      session = grant.session
-      expiresAt = grant.expiresAt
-      byId('controls').hidden = false
-      byId('expires').textContent = `授权至 ${time(expiresAt)}`
-      feedback('')
-      timer = setInterval(tick, 1000)
-      run()
-    } catch {
-      lock('链接已失效或路由器不可用，请重新打开管理页')
+    const ticket = location.hash ? new URLSearchParams(location.hash.slice(1)).get('ticket') : null
+    if (location.hash) history.replaceState(null, '', location.pathname)
+    if (ticket) {
+      try { await exchangeTicket(ticket) }
+      catch { feedback('管理链接已失效，仍可查看网络状态。', true) }
     }
+    if (!session) setManagement(null)
+    setInterval(tick, 1000)
+    await run()
   }
   void open()
 })()

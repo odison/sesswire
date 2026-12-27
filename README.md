@@ -160,7 +160,7 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 Closing the page leaves the router running. If you see `{"error":"unauthorized"}`, use the full link above without query parameters. For a custom port, replace only `43129`. The router rejects `localhost`.
 
-The read-only dashboard refreshes every three seconds. Search the loaded messages for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts.
+The read-only dashboard refreshes every three seconds. Switch between **本机** (local) and **邻居共享** (shared by peers) to see local sessions or the cards your neighbors have shared. Search the loaded messages for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts.
 
 ![Sesswire console showing PING SW-42 from Codex and the linked PONG SW-42 from Claude Code](docs/assets/console.png)
 
@@ -188,7 +188,7 @@ Look for `Sesswire node` followed by the node ID, session counts and message cou
 | `node .\src\cli\index.js messages --limit 20` | The latest 20 messages, their IDs, reply links and delivery states |
 | `node .\src\cli\index.js message '<UUID>'` | One message, each recipient and the evidence for each delivery attempt |
 
-Replace `<UUID>` with a full message ID. Node queries support `--json`. For pairing or sharing, run `npm run network -- open` here to open the separate [network management page](docs/operations/network.md).
+Replace `<UUID>` with a full message ID. Node queries support `--json`. Open [网络管理](docs/operations/network.md#pair) from the dashboard to view network status. To pair or share, unlock management for ten minutes with the local `admin.token` or run `npm run network -- open`.
 
 ### Start or stop the router
 
@@ -254,8 +254,8 @@ Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive t
    | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
    | B · Windows alternative | `.\install.ps1 -Products claude -Startup` | Same as A |
 
-2. **Pair the routers.** LAN access is off by default. Run `npm run network -- open` on each computer. Select each machine’s private IPv4 address, enable LAN access and allow the other computer through the firewall on the selected TCP port (default `43130`). On B, allow a request. On A, enter B’s address and request pairing. Compare the full node IDs and public key fingerprints on both screens, name B `dev` on A and A `desk` on B, then confirm and check the connection in both directions. Keep the API, console and `SESSWIRE_URL` local to each machine on `127.0.0.1`.
-3. **Share on B and sync on A.** Start the products and [join both sessions](#3-join-both-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Sync the directory on A and check that B’s card is online. A can receive a linked reply without sharing its own card.
+2. **Pair the routers.** LAN access is off by default. On each computer, open **网络管理** in the local dashboard and unlock management. Select each machine’s private IPv4 address, enable LAN access and allow the other computer through the firewall on the selected TCP port (default `43130`). On B, allow a request. On A, enter B’s address and request pairing. Compare the full node IDs and public key fingerprints on both screens, name B `dev` on A and A `desk` on B, then confirm and check the connection in both directions. Keep the API, console and `SESSWIRE_URL` local to each machine on `127.0.0.1`.
+3. **Share on B and sync on A.** Start the products and [join both sessions](#3-join-both-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. After the directory syncs, check B’s full address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
 4. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
 5. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
 

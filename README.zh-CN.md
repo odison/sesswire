@@ -159,7 +159,7 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 关闭网页不会停止路由器。遇到 `{"error":"unauthorized"}`，请用上面的完整地址，只替换实际端口号，不加查询参数。保留 `127.0.0.1`，使用 `localhost` 会被拒绝。
 
-“本机观测”页面只读，每 3 秒刷新一次。在已载入的消息中搜索 `SW-42`，打开 PONG 的“详情”，点击“显式回复到”下的原消息 ID，即可核对 PING 的收件人和投递尝试。
+“本机观测”页面只读，每 3 秒刷新一次。在“会话”中切换“本机”和“邻居共享”，可以查看本机会话和邻居已共享的名片。在已载入的消息中搜索 `SW-42`，打开 PONG 的“详情”，点击“显式回复到”下的原消息 ID，即可核对 PING 的收件人和投递尝试。
 
 ![Sesswire 控制台中 Codex 发出的 PING SW-42 和 Claude Code 的关联回复 PONG SW-42](docs/assets/console.png)
 
@@ -187,7 +187,7 @@ npm run status
 | `node .\src\cli\index.js messages --limit 20` | 最近 20 条消息的正文、ID、回复关系和投递状态 |
 | `node .\src\cli\index.js message '<UUID>'` | 指定消息的收件人和每次投递尝试的记录 |
 
-把 `<UUID>` 换成消息列表里的完整 ID。Node 查询命令支持 `--json`。如需配对或共享会话，在同一目录运行 `npm run network -- open` 打开独立的[网络管理页](docs/operations/network.md)。
+把 `<UUID>` 换成消息列表里的完整 ID。Node 查询命令支持 `--json`。点击控制台的[网络管理](docs/operations/network.md#pair)即可查看连接状态。配对或共享时，用本机 `admin.token` 解锁管理 10 分钟，也可以运行 `npm run network -- open` 直接进入管理模式。
 
 ### 单独启动或停止路由器
 
@@ -253,8 +253,8 @@ git status --short --branch
    | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
    | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` | 同 A |
 
-2. **两端配对。** 局域网默认关闭。各自运行 `npm run network -- open`，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
-3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。A 点「同步目录」，确认「邻居会话」中显示 B 的短码且在线。关联回复无需 A 共享。
+2. **两端配对。** 局域网默认关闭。各自在本机控制台点「网络管理」并解锁，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
+3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
 4. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
 5. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
 

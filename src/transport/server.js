@@ -126,9 +126,10 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       const consoleRoot = observerToken !== undefined && req.method === 'GET' && req.url === '/'
       const asset = observerToken === undefined ? undefined : consoleAssets.get(req.url)
       const browserConsoleSession = isObserver && consoleSessionMatches(req.headers.cookie)
+      const browserTicket = access && req.method === 'POST' && req.url === '/v1/admin/network/ticket'
       const sameOrigin = 'http://' + expectedHost
       if (isNetwork ? req.headers.origin !== sameOrigin :
-          req.headers.origin !== undefined && ((!isObserver && !asset && !consoleRoot) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
+          req.headers.origin !== undefined && ((!isObserver && !asset && !consoleRoot && !browserTicket) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
       if (consoleRoot) {
         res.writeHead(302, { ...browserHeaders, location: '/console/' })
         return res.end()
@@ -138,7 +139,7 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         const data = await readFile(new URL('../console/' + filename, import.meta.url))
         if (res.destroyed || res.writableEnded) return
         const headers = { ...browserHeaders, 'content-type': contentType }
-        if (filename === 'index.html') headers['set-cookie'] = `sesswire_console=${issueConsoleSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`
+        if (filename === 'index.html' || filename === 'network.html') headers['set-cookie'] = `sesswire_console=${issueConsoleSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`
         res.writeHead(200, headers)
         return res.end(data)
       }
@@ -150,7 +151,16 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       // The first activation loads certificate modules, which can exceed the
       // idle limit on a cold disk. The body is complete, so allow the work to finish.
       if (isNetwork || (isAdmin && req.url.startsWith('/v1/admin/network/'))) res.setTimeout(60_000)
-      if (isNetwork) return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
+      if (isNetwork) {
+        // Never mask an expired management grant with the read-only cookie.
+        if (req.url === '/v1/network/status' && req.headers.authorization === undefined && consoleSessionMatches(req.headers.cookie)) {
+          if (Object.keys(body).length) throw new HttpError(400, 'invalid-fields')
+          const status = await network.execute('status', {})
+          // Request IDs become pairing grants. Details require management access.
+          return finish(200, { ...status, pending: [], pendingCount: status.pending.length })
+        }
+        return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
+      }
       if (isAdmin) {
         if (req.url === '/v1/admin/nickname/transfer') {
           if (!exactKeys(body, ['nickname', 'holder', 'recipient'])) throw new HttpError(400, 'invalid-fields')

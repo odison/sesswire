@@ -15,7 +15,7 @@
         <div>
           <p class="eyebrow">SESSWIRE / LOCAL OBSERVATION</p>
           <h1>本机观测</h1>
-          <p class="intro">查看会话、消息和原生投递记录。此页面只读。 <a href="/console/network" class="console-link">网络管理 →</a></p>
+          <p class="intro">查看本机消息、投递记录和邻居共享的会话。 <a href="/console/network" class="console-link">网络管理 →</a></p>
         </div>
         <div class="header-tools">
           <div class="connection" role="status" aria-live="polite">
@@ -39,7 +39,7 @@
       <main id="observation" hidden>
         <section class="summary-bar" aria-label="本机概要">
           <div class="node-summary"><span class="metric-label">本节点</span><code id="node-id">—</code></div>
-          <div><span class="metric-label">会话总数</span><strong id="session-count">—</strong></div>
+          <div><span class="metric-label">本机会话</span><strong id="session-count">—</strong></div>
           <div><span class="metric-label">已加入</span><strong id="joined-count">—</strong></div>
           <div><span class="metric-label">心跳在线</span><strong id="online-count">—</strong></div>
           <div><span class="metric-label">消息总数</span><strong id="message-count">—</strong></div>
@@ -80,12 +80,22 @@
           </div>
           <aside class="panel session-panel" aria-labelledby="sessions-heading">
             <div class="section-header"><h2 id="sessions-heading">会话</h2><span id="session-window" class="muted"></span></div>
-            <p id="sessions-truncated" class="notice" hidden></p>
-            <div id="session-list" class="session-list"></div>
+            <div class="session-tabs" role="tablist" aria-label="会话范围">
+              <button id="local-sessions-tab" type="button" role="tab" aria-selected="true" aria-controls="local-sessions-panel" tabindex="0">本机</button>
+              <button id="remote-sessions-tab" type="button" role="tab" aria-selected="false" aria-controls="remote-sessions-panel" tabindex="-1">邻居共享 <span id="remote-session-count">0</span></button>
+            </div>
+            <section id="local-sessions-panel" role="tabpanel" aria-labelledby="local-sessions-tab" tabindex="0">
+              <p id="sessions-truncated" class="notice" hidden></p>
+              <div id="session-list" class="session-list"></div>
+            </section>
+            <section id="remote-sessions-panel" role="tabpanel" aria-labelledby="remote-sessions-tab" tabindex="0" hidden>
+              <p class="muted">仅显示邻居已共享的会话。发送时请使用完整地址 <code>别名:@短码</code>。</p>
+              <div id="remote-session-list" class="session-list"></div>
+            </section>
           </aside>
         </div>
       </main>
-      <footer>本机只读接口 · 每 3 秒自动刷新 · 短码仅在当前节点有效</footer>
+      <footer>本机只读接口 · 每 3 秒自动刷新 · 跨机发送建议使用 别名:@短码</footer>
     </div>
   </body>
 </html>
