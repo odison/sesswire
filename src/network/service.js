@@ -15,6 +15,7 @@ const syncInterval = 5_000
 const maxDirectoryBytes = 1024 * 1024
 const iso = ms => new Date(ms).toISOString()
 const id = value => typeof value === 'string' && UUID.test(value)
+const fingerprint = value => typeof value === 'string' && /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value)
 const matches = (a, b) => a?.nodeId === b.nodeId && a.fingerprint === b.fingerprint
 const exact = (value, ...keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 const interfaces = () => Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
@@ -329,9 +330,12 @@ export class NetworkService {
     this.#lastSeen.set(item.requestId, iso(this.#now()))
   }
 
-  async #pair(endpoint) {
+  async #pair({ host, port, expectedNodeId, expectedFingerprint }) {
     const channel = this.#channel
-    const { remote, reply } = await channel.request(endpoint, { type: 'pair', port: this.#registry.settings().port })
+    const endpoint = { host, port }
+    const expected = expectedNodeId === undefined ? undefined : { nodeId: expectedNodeId, fingerprint: expectedFingerprint }
+    if (expected && (!id(expected.nodeId) || !fingerprint(expected.fingerprint))) throw new RoutingError(400, 'invalid-fields')
+    const { remote, reply } = await channel.request(endpoint, { type: 'pair', port: this.#registry.settings().port }, expected)
     if (channel !== this.#channel || reply.type !== 'pending' || !id(reply.requestId)) throw new RoutingError(409, 'request-expired')
     this.#remember(remote, endpoint, reply.requestId, 'outbound')
   }
@@ -409,7 +413,9 @@ export class NetworkService {
       if (action === 'sync' && exact(body)) {
         await this.#syncPeers(true)
       } else if (action === 'invite' && exact(body)) this.#inviteUntil = this.#now() + ttl
-      else if (action === 'pair' && exact(body, 'host', 'port')) await this.#pair(body)
+      else if (action === 'pair' && (exact(body, 'host', 'port') || exact(body, 'host', 'port', 'expectedNodeId', 'expectedFingerprint'))) {
+        await this.#pair(body)
+      }
       else if (action === 'probe' && id(body.nodeId) && (exact(body, 'nodeId') || exact(body, 'nodeId', 'host', 'port'))) {
         const peer = this.#peer(body.nodeId)
         if (!peer) throw new RoutingError(404, 'peer-not-found')

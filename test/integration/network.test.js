@@ -55,6 +55,29 @@ test('two routers require mutual approval, survive restart and move only with th
   assert.equal(disabled.peers.length, 1)
 })
 
+test('pairing invite pins the expected TLS peer before creating a request', async t => {
+  const a = await fixture(t), b = await fixture(t)
+  await a.run('enable', await available())
+  const endpoint = await b.run('enable', await available())
+  await b.run('invite')
+
+  const mismatch = await a.run('pair', {
+    host: endpoint.host, port: endpoint.port,
+    expectedNodeId: randomUUID(), expectedFingerprint: endpoint.fingerprint
+  }, 409)
+  assert.equal(mismatch.error, 'peer-identity-mismatch')
+  assert.deepEqual((await a.run('status')).pending, [])
+  assert.deepEqual((await b.run('status')).pending, [])
+
+  const sent = await a.run('pair', {
+    host: endpoint.host, port: endpoint.port,
+    expectedNodeId: b.app.nodeId, expectedFingerprint: endpoint.fingerprint
+  })
+  assert.equal(sent.pending[0].nodeId, b.app.nodeId)
+  assert.equal(sent.pending[0].fingerprint, endpoint.fingerprint)
+  assert.equal((await b.run('status')).pending[0].nodeId, a.app.nodeId)
+})
+
 test('the network page shows current local nicknames independently of public card names', async t => {
   const node = await fixture(t)
   const { identity, session } = await joinSession(node)
