@@ -80,12 +80,21 @@ test('one-login background start is independent from login startup and can switc
 test('foreign jobs and edited agent files cannot be replaced, unloaded or removed', async t => {
   const f = await fixture(t)
   f.setLoaded(join(f.root, 'other.plist'))
-  for (const action of ['enable', 'stop', 'disable']) await assert.rejects(f.run(action), /another|unrecognized/i)
+  await assert.rejects(f.run('enable'), /another|unrecognized/i)
+  await f.run('stop')
+  await f.run('disable')
   assert.ok(f.calls.every(([op]) => op === 'print'))
   f.setLoaded(undefined)
   await writeFile(f.file, 'user managed')
   for (const action of ['enable', 'disable']) await assert.rejects(f.run(action), /preserved|unrecognized/i)
   assert.equal(await readFile(f.file, 'utf8'), 'user managed')
+})
+
+test('stop and disable leave a profile with no Sesswire launch item untouched', async t => {
+  const f = await fixture(t)
+  f.options.launchctl = () => assert.fail('no launch item should be queried or unloaded')
+  await f.run('stop')
+  await f.run('disable')
 })
 
 test('failed bootstrap or failed readiness does not leave a new login item, old login choice survives', async t => {
@@ -123,7 +132,10 @@ for (const failure of ['bootstrap', 'health check', 'write']) {
       } else if (args[0] === 'bootout') f.setReady(true)
       return invoke(...args)
     }
-    if (failure === 'write') f.options.write = async () => { throw new Error('write failed') }
+    if (failure === 'write') {
+      const write = f.options.write ?? (await import('../../src/installer/files.js')).atomicWrite
+      f.options.write = async (...args) => { await write(...args); throw new Error('write failed after replacing plist') }
+    }
     await assert.rejects(f.run('enable'), new RegExp(failure))
     assert.equal(f.loaded, path)
     assert.equal(await readFile(path, 'utf8'), old)

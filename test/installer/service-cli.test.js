@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { install } from '../../src/installer/index.js'
 import { activate, withInstallation } from '../../src/installer/releases.js'
 import { installLaunchers } from '../../src/installer/startup.js'
+import { acquireSupervisorLock } from '../../src/runtime/instance-lock.js'
 
 const { scripts } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url)))
 
@@ -72,4 +73,20 @@ test('macOS installer keeps partial removal separate and disables only on comple
   assert.deepEqual(calls, [])
   await install(['--uninstall', 'all'], options)
   assert.deepEqual(calls, ['disable'])
+})
+
+test('a running Mac service blocks release changes with actionable stop instructions', async t => {
+  const { root, options, calls } = await profile(t)
+  await withInstallation(root, async (paths, state) => {
+    for (const id of ['1.0.0-0123456789ab', '2.0.0-0123456789ab']) {
+      await mkdir(join(paths.versions, id))
+      await writeFile(join(paths.versions, id, '.installed'), id)
+      state = await activate(paths, state, id)
+    }
+  })
+  const lock = acquireSupervisorLock(join(root, 'router.sqlite'))
+  try {
+    await assert.rejects(install(['--rollback'], options), /Ctrl\+C.*npm run stop/)
+    assert.deepEqual(calls, [])
+  } finally { lock.close() }
 })

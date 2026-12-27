@@ -73,6 +73,7 @@ export async function macService(root, action, {
   const saved = await ownedFile(login, root)
   if (action === 'refresh' && !saved) return
   const session = await ownedFile(temporary, root)
+  if (!saved && !session && (action === 'stop' || action === 'disable')) return
   function current() {
     const output = launchctl('print', target)
     if (output == null) return
@@ -107,18 +108,18 @@ export async function macService(root, action, {
   const content = plist(root, node)
   const wasHealthy = loaded?.active && await healthy(root, port)
   if (wasHealthy && loaded.path === path && before === content) return true
-  const waitReady = expected => waitFor(() => {
+  const waitReady = expected => waitFor(async () => {
     const job = current()
-    return job?.path === expected && job.active && healthy(root, port)
+    return job?.path === expected && job.active && await healthy(root, port)
   }, timeout, 'Sesswire failed its health check. Check supervisor.error.log and the configured port.')
   if (path === login) await mkdir(startupDirectory, { recursive: true, mode: 0o700 })
   if (loaded) await stop()
-  let written = false, submitted = false
+  let writeAttempted = false, submitted = false
   try {
     await offline(root, () => {})
     if (before !== content) {
+      writeAttempted = true
       await write(path, content)
-      written = true
     }
     launchctl('bootstrap', domain, path)
     submitted = true
@@ -126,7 +127,7 @@ export async function macService(root, action, {
   } catch (error) {
     if (submitted && current()?.path === path) await stop()
     if (current()) throw error
-    if (written && await ownedFile(path, root) === content) {
+    if (writeAttempted && await ownedFile(path, root) === content) {
       if (before) await write(path, before)
       else await unlink(path)
     }

@@ -118,7 +118,9 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   const previousPort = state.port ?? previousSettings?.port ?? port
   const previousNamespace = state.namespace ?? previousSettings?.namespace ?? namespace
   const wasRunning = await running(root)
-  if (wasRunning && !service) throw new Error('Stop the foreground supervisor with Ctrl+C first.')
+  if (wasRunning && !service) {
+    throw new Error('Stop the foreground supervisor with Ctrl+C first. If it is a background service, run npm run stop.')
+  }
   if (wasRunning && !state.current && !previous) throw new Error('Missing verified --previous-commit')
   const before = await inspect(root)
   const changed = id !== state.current || previousPort !== port || state.namespace !== namespace
