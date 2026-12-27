@@ -13,6 +13,8 @@
 
 ## Why Sesswire?
 
+The name combines the ideas of a *session* and a *wire*, describing Sesswire's goal of connecting AI agent sessions.
+
 When Codex writes a fix and Claude Code reviews it, you can ask Codex to contact the reviewer directly. Both agents keep their own context, and you can stop copying messages between terminals.
 
 > **Codex → `project/reviewer`** · I added a retry on timeout. Which case should I test first?

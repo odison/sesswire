@@ -13,6 +13,8 @@
 
 ## 为什么用 Sesswire？
 
+Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达为 AI Agent 会话建立通信线路的目标。
+
 当 Codex 负责修复问题、Claude Code 负责审查代码时，你可以让 Codex 直接联系审查人。两个会话各自保留上下文，你也不用在终端之间来回复制消息。
 
 > **Codex → `project/代码审查`** · 我给下单接口加了超时重试，应该先测哪种情况？
