@@ -16,7 +16,7 @@
         <div>
           <p class="eyebrow">SESSWIRE / NETWORK</p>
           <h1>网络管理</h1>
-          <p class="intro">本页用于管理邻居配对和会话共享。要向邻居已共享的会话直发消息，请在 Agent 中使用 <code>sesswire_send</code>。目前不支持多跳中继。</p>
+          <p class="intro">本页用于管理邻居配对和会话共享。要向邻居已共享的会话直发消息，请在 Agent 中使用 <code>sesswire_send</code>，Claude Code 使用 <code>mcp__sesswire__send</code>。目前不支持多跳中继。</p>
         </div>
         <div class="header-tools">
           <a class="console-link" href="/console/">← 本机观测</a>
@@ -93,7 +93,7 @@
             </div>
             <div>
               <h3>邻居会话</h3>
-              <p class="hint">将下方的 <code>别名:@短码</code> 作为 <code>sesswire_send</code> 的目标，例如 <code>lab:@ABCDE</code>。别名是你在本机为邻居设置的名称。</p>
+              <p class="hint">把下方的 <code>别名:@短码</code> 填入发送工具的目标，例如 <code>lab:@ABCDE</code>。别名是你在本机为邻居设置的名称。</p>
               <div id="remote-directory"></div>
               <p id="remote-directory-empty" class="empty" hidden>暂无可见的远端名片</p>
             </div>

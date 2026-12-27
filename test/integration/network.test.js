@@ -271,6 +271,7 @@ test('network management guides users to direct agent sends and explains saved L
   const script = await fetch(app.endpoint + '/console/network.js')
   assert.equal(script.status, 200)
   assert.match(html, /Agent.*sesswire_send/)
+  assert.match(html, /Claude Code.*mcp__sesswire__send/)
   assert.match(html, /已共享/)
   assert.match(html, /别名:@短码.*lab:@ABCDE/)
   assert.match(html, /不支持多跳中继/)

@@ -2,7 +2,7 @@ import { isIPv4 } from 'node:net'
 import { UUID } from '../core/identity.js'
 import { CliError, adminRequest, localEndpoint, safeJson, terminalText } from './common.js'
 
-const deliveryHint = `Use your agent's sesswire_send tool to message a session shared by a trusted peer.
+const deliveryHint = `Use your agent's sesswire_send tool (Claude Code: mcp__sesswire__send) to message a session shared by a trusted peer.
 Set the target to alias:@shortcode (e.g. lab:@ABCDE). Multi-hop relay is not supported.`
 
 const usage = `Usage: npm run network -- <action> [--json]

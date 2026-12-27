@@ -76,6 +76,7 @@ test('network help distinguishes agent delivery from LAN management and quotes P
   assert.equal(code, 0)
   assert.deepEqual(requests, [])
   assert.match(out, /PowerShell.*share '@ABCDE'/)
+  assert.match(out, /Claude Code.*mcp__sesswire__send/)
   assert.match(out, /agent.*sesswire_send.*shared/i)
   assert.match(out, /lab:@ABCDE/)
   assert.match(out, /multi-hop.*not supported/i)
