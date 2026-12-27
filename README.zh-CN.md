@@ -289,10 +289,22 @@ git status --short --branch
    | B · Mac（已实测） | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
    | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` | 同 A |
 
-2. **两端配对。** 局域网默认关闭。各自在本机控制台点「网络管理」并解锁，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
-3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#2-会话接入)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
-4. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
-5. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
+**两台电脑的路由器都在运行时，直接用浏览器配对。** 无需打开终端或查找安装目录。首次安装时，在各自的 Git 仓库根目录运行下表命令，启动路由器并设置当前用户登录自启。Mac 使用 [LaunchAgent](docs/operations/macos.md)。
+
+| 电脑 | 首次安装 |
+| --- | --- |
+| A · Windows | `.\install.ps1 -Products codex -Startup` |
+| B · Mac（已实测） | `sh ./install.sh --startup --products claude` |
+| B · 改用 Windows | `.\install.ps1 -Products claude -Startup` |
+
+1. **两端启用局域网。** 各自打开[本机控制台](http://127.0.0.1:43129/console/)，点「网络管理」。按页面提示找到本机 `admin.token`，仅在这台电脑上粘贴文件内容并点「解锁管理」。选择本机私有 IPv4，点「启用局域网」。在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。API 和控制台仍在 `127.0.0.1`。
+2. **B 发邀请，A 发请求。** B 在「添加邻居」点「生成邀请」和「复制邀请」。通过可信渠道把整段文本传给 A。A 在网络管理页粘贴，点「发送配对请求」。B 在 2 分钟内只接收一个请求。邀请里有 B 的地址和身份信息，不含令牌或会话数据。
+3. **两端核对并确认。** 收到请求后另有 2 分钟供双方确认。各自把「待配对」中的对方节点 ID 和完整公钥指纹，与另一台电脑的「本机节点」逐项比对。全部一致后，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自勾选核对框并点「确认配对」，再分别点「检查连接」。
+4. **B 共享一个会话。** 配对后默认不共享。启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
+5. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
+6. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
+
+不方便传文本时，B 生成邀请后，A 也可以选「手动输入地址」，填写 B 的地址和端口。[局域网联调指南](docs/operations/network.md#pair)还提供[命令行配对步骤](docs/operations/network.md#pair-cli)、Windows 和 Mac 的默认安装路径及[排障方法](docs/operations/network.md#troubleshooting)。
 
 **下次还要重新配对吗？** 两端会保存配对和共享设置。保持局域网启用，两端路由器启动后，只要原地址和端口仍可达，就会自动恢复监听和目录同步，无需重新配对。IP 或端口改变时要[更新监听与邻居地址](docs/operations/network.md#address-change)。
 
@@ -325,3 +337,4 @@ git status --short --branch
 | 后续 | 增加获准中继和备用路径，并通过邻居故障和网络分区验收，确认节点可独立运行。 |
 
 具体阶段和验收门槛见[局域网交付顺序](docs/lan-peering.md#delivery-stages)。运行 `npm run bench:relay` 可使用临时数据库和模拟 Qoder 输入流复测延迟与吞吐。
+

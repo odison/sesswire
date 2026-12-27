@@ -63,6 +63,7 @@ const consoleAssets = new Map([
   ['/console/', ['index.html', 'text/html; charset=utf-8']],
   ['/console/network', ['network.html', 'text/html; charset=utf-8']],
   ['/console/network.js', ['network.js', 'text/javascript; charset=utf-8']],
+  ['/console/pairing-invite.js', ['pairing-invite.js', 'text/javascript; charset=utf-8']],
   ['/console/network.css', ['network.css', 'text/css; charset=utf-8']],
   ['/console/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/console/style.css', ['style.css', 'text/css; charset=utf-8']]

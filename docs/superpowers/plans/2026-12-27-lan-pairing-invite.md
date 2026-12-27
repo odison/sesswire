@@ -29,7 +29,7 @@
 - Web invite callers may send `{ host, port, expectedNodeId, expectedFingerprint }`.
 - The service passes the optional identity to `channel.request(endpoint, frame, expected)` so a TLS peer mismatch fails before a pending request is created.
 
-- [ ] **Step 1: Write a failing integration test**
+- [x] **Step 1: Write a failing integration test**
 
 Add this test to `test/integration/network.test.js`:
 
@@ -58,19 +58,19 @@ test('pairing invite pins the expected TLS peer before creating a request', asyn
 })
 ```
 
-- [ ] **Step 2: Run the targeted test and verify the expected failure**
+- [x] **Step 2: Run the targeted test and verify the expected failure**
 
 Run `node --test test/integration/network.test.js`. The mismatch assertion must fail because the service currently ignores expected identity fields as invalid request fields.
 
-- [ ] **Step 3: Add strict optional identity validation and pin the TLS peer**
+- [x] **Step 3: Add strict optional identity validation and pin the TLS peer**
 
 Accept exactly either `{ host, port }` or `{ host, port, expectedNodeId, expectedFingerprint }`. Validate the node ID with the existing UUID rule and the fingerprint as 32 colon-separated uppercase hexadecimal byte pairs. Pass the expected identity to `this.#channel.request`. Keep the old CLI request shape unchanged.
 
-- [ ] **Step 4: Re-run the network integration tests**
+- [x] **Step 4: Re-run the network integration tests**
 
 Run `node --test test/integration/network.test.js`. The new pinned-identity case and the existing unpinned CLI/service pairing cases must pass.
 
-- [ ] **Step 5: Commit the tested service change**
+- [x] **Step 5: Commit the tested service change**
 
 Run `git status --short`, inspect `git diff` and `git diff --cached`, stage only `src/network/service.js` and `test/integration/network.test.js`, then commit with `feat: pin LAN pairing invites to peer identity`.
 
@@ -84,7 +84,7 @@ Run `git status --short`, inspect `git diff` and `git diff --cached`, stage only
 - `createPairingInvite({ host, port, nodeId, fingerprint, expiresAt })` returns a `SESSWIRE-PAIR/1` text payload.
 - `parsePairingInvite(text, now = Date.now())` returns `{ host, port, nodeId, fingerprint, expiresAt }` or throws an error with code `invalid-invite` or `invite-expired`.
 
-- [ ] **Step 1: Write codec tests first**
+- [x] **Step 1: Write codec tests first**
 
 Create `test/network/pairing-invite.test.js` with a valid fixture and tests that assert:
 
@@ -98,19 +98,19 @@ assert.deepEqual(Object.keys(JSON.parse(text.split('\n')[1])).sort(),
 
 Add independent rejection cases for invalid prefix, malformed JSON, extra or missing fields, unsupported version, malformed or public IPv4 endpoint, port outside 1024–65535, invalid node ID, invalid fingerprint, malformed expiry, input over 4096 characters, and expiry at or before `now`. For malformed content assert `error.code === 'invalid-invite'`; for expired content assert `error.code === 'invite-expired'`.
 
-- [ ] **Step 2: Run the codec test and verify the expected failure**
+- [x] **Step 2: Run the codec test and verify the expected failure**
 
 Run `node --test test/network/pairing-invite.test.js`. It must fail because the codec module does not exist.
 
-- [ ] **Step 3: Implement the minimal browser-safe codec**
+- [x] **Step 3: Implement the minimal browser-safe codec**
 
 Serialize one JSON object after the `SESSWIRE-PAIR/1` header. Enforce a 4096-character input cap, exact versioned fields, a private IPv4 or `127.0.0.1` endpoint, port 1024–65535, a UUID node ID, the canonical SHA-256 fingerprint format, and a valid future ISO expiry. Do not read or add credentials.
 
-- [ ] **Step 4: Run codec tests**
+- [x] **Step 4: Run codec tests**
 
 Run `node --test test/network/pairing-invite.test.js`. All codec cases must pass.
 
-- [ ] **Step 5: Commit the codec and tests**
+- [x] **Step 5: Commit the codec and tests**
 
 Check the worktree and staged diff, stage only the codec and test, then commit with `feat: add versioned LAN pairing invite text`.
 
@@ -131,34 +131,34 @@ Check the worktree and staged diff, stage only the codec and test, then commit w
 - Generating an invite calls existing `POST /v1/network/invite`, builds the payload from the returned local status and makes the text selectable and copyable.
 - Importing an invite validates it, fills endpoint and expected identity, then calls the existing `pair` action with both expected identity fields.
 
-- [ ] **Step 1: Add failing page and API asset assertions**
+- [x] **Step 1: Add failing page and API asset assertions**
 
 Extend the `network management guides users to direct agent sends and explains saved LAN settings` test in `test/integration/network.test.js` with assertions for `id="invite-create"`, `id="invite-text"`, `id="invite-copy"`, `id="invite-import-text"`, and `id="invite-import"`. Fetch `/console/pairing-invite.js`, assert status 200 and JavaScript content type, and assert the HTML loads `/console/network.js` as a module.
 
-- [ ] **Step 2: Run the targeted page test and verify the expected failure**
+- [x] **Step 2: Run the targeted page test and verify the expected failure**
 
 Run `node --test test/integration/network.test.js`. The new invite controls and asset route assertions must fail.
 
-- [ ] **Step 3: Add accessible browser controls and module serving**
+- [x] **Step 3: Add accessible browser controls and module serving**
 
 Add a button to open the one-use invitation and generate the text, a read-only invite textarea with a copy action and manual-select fallback, and a paste textarea with an explicit import action. Add the helper asset to `consoleAssets`, load `network.js` as a module, preserve the existing read-only dashboard and admin-token gate, and keep API operations same-origin.
 
-- [ ] **Step 4: Wire invite creation, import, and expected-identity pairing**
+- [x] **Step 4: Wire invite creation, import, and expected-identity pairing**
 
-After `invite` returns status, construct the invite from the local address, node ID, fingerprint, and `inviteUntil`. On import, show separate Chinese feedback for malformed and expired text, prefill address and hidden expected identity inputs, and submit those fields with the pair request. Map `peer-identity-mismatch` to a message asking the user to regenerate or recheck the invite. Keep manually entered `{ host, port }` pairing available. If `navigator.clipboard.writeText` rejects, keep the invite visible, select it, and tell the user to copy it manually.
+After `invite` returns status, construct the invite from the local address, node ID, fingerprint, and `inviteUntil`. On import, show separate Chinese feedback for malformed and expired text, preview the address and identity, and parse the current text again on submission to pin the identity without sharing fields with the manual form. Map `peer-identity-mismatch` to a message asking the user to recheck the peer and copy its invite again. Keep manually entered `{ host, port }` pairing available. If `navigator.clipboard.writeText` rejects, keep the invite visible, select it, and tell the user to copy it manually.
 
-- [ ] **Step 5: Update English, Chinese, and LAN operation guidance**
+- [x] **Step 5: Update English, Chinese, and LAN operation guidance**
 
 Describe the web flow first, the one-use text handoff and two-sided identity checks, explicit post-pair sharing, and retain the CLI pairing section with its installed-directory guidance. Keep LAN address restrictions clear and omit any claim that pairing publishes all sessions.
 
-- [ ] **Step 6: Run the targeted test set**
+- [x] **Step 6: Run the targeted test set**
 
 Run `node --test test/network/pairing-invite.test.js test/integration/network.test.js`. Verify malformed, expired, and identity-mismatch invites produce visible errors and never create a trusted peer.
 
-- [ ] **Step 7: Run the full suite and review the final diff**
+- [x] **Step 7: Run the full suite and review the final diff**
 
 Run `npm test`. Expected result is zero failures. Review all changed files and `git diff --check`; verify no installer, product configuration, live router, credential, or CLI pairing behavior changed.
 
-- [ ] **Step 8: Commit the completed web flow**
+- [x] **Step 8: Commit the completed web flow**
 
 Stage only the listed page, server, test, and documentation files, then commit with `feat: add web LAN pairing invite flow`.

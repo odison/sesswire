@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createQoderSdkSession } from '../../src/adapters/qoder-sdk.js'
+import { createPairingInvite, parsePairingInvite } from '../../src/console/pairing-invite.js'
 import { NetworkService } from '../../src/network/service.js'
 import { startSesswire } from '../../src/runtime/main.js'
 import { networkAccess } from '../../src/transport/network-access.js'
@@ -76,6 +77,43 @@ test('pairing invite pins the expected TLS peer before creating a request', asyn
   assert.equal(sent.pending[0].nodeId, b.app.nodeId)
   assert.equal(sent.pending[0].fingerprint, endpoint.fingerprint)
   assert.equal((await b.run('status')).pending[0].nodeId, a.app.nodeId)
+})
+
+test('a web invite accepts one pinned request and still requires two separate approvals', async t => {
+  async function manager(node) {
+    const origin = node.app.endpoint
+    const ticket = await node.post('admin/network/ticket')
+    const { session } = await node.post('network/exchange', ticket, null, { origin })
+    return (action, body = {}, status = 200) => node.post('network/' + action, body, session, { origin }, status)
+  }
+  const a = await fixture(t), b = await fixture(t)
+  const send = await manager(a), receive = await manager(b)
+  const sender = await send('enable', await available())
+  await receive('enable', await available())
+  await joinSession(b)
+  const { host, port, nodeId, fingerprint, inviteUntil } = await receive('invite')
+  const text = createPairingInvite({ host, port, nodeId, fingerprint, expiresAt: inviteUntil })
+  const invite = parsePairingInvite(text)
+  const request = { host: invite.host, port: invite.port, expectedNodeId: invite.nodeId, expectedFingerprint: invite.fingerprint }
+  for (const fields of [{ expectedNodeId: nodeId }, { expectedFingerprint: fingerprint },
+    { expectedNodeId: nodeId, expectedFingerprint: null }, { expectedNodeId: 'invalid', expectedFingerprint: fingerprint }]) {
+    assert.equal((await send('pair', { host, port, ...fields }, 400)).error, 'invalid-fields')
+  }
+  const changed = await send('pair', { ...request, expectedFingerprint: sender.fingerprint }, 409)
+  assert.equal(changed.error, 'peer-identity-mismatch')
+  for (const endpoint of [send, receive]) {
+    const state = await endpoint('status')
+    assert.deepEqual(state.pending, [])
+    assert.deepEqual(state.peers, [])
+  }
+  const { pending: [{ requestId }] } = await send('pair', request)
+  assert.equal((await receive('status')).inviteUntil, null)
+  assert.equal((await send('pair', request, 409)).error, 'invite-closed')
+  assert.deepEqual((await receive('confirm', { requestId, alias: 'desk' })).peers, [])
+  assert.deepEqual((await send('status')).peers, [])
+  assert.equal((await send('confirm', { requestId, alias: 'lab' })).peers[0].nodeId, nodeId)
+  assert.equal((await receive('status')).peers[0].nodeId, sender.nodeId)
+  assert.deepEqual((await send('sync')).remoteSessions, [])
 })
 
 test('the network page shows current local nicknames independently of public card names', async t => {
@@ -355,6 +393,16 @@ test('network management guides users to direct agent sends and explains saved L
   const html = await (await fetch(app.endpoint + '/console/network')).text()
   const script = await fetch(app.endpoint + '/console/network.js')
   assert.equal(script.status, 200)
+  for (const id of ['invite-create', 'invite-text', 'invite-copy', 'invite-import-text', 'invite-import']) {
+    assert.ok(html.includes('id="' + id + '"'), 'missing invite control: ' + id)
+  }
+  assert.match(html, /<script type="module" src="\/console\/network\.js">/)
+  assert.match(html, /<textarea id="invite-text"[^>]*readonly/)
+  assert.match(html, /手动输入地址/)
+  const codec = await fetch(app.endpoint + '/console/pairing-invite.js')
+  assert.equal(codec.status, 200)
+  assert.match(codec.headers.get('content-type'), /javascript/)
+  assert.match(await codec.text(), /export function parsePairingInvite/)
   assert.match(html, /Agent.*sesswire_send/)
   assert.match(html, /Claude Code.*mcp__sesswire__send/)
   assert.match(html, /已共享/)
@@ -397,7 +445,7 @@ test('the network page opens in read-only mode and keeps management behind an ad
   await post('network/status', {}, null, { origin }, 401)
   await post('network/status', {}, null, { cookie }, 403)
   await post('network/status', {}, null, { origin: 'https://example.invalid', cookie }, 403)
-  for (const action of ['enable', 'disable', 'invite', 'confirm', 'share', 'revoke', 'sync']) {
+  for (const action of ['enable', 'disable', 'invite', 'pair', 'confirm', 'share', 'revoke', 'sync']) {
     await post('network/' + action, {}, null, { origin, cookie }, 401)
   }
   await post('admin/network/ticket', {}, undefined, { origin: 'https://example.invalid', cookie }, 403)

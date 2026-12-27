@@ -9,9 +9,7 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Install</a> · <a href="#web-console-and-cli">Console &amp; startup</a> · <a href="#upgrades-and-rollback">Upgrade</a> · <a href="docs/operations/macos.md">macOS</a> · <a href="#decentralized-networking">Networking</a> · <a href="#documentation">Docs</a></p>
 
-**Available on Windows and macOS.** Mac installation, sign-in startup, Claude Code messaging and a Windows-to-Mac LAN round trip have been tested. LAN pairing and direct messaging remain experimental.
-
-**Designed by Codex and Claude Code.**
+**Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. LAN pairing and direct messaging are experimental.
 
 ## Why Sesswire?
 
@@ -40,31 +38,20 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 
 | Product | Status | How it connects |
 | --- | --- | --- |
-| Codex CLI | Supported | MCP tools, native `queue`, and automatic join when the Sesswire status line is enabled |
-| Codex / ChatGPT app | Supported | MCP tools. Each new app session must call `sesswire_join` manually |
+| Codex CLI | Supported | MCP tools and the native `queue` command |
 | Claude Code | Supported | Local plugin and hooks. Claude controls when the message appears. |
-| Claude Desktop | Planned / in progress | Adapter work is underway |
-| GitHub Copilot CLI | Experimental | Local extension and MCP tools. With auto-join enabled it may join on startup, otherwise ask the model to call `sesswire_join` |
+| GitHub Copilot CLI | Experimental | A local extension queues messages in the current CLI session. |
 | Qoder CLI | Experimental | Starts a separate SDK session, independent of any open desktop window. |
 | OpenCode CLI | Experimental | TUI and server plugins. New interactive sessions require an explicit join. |
 | CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
 
-## Documentation
-
-- **Install and upgrade:** [Windows installation, upgrades and rollback](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [macOS installation and operations](docs/operations/macos.md)
-- **Run and connect:** [Console and CLI](docs/operations/windows.md#console-cli) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Automatic recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) · [LAN operations](docs/operations/network.md)
-- **Check compatibility:** [Supported products and verification criteria](docs/harness-compatibility.md)
-- **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
-
 ## Quick start
 
-These steps cover new Windows and macOS installations. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. The Mac installation has been verified on real hardware. The Windows and Mac nodes in our existing test pair are already paired.
+These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. macOS installation has been verified on a Mac. See the [macOS quick start](#macos-quick-start) or [test a conversation across two computers](#decentralized-networking).
 
-### 1. Install Sesswire
-
-#### 1.1 Windows
+### 1. Install the router and select products
 
 Install Git, Node.js 24 or later and npm. Check that `codex` and `claude` can chat with your usual accounts or providers. Open PowerShell and **clone the repository with Git**. The installer reads the commit ID and file list from Git. GitHub's Download ZIP and a standalone `install.ps1` lack that information.
 
@@ -80,16 +67,7 @@ With `-Products` or `-NonInteractive`, add `-Startup` to enable startup at sign-
 
 The installer installs dependencies and runs tests in a separate version directory. When you see `Installed Sesswire … at …\app\current`, the router is running in the background. You can close the installer window. Open the [web console](http://127.0.0.1:43129/console/) to check the node ID. A fresh install has no sessions yet. You can also [open the console or check status from PowerShell](#web-console-and-cli).
 
-**Windows folders**
-
-| Folder | What it contains | Can I move it? |
-| --- | --- | --- |
-| `$HOME\sesswire` in this example | Source checkout with `install.ps1` for installation, upgrades, rollback and removal | Yes, once installation succeeds. Keep it for maintenance or clone it again later. |
-| `%LOCALAPPDATA%\Sesswire` | `app\current` points to the running release. `bin` contains the launchers. The database, identity, credentials and backups also live here. | Keep it in place. Product settings and launchers rely on these paths. |
-
-If you started the router directly from a checkout or pointed an MCP entry, plugin or sign-in shortcut at it yourself, [migrate and check those paths](docs/getting-started/install.md#checkout-migration) before moving it.
-
-#### 1.2 macOS
+### macOS quick start
 
 Install Git, Node.js 24 or later and npm. Sign in to Claude Code and confirm it can chat. In Terminal, run:
 
@@ -102,83 +80,90 @@ npm run service -- status
 npm run status
 ```
 
-This installs the Claude Code integration, starts the router and configures it to start when the current macOS user signs in. After `Background service: healthy` and the local node ID appear, open the [local console](http://127.0.0.1:43129/console/). The Windows and Mac nodes in our existing test pair have already been paired, so they do not need to pair again while their router identities and addresses remain unchanged. For a new computer, follow the [LAN operations guide](docs/operations/network.md). See the [macOS operations guide](docs/operations/macos.md) for upgrades and troubleshooting.
+This installs the Claude Code integration, starts the router and configures it to start when the current macOS user signs in. After `Background service: healthy` and the local node ID appear, open the [local console](http://127.0.0.1:43129/console/). Select **网络管理** there to pair another computer or share a session. See the [macOS operations guide](docs/operations/macos.md) for options, upgrades and troubleshooting.
 
-#### 1.3 Linux
+**Which folder can I move?**
 
-Linux installation and service instructions are still being prepared. Please do not use the Windows or macOS commands above on Linux.
+| Folder | What it contains | Can I move it? |
+| --- | --- | --- |
+| `$HOME\sesswire` in this example | Source checkout with `install.ps1` for installation, upgrades, rollback and removal | Yes, once installation succeeds. Keep it for maintenance or clone it again later. |
+| `%LOCALAPPDATA%\Sesswire` | `app\current` points to the running release. `bin` contains the launchers. The database, identity, credentials and backups also live here. | Keep it in place. Product settings and launchers rely on these paths. |
 
-#### Add another product after installation
+If you started the router directly from a checkout or pointed an MCP entry, plugin or sign-in shortcut at it yourself, [migrate and check those paths](docs/getting-started/install.md#checkout-migration) before moving it.
 
-Run the installer again from the root of the same clean Git checkout. `-Products` adds or refreshes the selected adapters. Products omitted from the list stay installed, and the existing startup choice is preserved. Choose one command for the adapter you want to add.
+### 2. Connect two sessions
 
-Windows examples:
+Open **two new product windows** in your usual project directory. Adapters read local credentials and `router.json` themselves. Keep the router token out of product settings.
+
+**Terminal 1 · Codex CLI.** Start `codex` with a version that supports `queue`. The installer adds the Sesswire MCP entry and enables the status line extension when compatible. New interactive windows can display a nickname and short code. If another provider or setting conflicts, the installer keeps your status line and explains how to [join manually](docs/getting-started/install.md#codex-cli).
+
+**Terminal 2 · Claude Code.** Run `claude` and approve the local plugin if prompted. The installer registers the local marketplace at `app\current`. Start a new session to load an upgraded version.
+
+<details>
+<summary>Use GitHub Copilot CLI as the recipient (experimental)</summary>
+
+In the repository root, run `.\install.ps1 -Products copilot -AcceptExperimental` if you agree to enable experimental features. Start `copilot` and approve the extension launch. Keep the session open to receive messages. See the [Windows guide](docs/getting-started/install.md#copilot) for prompt mode and offline tests.
+
+</details>
+
+<details>
+<summary>Use OpenCode CLI as the recipient (experimental)</summary>
+
+Run `.\install.ps1 -Products opencode` in the repository root. Start `opencode` in a new terminal and use the join prompt below in a main session. See the [Windows guide](docs/getting-started/install.md#opencode) for plugin locations and [known limits](docs/harness-compatibility.md#opencode-cli-verification) for shared tabs, service restarts and LAN sharing.
+
+</details>
+
+<details>
+<summary>Use Qoder CLI as the recipient (experimental)</summary>
+
+With Qoder CLI installed and signed in, run `.\install.ps1 -Products qoder` in the repository root. Leave automatic joining enabled for this test. The launcher opens a separate SDK session, and its startup READY request may use one model call. This example pre-approves only the Sesswire reply tool in this terminal.
 
 ```powershell
-.\install.ps1 -Products copilot -AcceptExperimental
-.\install.ps1 -Products opencode
-.\install.ps1 -Products qoder
+$env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
+node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 ```
 
-macOS examples:
+The launcher follows the [Qoder automatic joining setting](docs/adapter-contract.md#qoder-launcher). To join explicitly even when automatic joining is off, append `--join` to the command. Each launch creates a new SDK session. The command cannot resume a previous session.
 
-```sh
-sh ./install.sh --products codex
-sh ./install.sh --products copilot --accept-experimental
-```
+A local Codex → Qoder → Codex test on December 24, 2026 verified the reply text and message ID.
 
-Copilot is experimental and requires accepting its experimental features. OpenCode requires an explicit join in each new main session. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
+</details>
 
-### 2. Join sessions
+### 3. Join both sessions
 
-Open the product windows in the project directory where you want to work. Adapters read local credentials and `router.json` themselves. Keep the router token out of product settings.
+Keep both windows open. Check the console for joined, online sessions and note the recipient's short code. With automatic joining enabled, interactive Codex CLI windows with the Sesswire status line, Claude Code and Copilot can join on startup. For Qoder, look for `joined as` and a short code.
 
-**Automatic join**
+In our Windows test, new sessions in the **Codex desktop app** required a manual join even with MCP connected. Also join manually in new OpenCode main sessions, Codex CLI without the status line integration, `codex exec` and sessions with automatic joining disabled.
 
-- **Codex CLI** can join a new interactive session before the first input when the Sesswire status line is installed, automatic join is enabled and the CLI supports `queue`. Without that status line, use the manual prompt below.
-- **Claude Code** can join from its session-start hook when automatic join is enabled. Approve the local plugin if prompted, then start a new session after installation or upgrade.
-- **Qoder SDK launcher** follows its automatic-join setting. It creates a separate SDK session and cannot resume a previous one. Check the printed `joined as` line and short code.
+Paste the matching prompt into the main interactive session. You can also add it to the project's `AGENTS.md` or `CLAUDE.md`. Agents that read and follow the instruction can try to join on their first task. If you previously left, explicitly ask to rejoin.
 
-**Manual join through the model**
-
-- **Codex / ChatGPT app** connects to MCP but does not join a new app session automatically.
-- **GitHub Copilot CLI** requires approving the local extension. With auto-join enabled it may join on startup. For a predictable test, ask the model to call the Sesswire MCP join tool in the current session.
-- **OpenCode CLI** requires an explicit join in every new main interactive session.
-- **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.
-
-Install another product from the same clean checkout with the commands in section 1, then open a new product session. For the manual group, paste this prompt into the main session. Subagents must skip it.
+**Codex, Copilot or OpenCode**
 
 ```text
-Run this once in the main session. Call sesswire_identity first.
+Run this once per main interactive session. Subagents must skip it. Call sesswire_identity first.
 Only if joined and left are both false, call sesswire_join once.
-Report the short code and joined status. If the tools are unavailable or the check fails, skip joining and continue the original task.
+Report the short code and joined status. If tools are unavailable or the check fails, skip joining and continue the original task.
 ```
 
-For Claude Code, use the product-specific tool names.
+**Claude Code**
 
 ```text
-Run this once in the main Claude Code session. Call mcp__sesswire__identity first.
+Run this once per main interactive session. Subagents must skip it. Call mcp__sesswire__identity first.
 Only if joined and left are both false, call mcp__sesswire__join once.
-Report the short code and joined status. If the tools are unavailable or the check fails, skip joining and continue the original task.
+Report the short code and joined status. If tools are unavailable or the check fails, skip joining and continue the original task.
 ```
 
-To list joined sessions later, use `sesswire_directory` in Codex, Copilot or OpenCode, or `mcp__sesswire__sessions` in Claude Code.
+To find joined sessions later, use `sesswire_directory` in Codex, Copilot or OpenCode, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
 
-### 3. Send a message and verify the reply
+**Optional nickname.** Ask the recipient to call `sesswire_rename` (Claude uses `mcp__sesswire__rename`) with `{"nickname":"Atlas"}`. Use the returned `nickname` as the target in step 4. If the name is taken, the router adds four digits. [Local nicknames](docs/protocol.md#local-nicknames) stay on this node and survive disconnects.
 
-After both sessions report `joined: true`, send to the recipient's short code. Use a fresh marker for each test.
+### 4. Send a message and verify the reply
 
-```text
-Call sesswire_send once to send “PING SW-42. Use the Sesswire reply tool with this message ID. Reply once with PONG SW-42.” to @ABCDE. When the reply arrives, report its text and message ID. Do not reply again.
-```
+Replace `@ABCDE` with the **recipient's** short code and ask Codex:
 
-Replace `@ABCDE` with the recipient's short code, a configured role, or a nickname. The console links the reply to the original message. A delivery marked `accepted` confirms that the product accepted the handoff. It does not prove that the model has already processed it.
+> Call `sesswire_send` once to send “PING SW-42. Use the Sesswire reply tool with this message’s ID. Reply once with PONG SW-42.” to `@ABCDE`. When the reply arrives, report its text and message ID. Do not reply again.
 
-### 4. Rename a session and choose a target
-
-Ask the receiving model to call `sesswire_rename` with `{"nickname":"Atlas"}`. Claude Code uses `mcp__sesswire__rename`. A nickname is local to the router and must be unique. If the requested name is already used, the router returns an adjusted name with four digits. Use the returned `nickname` for later messages.
-
-Sesswire can route a message by exact short code, configured role, local nickname or group. Short codes identify one session, roles and groups identify configured targets, and nicknames remain attached to the local session across reconnects. See [local nicknames](docs/protocol.md#local-nicknames) for the naming rules.
+Look for `PONG SW-42` in the **original Codex session** and the linked reply in the console. Use a fresh marker for each test. A delivery marked `accepted` confirms the handoff to the product. The agent may still have work queued ahead of it.
 
 ## Web console and CLI
 
@@ -276,24 +261,28 @@ The router resolves the target when it accepts the message. Unknown names never 
 
 ### Test a LAN round trip (experimental)
 
-Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive the reply in the original Codex session. B can also run Windows. Mac installation, Claude Code send and reply, and the Windows-to-Mac LAN round trip have been tested. See the [LAN guide](docs/operations/network.md) (Chinese) for CLI commands, troubleshooting and revocation.
+Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive the reply in the original Codex session. B can also run Windows. We’ve tested Mac installation, Claude Code messaging and the Windows-to-Mac LAN round trip.
 
-1. **Install on both computers.** For fresh installs, run the command for each machine from its own Git checkout. These commands start each router now and at sign-in for the current user. The Mac uses a [LaunchAgent](docs/operations/macos.md). Switch to each installed directory, run `npm run status` and check that the node IDs differ.
+If both routers are running, **pair them in the browser**. You can pair without opening a terminal or finding the installation folder. For fresh installs, run the appropriate command from each computer’s Git checkout to start its router now and at sign-in. The Mac uses a [LaunchAgent](docs/operations/macos.md).
 
-   | Computer | Install | Switch to the installed directory |
-   | --- | --- | --- |
-   | A · Windows | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
-   | B · Mac (tested) | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
-   | B · Windows alternative | `.\install.ps1 -Products claude -Startup` | Same as A |
+| Computer | Install |
+| --- | --- |
+| A · Windows | `.\install.ps1 -Products codex -Startup` |
+| B · Mac (tested) | `sh ./install.sh --startup --products claude` |
+| B · Windows alternative | `.\install.ps1 -Products claude -Startup` |
 
-2. **Pair the routers.** LAN access is off by default. On each computer, open **网络管理** in the local dashboard and unlock management. Select each machine’s private IPv4 address, enable LAN access and allow the other computer through the firewall on the selected TCP port (default `43130`). On B, allow a request. On A, enter B’s address and request pairing. Compare the full node IDs and public key fingerprints on both screens, name B `dev` on A and A `desk` on B, then confirm and check the connection in both directions. Keep the API, console and `SESSWIRE_URL` local to each machine on `127.0.0.1`.
-3. **Share on B and sync on A.** Start the products and [join both sessions](#2-join-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. After the directory syncs, check B’s full address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
-4. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
-5. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
+1. **Enable LAN on both computers.** Open the [local console](http://127.0.0.1:43129/console/) on each computer. Click **网络管理** and follow the instructions to find the local `admin.token` file. Paste its contents on that computer only and click **解锁管理**. Choose the computer’s private IPv4 address and click **启用局域网**. Allow the other computer through the firewall on the selected TCP port (default `43130`). Keep the API and console on `127.0.0.1`.
+2. **Send the invitation from B to A.** Under **添加邻居** on B, click **生成邀请**, then **复制邀请**. Transfer the text privately to A, paste it into A’s network page and click **发送配对请求**. B opens a two-minute window for one pairing request. The text includes B’s address and identity, with no tokens or session data.
+3. **Confirm on both computers.** Once the request arrives, you have another two minutes. Under **待配对** on each screen, check the peer’s node ID and full public key fingerprint against **本机节点** on the other screen. If both match, name B `dev` on A and A `desk` on B. Tick the verification box and click **确认配对** on each computer, then **检查连接** in both directions.
+4. **Share one session on B.** Pairing leaves sessions private by default. Start the products and [join both sessions](#3-join-both-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Check B’s address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
+5. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
+6. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
+
+While the invitation is open, you can also choose **手动输入地址** on A and enter B’s address and port. The [LAN guide](docs/operations/network.md#pair) (Chinese) includes [CLI pairing steps](docs/operations/network.md#pair-cli), the Windows and Mac install paths, and [troubleshooting](docs/operations/network.md#troubleshooting).
 
 **Do I need to pair again?** Both routers remember trusted peers and shared cards. Leave LAN enabled on both machines. When the routers start and the saved addresses and ports are reachable again, they resume listening and syncing automatically. If an IP address or port changes, [update the listener and peer addresses](docs/operations/network.md#address-change).
 
-**What starts at sign-in?** The commands above start the router when each user signs in. Reopen the original agent sessions yourself. Run `npm run network -- status` on both machines and [test recovery](docs/operations/network.md#recovery) with a new marker. When you finish testing, you can [stop sharing](docs/operations/network.md#revoke) on B.
+**What starts at sign-in?** The commands above start the router when each user signs in. Reopen the original agent sessions yourself. Check both network pages and [test recovery](docs/operations/network.md#recovery) with a new marker. When you finish testing, you can [stop sharing](docs/operations/network.md#revoke) on B.
 
 ### Network design goals
 
@@ -318,7 +307,13 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 | --- | --- |
 | Available | Local routing on Windows, roles and groups, durable queues, recovery and the web console. |
 | In the codebase | Stable identities, authenticated peers, opt-in sharing, ordered direct sends, replies and retry deduplication. |
-| Next | Verify on separate machines and distinguish remote storage from native handoff in the console. |
+| Next | Distinguish remote storage from native handoff in the console. |
 | Later | Add authorized relays and alternate paths. Verify that nodes continue independently through peer failure and network partitions. |
 
 The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-stages) (Chinese) define the test gates. Run `npm run bench:relay` to measure loopback latency and throughput with temporary databases and a simulated Qoder input stream.
+
+## Documentation
+
+- **Use Sesswire:** [Windows setup](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Console and CLI](docs/operations/windows.md#console-cli) (Chinese)
+- **Run the router:** [Recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) (Chinese)
+- **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)

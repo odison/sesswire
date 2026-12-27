@@ -4,7 +4,9 @@
 
 **验证范围**　Mac 安装、自启、Claude Code 接入，以及 Windows 与 Mac 两台实体机之间的直连收发已实测通过。两端仍需要能够直连，多跳中继尚未实现。
 
-[安装与登录自启](#install) · [配对](#pair) · [共享与收发](#round-trip) · [重启与恢复](#recovery) · [排障](#troubleshooting) · [撤销](#revoke)
+两台路由器已在运行时，直接从[网页配对](#pair)开始，无需打开终端或查找安装目录。
+
+[安装与登录自启](#install) · [网页配对](#pair) · [命令行配对](#pair-cli) · [共享与收发](#round-trip) · [重启与恢复](#recovery) · [排障](#troubleshooting) · [撤销](#revoke)
 
 <a id="install"></a>
 
@@ -12,54 +14,66 @@
 
 两台电脑各准备 Git、Node.js 24 或更高版本及 npm。先确认 A 的 `codex` 支持 `queue`、B 的 `claude` 能加载本地插件，两端均能正常对话。**已有安装或数据库**时先看 [Windows 升级说明](../getting-started/install.md#update)或 [Mac 升级说明](macos.md#upgrade)。
 
-首次安装时，两端各自执行 `git clone https://github.com/odison/sesswire.git "$HOME/sesswire"`。也可以使用已有的干净 Git 仓库。先进入各自的仓库根目录（例如 `cd "$HOME/sesswire"`），建议用相同版本。共享 OpenCode 会话前，请先将所有节点升级到支持 OpenCode 的版本，以免旧节点拒绝整批名片。按所在电脑选择下表的一行，先安装，再进入安装器输出的 `app/current`。以下为默认路径。
+首次安装时，两端各自执行 `git clone https://github.com/odison/sesswire.git "$HOME/sesswire"`。也可以使用已有的干净 Git 仓库。先进入各自的仓库根目录（例如 `cd "$HOME/sesswire"`），建议用相同版本。共享 OpenCode 会话前，请先将所有节点升级到支持 OpenCode 的版本，以免旧节点拒绝整批名片。
 
-| 电脑与终端 | 首次安装并启用登录自启 | 进入运行目录 |
-| --- | --- | --- |
-| A · Windows PowerShell | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
-| B · Mac 终端 | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
-| B · 改用 Windows PowerShell | `.\install.ps1 -Products claude -Startup` | 同 A |
+| 电脑与终端 | 首次安装并启用登录自启 |
+| --- | --- |
+| A · Windows PowerShell | `.\install.ps1 -Products codex -Startup` |
+| B · Mac 终端 | `sh ./install.sh --startup --products claude` |
+| B · 改用 Windows PowerShell | `.\install.ps1 -Products claude -Startup` |
 
 - **Windows** 也可以运行 `.\install.ps1` 交互选择产品。登录自启提示 `[Y/n]` 默认选是。指定 `-Products` 或 `-NonInteractive` 时，用 `-Startup` 开启或 `-NoStartup` 关闭自启，省略时保留原设置。详见 [Windows 安装](../getting-started/install.md#install)。
-- **Mac** 的 `--startup` 会安装并启动当前用户的 LaunchAgent。可在运行目录用 `npm run service -- status` 检查。详见 [macOS 启停与维护](macos.md)。
+- **Mac** 的 `--startup` 会安装并启动当前用户的 LaunchAgent。详见 [macOS 启停与维护](macos.md)。
 
 登录自启只负责路由器。重启后需要各自登录系统并恢复产品会话。两台电脑独立保存数据库、身份和令牌，不要互拷。
-
-以下管理与查询命令都在各自的运行目录执行。先在两端运行 `npm run status`，确认都返回 `Sesswire node`，并记下两个不同的节点 ID。
-
-| 用途 | 默认地址或端口 | 配置要点 |
-| --- | --- | --- |
-| 本机 API 和只读控制台 | `127.0.0.1:43129` | 只在本机访问。若自定义本机端口，例如 `43131`，在查询和管理前用 PowerShell 设置 `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'`，Mac 用 `export SESSWIRE_URL=http://127.0.0.1:43131`。不要填另一台的 IP。 |
-| 节点直连 | TCP `43130` | 两端防火墙各自允许对方访问本机选定端口。可选 `1024` 至 `65535`，无须对外开放管理端口。 |
-
-下文假设 A 为 `192.168.1.2`、B 为 `192.168.1.3`，请换成各自网卡的私有 IPv4 地址（`10.x.x.x`、`172.16.x.x` 至 `172.31.x.x` 或 `192.168.x.x`）。只有同一台电脑上的两个隔离实例才使用 `127.0.0.1` 配对，此时两端都选回环地址并使用不同端口。
 
 <a id="pair"></a>
 
 ## 2. 配对并双向检查连接
 
-局域网默认关闭。下面两种方式任选一种。即使已看见对方的名片，也请从两端各检查一次连接，确认 PING 和 PONG 都有可用路径。
+### 用网页配对（推荐）
 
-### 用网页配对
+两台电脑分别打开[本机控制台](http://127.0.0.1:43129/console/)，点「网络管理」。也可直接打开[本机网络管理页](http://127.0.0.1:43129/console/network)。如果安装时更改过本机端口，请替换链接里的 `43129`。地址始终使用 `127.0.0.1`，无需向对方开放管理端口。
 
-两端分别打开本机控制台（默认 `http://127.0.0.1:43129/`），点「网络管理」。也可以直接打开本机的 `/console/network`。允许本机 Cookie 后即可查看监听状态、已信任的邻居、待配对数量和共享目录。
+**先在两端解锁。** 允许本机 Cookie 后即可查看网络状态。要配对或修改共享设置，用文本编辑器打开本机数据目录下的 `admin.token`，将内容粘贴到本机页面的「本机管理令牌」，点「解锁管理」。请勿把令牌放进网址、发给对方或粘贴到聊天里。
 
-配对或修改共享设置时，在各自电脑上用文本编辑器打开数据目录下的 `admin.token`，把内容粘贴到本机页面的「本机管理令牌」，点「解锁管理」。Windows 在文件资源管理器地址栏输入 `%LOCALAPPDATA%\Sesswire`。Mac 在访达按 ⌘⇧G，输入 `~/Library/Application Support/Sesswire`。请勿把令牌放进网址、发给对方或粘贴到聊天里。
+- Windows 在文件资源管理器地址栏输入 `%LOCALAPPDATA%\Sesswire`。
+- Mac 在访达按 ⌘⇧G，输入 `~/Library/Application Support/Sesswire`。
 
-管理权限只在当前标签页有效，最长 10 分钟。刷新、退出管理或到期后仍能查看状态，已保存的设置继续生效。也可在运行目录执行 `npm run network -- open` 直接打开管理页。网页会清除网址片段中有效期为 60 秒的一次性票据，并用它换取相同的管理权限。
+管理权限只在当前标签页有效，最长 10 分钟。刷新、退出管理或到期后仍能查看状态，已保存的设置继续生效。
 
-1. **两端**在「本机节点」选择各自网卡，点「启用局域网」，确认都显示「正在监听」。
-2. **B** 点「允许请求 2 分钟」，**A** 填写 B 的地址和端口，点「发送请求」。邀请只接收一次请求。收到请求后，另有 2 分钟供双方确认。
-3. **两端**各自核对「待配对」中的对方节点 ID 和完整公钥指纹（SHA-256，SPKI），两项都应与另一台电脑「本机节点」的值一致。任一不符就点「拒绝配对」。一致时，A 给 B 取名 `dev`，B 给 A 取名 `desk`，分别勾选核对框并点「确认配对」。先后顺序不限，别名只在各自本机生效。
-4. **两端**都在「已信任的邻居」看到对方后，各点一次「检查连接」。双方都显示连接成功，才说明两个方向此刻均可直连。「已信任」或上次验证时间本身不能说明当前在线。
+**连接两台电脑。** 下文假设 A 的地址为 `192.168.1.2`、B 为 `192.168.1.3`，请换成各自网卡的私有 IPv4 地址（`10.x.x.x`、`172.16.x.x` 至 `172.31.x.x` 或 `192.168.x.x`）。节点间需要能够直接连通，不能填写公网地址。只有同一台电脑上的两个隔离实例才使用 `127.0.0.1` 配对，此时两端都选回环地址并使用不同端口。
 
-![网络管理页：隔离测试实例配对后显示一个已信任的邻居](../assets/network.png)
+1. **两端启用局域网。** 在「本机节点」选择自己的网卡和端口，点「启用局域网」，确认两端都显示「正在监听」且节点 ID 不同。局域网默认关闭。两端防火墙都要允许对方访问各自选定的 TCP 端口（默认 `43130`，可选 `1024` 至 `65535`）。
+2. **B 生成邀请。** 在「添加邻居」点「生成邀请」，再点「复制邀请」。通过可信渠道把整段文本传给 A。若浏览器无法复制，手动复制文本框中的全部内容，包括第一行 `SESSWIRE-PAIR/1`。生成邀请后的 2 分钟内，B 只接收一个配对请求。
+3. **A 发送请求。** 在 A 的「添加邻居」粘贴整段邀请，点「发送配对请求」。A 会用邀请里的地址连接 B，确认 B 的节点 ID 和指纹与邀请一致后才发送请求。收到请求后，双方另有 2 分钟确认。
+4. **两端分别核对身份。** 把「待配对」中的对方节点 ID 和完整公钥指纹（SHA-256，SPKI）与另一台电脑「本机节点」显示的值逐项比对。任一不符就拒绝或取消配对。全部一致后，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自勾选核对框并点「确认配对」。先后顺序不限，别名只在各自本机生效。
+5. **两端检查连接。** 都在「已信任的邻居」看到对方后，各点一次「检查连接」。双方都显示连接成功，才说明两个方向此刻均可直连。配对不会自动发布会话，接下来请[选择要共享的会话](#round-trip)。
 
-截图来自同一台 Windows 电脑上两个独立的路由进程，使用回环地址和临时端口。跨电脑时请使用各自的局域网地址。
+邀请文本只含格式版本、地址、端口、节点 ID、公钥指纹和有效期，不含管理令牌、路由令牌或会话数据。复制邀请不会授予信任，双方仍须逐一核对和确认。
+
+**不方便传文本时**，B 仍需生成邀请。A 可在接收时限内选「手动输入地址」，填写 B 的监听地址和端口后发送请求。手动输入地址时，A 无法提前核对 B 的身份。请务必在第 4 步核对两台电脑的屏幕。
+
+![配对完成后的网络管理页，右上方可以生成或粘贴邀请，下方可以检查邻居连接和共享会话](../assets/network.png)
+
+图中两个隔离路由器运行在同一台 Windows 电脑上，使用回环地址和临时端口。跨电脑时请使用各自的局域网地址。
+
+<a id="pair-cli"></a>
 
 ### 用命令行配对
 
-表中尖括号及其中内容要替换为实际 UUID。`requestId` 取自 `Pending requests` 中方向后的 UUID；`nodeId` 取自对方的 `Local node`。两者用途不同。
+已经通过网页配对的用户可直接[共享与收发](#round-trip)。使用终端时，在每台电脑上进入安装器输出的 `app/current` 运行目录。以下是默认路径，后文的管理与查询命令均在这里执行。
+
+| 终端 | 进入运行目录 |
+| --- | --- |
+| Windows PowerShell | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
+| Mac 终端 | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
+
+若本机 API 使用自定义端口，例如 `43131`，在查询和管理前用 PowerShell 设置 `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'`，Mac 用 `export SESSWIRE_URL=http://127.0.0.1:43131`。不要填另一台的 IP。
+
+两端运行 `npm run status`，确认都返回 `Sesswire node`，并记下两个不同的节点 ID。Mac 也可用 `npm run service -- status` 检查服务。希望从命令行打开已解锁的管理页时，运行 `npm run network -- open`。浏览器用有效期为 60 秒的一次性票据换取 10 分钟管理权限，自动清除网址片段。
+
+**全程使用终端时**，把下表中的示例 IP 换成实际地址。B 执行 `invite` 后，A 在 2 分钟内按 B 的地址发起请求。表中尖括号及其中内容要替换为实际 UUID。`requestId` 取自 `Pending requests` 中方向后的 UUID，`nodeId` 取自对方的 `Local node`。
 
 | 顺序 | 电脑 | 执行命令 |
 | --- | --- | --- |
@@ -142,8 +156,9 @@ A 也可以让 Codex 调用 `sesswire_directory` 查看远端名片，或在 Pow
 | 现象或操作 | 处理方法 |
 | --- | --- |
 | 页面显示「只读模式」，无法修改设置 | 按「在哪里找到管理令牌？」的说明，用本机 `admin.token` 解锁。若仍显示旧版「仅限本机管理」，可先用 `npm run network -- open`，并检查本机路由器版本。 |
-| `network-bind-failed` 或 `peer-unreachable` | 用 `npm run network -- status` 核对两端实际监听的本机地址和端口，检查端口占用及两端防火墙是否允许对方访问所选 TCP 端口。本机管理端口 `43129` 不用于配对。 |
-| `peer-identity-mismatch` 或 `peer-not-trusted` | 暂停联调，核实地址、两端节点 ID、完整公钥指纹与双方信任记录。不要因地址相同就接受新身份。 |
+| `network-bind-failed` 或 `peer-unreachable` | 在「本机节点」核对两端实际监听的地址和端口，检查端口占用及两端防火墙是否允许对方访问所选 TCP 端口。本机管理端口 `43129` 不用于配对。 |
+| 邀请格式无效或已过期 | 复制完整的两行文本，保留首行 `SESSWIRE-PAIR/1`。过期后请 B 重新生成邀请，A 粘贴新文本。 |
+| `peer-identity-mismatch` 或 `peer-not-trusted` | 暂停联调，核实地址、两端节点 ID、完整公钥指纹与双方信任记录。确认来源后，邀请仍有效时可重新复制，过期后再生成。勿因地址相同就接受新身份。 |
 | `invite-closed` 或 `request-expired` | 先查看两端待处理请求。邀请已用完或过期时由 B 重新邀请。请求过期后需重新发起并核对身份。 |
 | 确认中断，仅一端保存了邻居 | 若另一端仍有待配对请求，在过期前点「重试确认」或用原请求 ID 和原别名再次 `confirm`。若已过期，在保留邻居的一端撤销旧记录，再重新配对。 |
 | A 看不到 B 的会话 | 在 B 查是否已加入并勾选共享，在 A 的「邻居共享」查看。必要时在 A 解锁管理并点「同步目录」，再查 `remoteSessions` 和 `peers[].syncError`。仅配对不会自动共享会话。 |

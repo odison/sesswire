@@ -1,6 +1,6 @@
-(() => {
-  'use strict'
+import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
 
+(() => {
   const byId = id => document.getElementById(id)
   const endpoint = form => ({ host: form.elements.host.value.trim(), port: Number(form.elements.port.value) })
   const time = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
@@ -8,12 +8,13 @@
   const pending = new Map()
   const peers = new Map()
   const localDirectory = new Map()
-  let session, expiresAt, poll, noticeTimer, request, view
+  let session, expiresAt, poll, noticeTimer, request, view, feedbackField
   let changing = false
   let remoteDirectorySignature = ''
 
-  function feedback(message, failed = false) {
+  function feedback(message, failed = false, field = null) {
     clearTimeout(noticeTimer)
+    feedbackField = field
     const box = byId('feedback')
     box.textContent = message
     box.hidden = !message
@@ -31,6 +32,8 @@
     if (!session && view) {
       // Drop any cached approval forms together with the management grant.
       view = { ...view, pendingCount: view.pendingCount ?? view.pending.length, pending: [] }
+      clearImportedInvite()
+      showInvite('')
       renderRequests()
     }
   }
@@ -57,6 +60,31 @@
     return result
   }
 
+  function showInvite(text) {
+    const field = byId('invite-text')
+    if (field.value !== text) field.value = text
+    byId('invite-output').hidden = byId('invite-copy').hidden = !text
+    byId('invite-create').hidden = !!text
+  }
+
+  function renderInvite() {
+    const { host, port, nodeId, fingerprint, inviteUntil } = view
+    if (!session || !view.listening || !inviteUntil || !seconds(inviteUntil)) return showInvite('')
+    try {
+      showInvite(createPairingInvite({ host, port, nodeId, fingerprint, expiresAt: inviteUntil }))
+    } catch (error) {
+      showInvite('')
+      feedback(describe(error.code), true)
+    }
+  }
+
+  function clearImportedInvite() {
+    byId('invite-import-text').value = ''
+    byId('invite-preview').hidden = true
+    byId('invite-preview').open = false
+    for (const id of ['invite-address', 'invite-node', 'invite-key']) byId(id).textContent = ''
+  }
+
   function tick() {
     if (session && !seconds(expiresAt)) {
       readOnly('管理授权已到期，页面仍可查看。')
@@ -66,7 +94,7 @@
     const left = view.inviteUntil && seconds(view.inviteUntil)
     byId('invite-time').hidden = !left
     byId('invite-time').textContent = left ? `接收中 · ${left} 秒` : ''
-    byId('invite').disabled = !!left
+    if (!left && byId('invite-text').value) showInvite('')
     for (const item of view.pending) {
       const card = pending.get(item.requestId)
       const remaining = seconds(item.expiresAt)
@@ -160,7 +188,9 @@
       'session-not-joined': '只有已加入的会话才能共享。',
       'name-in-use': '这个公开名称已经被本机或邻居占用，请更换名称。',
       'invalid-sharing': '共享设置无效，请重试。',
-      'invite-closed': '对方尚未允许请求或邀请已失效。请让对方重新允许请求。',
+      'invalid-invite': '邀请格式或地址无效。请粘贴完整的局域网邀请，包括第一行 SESSWIRE-PAIR/1。',
+      'invite-expired': '邀请已过期，请让对方重新生成邀请。',
+      'invite-closed': '对方尚未生成邀请，或邀请已用完或过期。请检查待配对请求，必要时重新生成邀请。',
       'request-expired': '请求已失效，请重新配对。'
     }
     return Object.hasOwn(messages, code) ? messages[code] : `操作未完成，请核对当前状态后重试。${/^[a-z-]+$/.test(code) ? `（${code}）` : ''}`
@@ -271,6 +301,7 @@
       if (interfaces.some(item => item.host === chosen)) select.value = chosen
     }
     if (!previous || previous.port !== port) byId('enable').elements.port.value = port || 43130
+    renderInvite()
     renderRequests()
     byId('empty').hidden = !!view.peers.length
     byId('peer-hint').hidden = !view.peers.length
@@ -305,6 +336,7 @@
   // a newer snapshot or restore controls after logout.
   async function run(action = 'status', args = {}) {
     if (changing || (action !== 'status' && !session)) return
+    const submittedInvite = action === 'pair' && args.expectedNodeId ? imported.value : null
     clearTimeout(poll)
     request?.abort()
     const controller = new AbortController()
@@ -317,6 +349,10 @@
       if (controller !== request) return
       if (changing) feedback('')
       render(result)
+      if (action === 'pair') {
+        if (submittedInvite !== null && imported.value === submittedInvite) clearImportedInvite()
+        feedback('请求已发送。请在下方「待配对」核对对方身份，并在两台电脑上分别确认。')
+      }
       if (action === 'probe') feedback('连接成功，已验证对方身份并确认地址。')
       if (action === 'revoke') feedback('本机已撤销信任。')
       if (action === 'reject') feedback('本机已取消配对请求。')
@@ -330,6 +366,11 @@
           byId('locked').hidden = false
           byId('network').hidden = byId('offline').hidden = true
         }
+      } else if (submittedInvite !== null) {
+        const message = error.message === 'peer-identity-mismatch'
+          ? '对方身份与邀请不符，未发送请求。请在对方电脑上核对节点 ID 和指纹，确认后重新复制邀请。'
+          : describe(error.message)
+        feedback(imported.value === submittedInvite ? message : '上一条邀请未能配对。' + message, true, imported)
       } else if (changing) feedback(describe(error.message), true)
       else byId('offline').hidden = false
     } finally {
@@ -351,7 +392,46 @@
   byId('disable').onclick = () => {
     if (window.confirm('关闭局域网会中止配对和连接检查，已保存的邻居会保留。确认关闭？')) run('disable')
   }
-  byId('invite').onclick = () => run('invite')
+  byId('invite-create').onclick = () => run('invite')
+  byId('invite-copy').onclick = async () => {
+    const field = byId('invite-text')
+    const text = field.value
+    if (!text || !seconds(view.inviteUntil)) return feedback(describe('invite-expired'), true)
+    try {
+      await navigator.clipboard.writeText(text)
+      if (field.value === text) feedback('邀请已复制。请在另一台电脑的「收到邀请」中粘贴。')
+    } catch {
+      if (field.value !== text) return
+      field.focus()
+      field.select()
+      feedback('浏览器无法自动复制，已选中邀请。请按 Ctrl+C 或 ⌘C 手动复制。')
+    }
+  }
+  const imported = byId('invite-import-text')
+  imported.oninput = () => {
+    if (feedbackField === imported) feedback('')
+    const preview = byId('invite-preview')
+    preview.hidden = true
+    try {
+      const { host, port, nodeId, fingerprint } = parsePairingInvite(imported.value)
+      byId('invite-address').textContent = host + ':' + port
+      byId('invite-node').textContent = nodeId
+      byId('invite-key').textContent = fingerprint
+      preview.hidden = false
+    } catch { /* Wait for the user to finish pasting before reporting an error. */ }
+  }
+  byId('invite-form').onsubmit = event => {
+    event.preventDefault()
+    // Recheck the expiry and pin the identity from this exact paste. Manual
+    // pairing has its own form and never reuses or overrides these fields.
+    try {
+      const { host, port, nodeId, fingerprint } = parsePairingInvite(imported.value)
+      run('pair', { host, port, expectedNodeId: nodeId, expectedFingerprint: fingerprint })
+    } catch (error) {
+      byId('invite-preview').hidden = true
+      feedback(describe(error.code), true, imported)
+    }
+  }
   byId('sync').onclick = () => run('sync')
   byId('logout').onclick = () => {
     void post('logout', {}, AbortSignal.timeout(5000)).catch(() => {})
