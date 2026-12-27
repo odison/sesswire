@@ -33,7 +33,7 @@ export function runProduct(command, args, home) {
   }
   try {
     const file = productCommand(command)
-    if (!file) throw new Error('CLI not found')
+    if (!file) throw Object.assign(new Error('CLI not found'), { code: 'ENOENT' })
     const options = { env, cwd: home, encoding: 'utf8', windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'], timeout: 45000, maxBuffer: 8 * 1024 * 1024 }
     if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return execFileSync(file, args, options)
@@ -48,7 +48,20 @@ export function runProduct(command, args, home) {
     }).join(' ')
     return execFileSync(join(env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/v:off', '/s', '/c', '"' + line + '"'],
       { ...options, windowsVerbatimArguments: true })
-  } catch { throw new Error('Could not run the ' + command + ' CLI in an isolated profile.') }
+  } catch (error) {
+    const failure = new Error('Could not run the ' + command + ' CLI in an isolated profile.')
+    if (command === 'codex') {
+      // Codex includes the offending line (possibly a secret) in stderr. Keep
+      // only a source location or a known settings path from its diagnostic.
+      const stderr = String(error.stderr ?? '')
+      if (error.status && /failed to load .*config|TOML parse error/i.test(stderr)) {
+        failure.code = 'CODEX_CONFIG'
+        failure.location = /config\.toml:(\d+:\d+)/i.exec(stderr)?.[1] ??
+          /\bin \x60(tui\.status_line(?:_provider)?|features\.tui_extensions_statusline)\x60/.exec(stderr)?.[1]
+      } else failure.code = error.code ?? 'CODEX_CLI'
+    }
+    throw failure
+  }
 }
 
 function edit(file, keys, value, options) {

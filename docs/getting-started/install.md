@@ -8,10 +8,10 @@
 
 准备好 Windows PowerShell、Git、Node.js 24 或更高版本及 npm。确认要接入的 CLI 在 PATH 中，可以用原有账号或中转服务正常对话。安装和升级都从 **Sesswire 的 Git 仓库根目录**执行。如果这里已经运行过路由器，请先阅读[升级与回退](#upgrade)。
 
-首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入。选中后，支持自动加入的产品默认开启该选项。OpenCode 只支持手动加入。也可以直接指定产品。以下示例接入五个产品，保留 Codex 手动加入，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
+首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入。选中后，支持自动加入的产品默认开启该选项。OpenCode 只支持手动加入。以下示例接入五个产品，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
 
 ```powershell
-.\install.ps1 -Products codex,claude,copilot,qoder,opencode -NoAutoJoin codex -AcceptExperimental
+.\install.ps1 -Products codex,claude,copilot,qoder,opencode -AcceptExperimental
 ```
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
@@ -55,22 +55,28 @@ npm run open-console
 
 ## 3. 接入两个会话
 
-安装后新开两个产品会话，分别启动 Codex 和一个接收方。已打开的会话继续使用原来加载的版本。如果产品提示信任工作区、加载本地插件或允许工具调用，请先核对路径和工具。安装器不会设置状态栏，下面用手动加入验证收发。
+安装后新开两个产品会话，分别启动 Codex 和一个接收方。已打开的会话继续使用原来加载的版本。如果产品提示信任工作区、加载本地插件或允许工具调用，请先核对路径和工具。
 
-适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。Codex 和 OpenCode 的新会话需调用 `sesswire_join`。
+适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。Codex 交互窗口、Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。OpenCode 的新会话需调用 `sesswire_join`。
 
 ### Codex CLI
 
-安装器在 `config.toml` 添加 `mcp_servers.sesswire`，保留已有注释、`[features]` 和 `[tui]`。请使用支持 `queue` 的 `codex.exe`，安装和运行时使用同一个 `CODEX_HOME`。如需自定义程序，可将 `$env:CODEX_COMMAND` 设为可执行文件绝对路径。启动前可用 `codex mcp list` 检查是否列出 `sesswire`。
+请使用支持 `queue` 和状态栏扩展的 `codex.exe`。如需自定义程序，可将 `$env:CODEX_COMMAND` 设为可执行文件绝对路径。安装和运行时使用同一个 `CODEX_HOME`，安装器通过 MCP 的 `env_vars` 传递该变量，不写入路由器令牌。启动前可用 `codex mcp list` 检查是否列出 `sesswire`。
+
+安装器先用隔离的 Codex 配置目录验证 `config.toml`，再添加 `mcp_servers.sesswire`。预检通过后，它在 `[features]` 启用 `tui_extensions_statusline = true`，在 `[tui]` 设置 `status_line_provider = { server = "sesswire", tool = "sesswire_statusline" }`。升级时也会为仅安装了 MCP 的旧版本补上这两项。回退到没有状态栏资源的版本时，安装器撤销未被用户改过的状态栏设置，保留已有 MCP 接入。
+
+若已指定其他 provider、显式设置 `tui_extensions_statusline = false`，或状态栏含 `task-progress` 等无法还原的条目，安装器会提示原因并保留原状态栏。只要 Codex 能验证仅添加 MCP 的配置，接入仍会完成。若原配置本身无法解析，首次接入会停止并提示出错位置，升级时会保留 Codex 原配置和登记，继续处理其他产品。修复后重跑安装器即可。回退时若需要撤销状态栏设置而无法验证候选配置，请先修复 Codex CLI 或配置，再重试回退。
 
 ```powershell
 codex -a on-request
 ```
 
-在 Codex 中输入：
+Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口可在首次输入前自动加入并收信。原有状态栏下方显示 `● SW 青禾 @ABCDE`，未命名时只显示短码。窗口过窄、过低或使用 `--no-alt-screen` 时，这一行可能被隐藏。使用 `--no-daemon` 或无法确认后台服务时，可能要等首次对话后才上线。
+
+**未接管状态栏、关闭自动加入或使用 `codex exec` 时，新会话仍需手动加入。** 如需关闭自动加入，运行 `.\install.ps1 -Products codex -NoAutoJoin codex`。主动退出的会话也需明确重新加入。已有成员可先调用 `sesswire_identity` 查询身份并恢复收信。需要加入时，在 Codex 中输入以下提示。
 
 ```text
-调用 sesswire_identity，再调用 sesswire_join，报告本会话的短码和 joined 状态。
+调用 sesswire_join，报告本会话的短码和 joined 状态。
 ```
 
 确认 `joined` 为 `true`。如需发现其他会话，可调用 `sesswire_directory`；已知短码时可直接发送。

@@ -24,6 +24,7 @@
     "@peculiar/x509": "^1.14.3",
     "@qoder-ai/qoder-agent-sdk": "^1.0.63",
     "reflect-metadata": "^0.2.2",
+    "toml": "4.3.0",
     "zod": "^4.6.7"
   }
 }

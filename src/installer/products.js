@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { addCodex, removeCodex, validateCodex } from './codex.js'
+import { loadCodexToml, prepareCodex, removeCodex, restoreCodex, validCodexToml, validateCodex, warnCodex } from './codex.js'
 import { atomicWrite, readOptional } from './files.js'
 import { addKey, removeKey, readJson } from './json.js'
 import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin } from './opencode.js'
@@ -101,10 +101,11 @@ async function loadFiles(product, directory) {
   return files
 }
 
-function undoFile(product, file, change, warn) {
+function undoFile(product, file, change, warn, statusOnly = false) {
   if (file.path !== change.path) throw new Error('Product profile changed. Use the original ' + product + ' directory to uninstall.')
   for (let index = change.edits.length - 1; index >= 0; index--) {
     const edit = change.edits[index]
+    if (statusOnly && edit.key === 'mcp_servers.sesswire') continue
     let result
     if (product === 'codex') result = removeCodex(file.text, edit)
     else if (product === 'opencode') result = file.text === edit.after ? { text: '' } : { modified: true }
@@ -173,17 +174,43 @@ async function saveProducts(root, pending, before, after) {
 // only missing keys, using the original registration from the private backup.
 function restoreRemoved(file, text, before, warn) {
   const change = before.changes.find(item => item.product === file.product && item.file === file.name)
+  if (file.product === 'codex') return restoreCodex(text, change.edits, file.removed.map(i => change.edits[i]), warn)
   for (const index of file.removed) {
     const edit = change.edits[index]
     try {
-      if (file.product === 'codex') text = addCodex(text, null, edit.after).text
-      else text = addKey(text, edit.keys, edit.after, { replace: edit.before === false }).text
+      text = addKey(text, edit.keys, edit.after, { replace: edit.before === false }).text
     } catch (error) {
       if (!/conflict/i.test(error.message)) throw error
       warn('Preserved a changed ' + file.product + ' setting in ' + file.name)
     }
   }
   return text
+}
+
+async function configureCodex({ directory, current, previous, legacy, run, warn }) {
+  if (previous && previous.path !== join(directory, 'config.toml')) {
+    return warnCodex(warn, 'use the original CODEX_HOME and retry installation')
+  }
+  const files = await loadFiles('codex', directory)
+  const file = files['config.toml']
+  if (previous && file.original === undefined) return warnCodex(warn, 'the registered config.toml was removed')
+  if (legacy) {
+    // The previous adapter still serves MCP, but has no status resource.
+    undoFile('codex', file, previous, warn, true)
+    if (file.text !== file.original) await validate({ product: 'codex', files, run })
+    // A deleted provider must not look like a pre-status install on re-upgrade.
+    if (previous.edits.length > 1 + (file.removed?.length ?? 0)) previous.statusLineChanged = true
+    previous.edits = previous.edits.filter(edit => edit.key === 'mcp_servers.sesswire')
+  } else {
+    await prepareCodex(file, current, previous, run, warn)
+    if (previous) previous.edits.push(...file.edits)
+  }
+  return file
+}
+
+async function hasStatusResource(current) {
+  try { return (await stat(join(current, 'src', 'adapters', 'codex-statusline.js'))).isFile() }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
 async function readProductBackup(root, plan, env, record) {
@@ -299,6 +326,10 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
         warn('Preserved a changed or missing ' + file.product + ' file.')
         continue
       }
+      if (file.product === 'codex' && !validCodexToml(current)) {
+        warn('Preserved the edited config.toml. Check its syntax before reinstalling Codex integration.')
+        continue
+      }
       if (file.removed) text = restoreRemoved(file, current, before, warn)
       else {
         const edited = { path: file.path, original: current, text: current }
@@ -320,15 +351,42 @@ export async function configure({ root, current, selection, record, prepare, rol
   const pending = []
   const products = new Set([...remove, ...Object.keys(install)])
   // Rebuild owned entry points when a release changes, even with no new selections.
+  if (data.products.codex && (rollback || (!remove.length && !selection.all))) products.add('codex')
   if (data.products.opencode && (rollback || (!remove.length && !selection.all))) products.add('opencode')
   for (const product of products) {
     let removing = remove.includes(product)
     if (removing && !data.products[product]) continue
-    if (!removing && data.products[product] && product !== 'opencode') { data.products[product].autoJoin = install[product].autoJoin; continue }
+    if (product === 'codex') loadCodexToml(current)
+    if (!removing && data.products[product] && !['codex', 'opencode'].includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
     const directory = homes[product]
     const changes = data.changes.filter(item => item.product === product)
     let files
-    if (product === 'opencode') {
+    if (product === 'codex' && !removing) {
+      if (data.products.codex && changes.length !== 1) {
+        warnCodex(warn, 'check the existing Codex registration')
+        continue
+      }
+      const legacy = rollback && changes[0] && !await hasStatusResource(current)
+      let file
+      try {
+        file = await configureCodex({ directory, current, previous: changes[0], legacy, run, warn })
+      } catch (error) {
+        // Never commit a downgrade that would strand our provider on an MCP
+        // without its resource. Automatic upgrades can skip this integration.
+        if (!data.products.codex || legacy) throw error
+        const reason = /^Codex (?:CLI |rejected |could not validate )/.test(error.message) ? error.message : 'check config.toml and retry installation'
+        warnCodex(warn, reason)
+        continue
+      }
+      if (!file) continue
+      if (!data.products.codex) {
+        data.products.codex = install.codex
+        data.changes.push({ product, installationId: selection.installationId ?? randomUUID(),
+          file: file.name, path: file.path, existed: file.original !== undefined, edits: file.edits })
+      } else if (install.codex) data.products.codex.autoJoin = install.codex.autoJoin
+      if (file.original !== file.text) pending.push(file)
+      continue
+    } else if (product === 'opencode') {
       const automatic = rollback || (!removing && !install.opencode)
       // Stage and validate both entries before touching the shared install plan.
       try {
@@ -354,12 +412,7 @@ export async function configure({ root, current, selection, record, prepare, rol
       delete data.products[product]
       data.changes = data.changes.filter(item => item.product !== product)
     } else {
-      if (product === 'codex') {
-        const file = files['config.toml']
-        const added = addCodex(file.text, current)
-        file.text = added.text
-        file.edits.push(added.change)
-      } else if (product === 'qoder') {
+      if (product === 'qoder') {
         const file = files[launcher]
         if (file.original !== undefined) throw new Error('Qoder launcher conflict')
         file.text = qoderCommand
