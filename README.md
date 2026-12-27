@@ -47,7 +47,7 @@ See the [compatibility matrix](docs/harness-compatibility.md) for verification c
 
 ## Quick start
 
-These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. For macOS, see the [foreground guide](docs/operations/macos.md) (Chinese, pending verification on a Mac).
+These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. See [macOS setup and login startup](docs/operations/macos.md) (Chinese, pending verification on a Mac) or [test a conversation across two computers](#decentralized-networking).
 
 ### 1. Install the router and select products
 
@@ -59,7 +59,9 @@ Set-Location -LiteralPath "$HOME\sesswire"
 .\install.ps1 -Products codex,claude
 ```
 
-Already have a clean clone? Run just the last line from its root. Run `.\install.ps1` for interactive product selection or `.\install.ps1 -NonInteractive` for the router alone. Add `-Startup` to start the router at Windows sign-in. See the [Windows guide](docs/getting-started/install.md#install) for script restrictions and custom ports.
+Already have a clean clone? Run just the last line from its root. Run `.\install.ps1` to select products interactively. Press Enter at the `[Y/n]` startup prompt to start the router when you sign in. Use `.\install.ps1 -NonInteractive` for the router alone.
+
+With `-Products` or `-NonInteractive`, add `-Startup` to enable startup at sign-in for the current user or `-NoStartup` to disable it. Omitting both preserves the existing setting and leaves startup off on a fresh install. See the [Windows guide](docs/getting-started/install.md#install) for script restrictions and custom ports.
 
 The installer installs dependencies and runs tests in a separate version directory. When you see `Installed Sesswire … at …\app\current`, the router is running in the background. You can close the installer window. Open the [web console](http://127.0.0.1:43129/console/) to check the node ID. A fresh install has no sessions yet. You can also [open the console or check status from PowerShell](#web-console-and-cli).
 
@@ -211,7 +213,7 @@ Think of a product adapter as a network interface. It connects one native sessio
 
 | Send to | What happens |
 | --- | --- |
-| `@ABCDE` | One specific session on this router. A new conversation in the same folder gets its own code. |
+| `@ABCDE` | Match a joined local session or a visible peer card by short code. For a collision, use `.:@ABCDE` locally or `dev:@ABCDE` for the peer you named `dev`. |
 | `Atlas` | The local session holding this nickname at acceptance. A later transfer only affects new messages. |
 | `project/reviewer` | The session currently assigned to the role. Use `reviewer` if `project` is your default or only scope. |
 | `project/team` | Each explicitly listed member gets a separate delivery record. Replies go only to the original sender. |
@@ -227,13 +229,30 @@ The router resolves the target when it accepts the message. Unknown names never 
 
 ## Decentralized networking
 
-**Experimental LAN pairing and direct messaging.** Run `npm run network -- open` on each machine to open local network management. LAN access is off by default. The API and console stay on `127.0.0.1`; leave `SESSWIRE_URL` pointing to the local router. See the [pairing guide](docs/operations/network.md) (Chinese).
+### Test a LAN round trip (experimental)
+
+Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive the reply in the original Codex session. B can also run Windows. We verified direct delivery and replies between isolated routers on Windows loopback. **Testing on a Mac and between two physical machines is still pending.** See the [LAN guide](docs/operations/network.md) (Chinese) for CLI commands, troubleshooting and revocation.
+
+1. **Install on both computers.** For fresh installs, run the command for each machine from its own Git checkout. These commands start each router now and at sign-in for the current user. The Mac uses a [LaunchAgent](docs/operations/macos.md). Switch to each installed directory, run `npm run status` and check that the node IDs differ.
+
+   | Computer | Install | Switch to the installed directory |
+   | --- | --- | --- |
+   | A · Windows | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
+   | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
+   | B · Windows alternative | `.\install.ps1 -Products claude -Startup` | Same as A |
+
+2. **Pair the routers.** LAN access is off by default. Run `npm run network -- open` on each computer. Select each machine’s private IPv4 address, enable LAN access and allow the other computer through the firewall on the selected TCP port (default `43130`). On B, allow a request. On A, enter B’s address and request pairing. Compare the full node IDs and public key fingerprints on both screens, name B `dev` on A and A `desk` on B, then confirm and check the connection in both directions. Keep the API, console and `SESSWIRE_URL` local to each machine on `127.0.0.1`.
+3. **Share on B and sync on A.** Start the products and [join both sessions](#3-join-both-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Sync the directory on A and check that B’s card is online. A can receive a linked reply without sharing its own card.
+4. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
+5. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
+
+After signing in again on both machines, run `npm run network -- status` on each to check the listeners and peers. Resume the same agent sessions and [test recovery](docs/operations/network.md#recovery) with a new marker. If an IP address changes, [update the listener and peer addresses](docs/operations/network.md#address-change). When you finish testing, you can [stop sharing](docs/operations/network.md#revoke) on B.
+
+### Network design goals
 
 **The machine that introduced two peers can leave permanently.** Suppose B introduces A and C. Once A and C trust each other independently and have an authorized path, they should be able to restart, discover sessions and exchange messages without B, a new leader or a majority vote.
 
 ![Codex and Claude Code share a local router. In the LAN design, peers prefer direct links and can fall back to an authorized relay.](docs/assets/architecture.svg)
-
-**Direct messaging is experimental.** Paired nodes can send and reply to explicitly shared sessions. The source records a remote ACK after the destination commits the message. We verified this with isolated routers on Windows loopback. Physical LAN tests and multi-hop relays are still pending.
 
 **Share session cards. Store messages only along their delivery path.** Each machine runs its own router. Sharing is opt-in, publishes only a session card, and never copies conversation histories. The table below describes the intended design, including future relays.
 
