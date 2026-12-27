@@ -7,9 +7,9 @@
 
 <p align="center"><strong>A decentralized communication network for AI agent sessions.</strong></p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#web-console-and-cli">Console &amp; CLI</a> · <a href="#how-it-works">How it works</a> · <a href="#decentralized-networking">Network design</a> · <a href="#roadmap">Roadmap</a> · <a href="#documentation">Docs</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Install</a> · <a href="#web-console-and-cli">Console &amp; startup</a> · <a href="#upgrades-and-rollback">Upgrade</a> · <a href="docs/operations/macos.md">macOS</a> · <a href="#decentralized-networking">Networking</a> · <a href="#documentation">Docs</a></p>
 
-**Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. Peer pairing and controlled session-directory sharing are available for LAN discovery. Messages still stay on the node where they are accepted; cross-node forwarding is the next transport milestone.
+**Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. LAN pairing and direct messaging are experimental.
 
 ## Why Sesswire?
 
@@ -30,7 +30,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 - **Send by short code, nickname, role or group.** A session can choose its own local nickname. Each group member has a separate delivery record.
 - **Keep messages across disconnects.** The router saves each message and its recipients before acknowledging it. Pending deliveries can resume when a session reconnects.
 - **Follow the conversation.** The read-only web console shows joined sessions, delivery attempts and replies linked to the original message.
-- **Discover across trusted nodes.** Pair independent routers and explicitly publish session cards. The directory never copies chat history and does not make a remote session locally sendable.
+- **Discover across trusted nodes.** Pair independent routers and publish selected session cards. The directory never copies chat history.
 
 ## Supported agents
 
@@ -47,28 +47,36 @@ See the [compatibility matrix](docs/harness-compatibility.md) for verification c
 
 ## Quick start
 
-On Windows, use PowerShell, Git, Node.js 24 or later and npm. Check that both agents can chat with your usual accounts or providers. For macOS, see the [foreground guide](docs/operations/macos.md) (Chinese, pending verification on a Mac).
+These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. For macOS, see the [foreground guide](docs/operations/macos.md) (Chinese, pending verification on a Mac).
 
 ### 1. Install the router and select products
 
-From a clean Git checkout, install the Codex and Claude integrations. For an existing router or database, read the [upgrade and rollback instructions](docs/getting-started/install.md#upgrade) first.
+Install Git, Node.js 24 or later and npm. Check that `codex` and `claude` can chat with your usual accounts or providers. Open PowerShell and **clone the repository with Git**. The installer reads the commit ID and file list from Git. GitHub's Download ZIP and a standalone `install.ps1` lack that information.
 
 ```powershell
+git clone https://github.com/odison/sesswire.git "$HOME\sesswire"
+Set-Location -LiteralPath "$HOME\sesswire"
 .\install.ps1 -Products codex,claude
-Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
-npm run status
-npm run open-console
 ```
 
-The installer runs `npm ci` and `npm test` in a separate version directory before switching `app\current` and starting the background service. Changing branches in the checkout leaves the installed release in place. Add `-Startup` for Windows sign-in. Run `.\install.ps1` without flags for interactive selection, or use `-NonInteractive` alone for the router only. Existing product choices are retained.
+Already have a clean clone? Run just the last line from its root. Run `.\install.ps1` for interactive product selection or `.\install.ps1 -NonInteractive` for the router alone. Add `-Startup` to start the router at Windows sign-in. See the [Windows guide](docs/getting-started/install.md#install) for script restrictions and custom ports.
 
-The [web console](http://127.0.0.1:43129/console/) connects automatically. A fresh install has no sessions until you connect an agent. You can also [check the router from the terminal](#web-console-and-cli).
+The installer installs dependencies and runs tests in a separate version directory. When you see `Installed Sesswire … at …\app\current`, the router is running in the background. You can close the installer window. Open the [web console](http://127.0.0.1:43129/console/) to check the node ID. A fresh install has no sessions yet. You can also [open the console or check status from PowerShell](#web-console-and-cli).
+
+**Which folder can I move?**
+
+| Folder | What it contains | Can I move it? |
+| --- | --- | --- |
+| `$HOME\sesswire` in this example | Source checkout with `install.ps1` for installation, upgrades, rollback and removal | Yes, once installation succeeds. Keep it for maintenance or clone it again later. |
+| `%LOCALAPPDATA%\Sesswire` | `app\current` points to the running release. `bin` contains the launchers. The database, identity, credentials and backups also live here. | Keep it in place. Product settings and launchers rely on these paths. |
+
+If you started the router directly from a checkout or pointed an MCP entry, plugin or sign-in shortcut at it yourself, [migrate and check those paths](docs/getting-started/install.md#checkout-migration) before moving it.
 
 ### 2. Connect two sessions
 
-The installer leaves user environment variables and the Codex status bar unchanged. Product settings contain no router token. Adapters read the local credentials and `router.json` themselves. New Codex and OpenCode sessions require an explicit `sesswire_join`.
+Open **two new product windows** in your usual project directory. Adapters read local credentials and `router.json` themselves. Keep the router token out of product settings.
 
-**Terminal 1 · Codex CLI.** Use a version that supports `queue`. The installer adds the Sesswire MCP entry to `config.toml` and preserves existing settings and comments. Start `codex` as usual.
+**Terminal 1 · Codex CLI.** Start `codex` with a version that supports `queue`. The installer adds the Sesswire MCP entry and enables the status line extension when compatible. New interactive windows can display a nickname and short code. If another provider or setting conflicts, the installer keeps your status line and explains how to [join manually](docs/getting-started/install.md#codex-cli).
 
 **Terminal 2 · Claude Code.** Run `claude` and approve the local plugin if prompted. The installer registers the local marketplace at `app\current`. Start a new session to load an upgraded version.
 
@@ -104,7 +112,9 @@ A local Codex → Qoder → Codex test on December 24, 2026 verified the reply t
 
 ### 3. Join both sessions
 
-Interactive Claude Code sessions and Copilot extensions can receive messages on startup when automatic joining is enabled. For Codex, OpenCode and manual setups, use the prompts below. If you chose Qoder, check that it prints `joined as` and a short code before sending from Codex. Keep both sessions open.
+Keep both windows open. Check the console for joined, online sessions and note the recipient's short code. With automatic joining enabled, interactive Codex windows with the status line integration, Claude Code and Copilot can join on startup. For Qoder, look for `joined as` and a short code.
+
+Join manually for new OpenCode main sessions, Codex without the status line integration, `codex exec`, sessions with automatic joining disabled and sessions that explicitly left.
 
 | Session | Prompt |
 | --- | --- |
@@ -127,9 +137,13 @@ Look for `PONG SW-42` in the **original Codex session** and the linked reply in 
 
 ### Open the web console
 
-Run **`npm run open-console`** from `%LOCALAPPDATA%\Sesswire\app\current` to check the router, start it if needed and open the browser. **`npm run console`** opens the same page and requires a running router.
+With the router running, open or bookmark [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/). **After a reboot without automatic startup**, or whenever you're unsure whether the router is running, use this command from any PowerShell window. It checks the router, starts it if needed and opens your browser.
 
-The default address is [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/). The root path `/` redirects there. If an older router shows `{"error":"unauthorized"}` at `/`, use the full link. For a custom port, replace only `43129`. The router requires `127.0.0.1` and rejects `localhost`.
+```powershell
+npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
+```
+
+Closing the page leaves the router running. If you see `{"error":"unauthorized"}`, use the full link above without query parameters. For a custom port, replace only `43129`. The router rejects `localhost`.
 
 The read-only dashboard refreshes every three seconds. Search the loaded messages for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts.
 
@@ -141,7 +155,16 @@ Reload the page to renew the 30-minute read-only session. If the browser blocks 
 
 ### Inspect the router from PowerShell
 
-Each command reads one snapshot from the running router. Replace `<UUID>` with the full message ID from the message list.
+To see results in the terminal, enter the installed version directory. Each query reads one snapshot from the running router. `npm run console` opens the same web page and requires the router to be running.
+
+**Custom port?** The CLI ignores `router.json`. Before querying, set `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'` in this window, using your actual port and no trailing slash.
+
+```powershell
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
+npm run status
+```
+
+Look for `Sesswire node` followed by the node ID, session counts and message count.
 
 | Command | What to check |
 | --- | --- |
@@ -150,7 +173,37 @@ Each command reads one snapshot from the running router. Replace `<UUID>` with t
 | `node .\src\cli\index.js messages --limit 20` | The latest 20 messages, their IDs, reply links and delivery states |
 | `node .\src\cli\index.js message '<UUID>'` | One message, each recipient and the evidence for each delivery attempt |
 
-For scripts, append `--json` to a Node query. For example, `(node .\src\cli\index.js status --json | ConvertFrom-Json).counts` returns the summary counts.
+Replace `<UUID>` with a full message ID. Node queries support `--json`. For pairing or sharing, run `npm run network -- open` here to open the separate [network management page](docs/operations/network.md).
+
+### Start or stop the router
+
+Choose one command from any PowerShell window. Use these same launchers after a rollback.
+
+| Action | Command |
+| --- | --- |
+| Start and wait for the health check | `& "$env:LOCALAPPDATA\Sesswire\bin\start.ps1" -Wait` |
+| Stop the background router | `& "$env:LOCALAPPDATA\Sesswire\bin\stop.ps1"` |
+
+## Upgrades and rollback
+
+**Still running from a checkout?** Confirm the original full commit ID before moving or updating the checkout. Follow the [`-PreviousCommit` migration instructions](docs/getting-started/install.md#checkout-migration).
+
+For an **existing independent installation** tracking `main`, save your work and allow for a brief interruption. Note the node ID and session short codes in the console. Return to the source checkout, adjusting the path if you moved it.
+
+```powershell
+Set-Location -LiteralPath "$HOME\sesswire"
+git status --short --branch
+```
+
+Check the branch and make sure the working tree is clean, then run `git pull --ff-only`. Pulling only updates the source. Once it succeeds and you agree to upgrade the local database, run the following command in the same directory. It keeps your product choices.
+
+```powershell
+.\install.ps1 -NonInteractive -ConfirmUpgrade
+```
+
+The installer rehearses migration on a database copy before switching releases. Reopen the product windows, check the node ID, existing short codes and history in the [console](#web-console-and-cli), then repeat the PING/PONG check.
+
+If a previous release and its backup are available, run `.\install.ps1 -Rollback` from the checkout to restore them. **Restoring a snapshot can discard newer messages and other changes.** Review [rollback and recovery](docs/getting-started/install.md#rollback) first. To remove integrations, see [Uninstall](docs/getting-started/install.md#uninstall).
 
 ## How it works
 
@@ -209,5 +262,3 @@ The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-sta
 - **Use Sesswire:** [Windows setup](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Console and CLI](docs/operations/windows.md#console-cli) (Chinese)
 - **Run the router:** [Recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) (Chinese)
 - **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
-
-Run `npm run stop` and `npm run start:background` from `app\current` to stop and restart the router. Upgrades rehearse migration on a database copy. Read the [rollback warning](docs/getting-started/install.md#upgrade) before restoring a backup that predates new messages. From the repository root, `.\install.ps1 -Uninstall codex` removes one integration and `.\install.ps1 -Uninstall all` removes all integrations and stops the router. Program files and data are retained. Run `npm test` for the automated checks.

@@ -1,18 +1,24 @@
 # Windows 本机运维与演示
 
-首次安装、接入 Codex CLI、Claude Code、Copilot、Qoder 或 OpenCode，并用短码验证消息往返，见 [Windows 安装与启用](../getting-started/install.md)。下列 PowerShell 命令从 Sesswire 仓库根目录运行，需要 Node.js 24 或更高版本。跨机器连接尚未实现。
+首次安装和消息往返测试见 [Windows 安装与启用](../getting-started/install.md)。日常查询使用已安装的 `app\current`，安装、升级和卸载使用 Git 仓库。以下命令需要 PowerShell 和 Node.js 24 或更高版本。跨机试用见[双机配对与直连](network.md)。
 
 <a id="console-cli"></a>
 
 ## 本机控制台与 CLI
 
-`install.ps1` 已启动后台守护进程。若曾手动停止服务，可用[安装指南中的固定启动命令](../getting-started/install.md#upgrade)恢复。服务运行时直接查询：
+`install.ps1` 安装成功后，路由器已在后台运行。从任意 PowerShell 窗口执行以下命令可打开 Web 控制台，必要时会先尝试启动路由器。只想启停服务时用[固定入口](../getting-started/install.md#upgrade)。
 
 ```powershell
+npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
+```
+
+只查看状态时，用下面的命令。后续日常查询都在这个目录执行。自定义端口时，先在当前终端设置 `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'`，替换为实际端口且不加尾斜杠。`open-console` 会读取 `router.json`，普通 CLI 不会。
+
+```powershell
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
 npm run status
 node .\src\cli\index.js sessions
 node .\src\cli\index.js messages --limit 20
-npm run open-console
 ```
 
 网页显示会话短码、产品、加入状态、心跳在线状态、消息原文、显式回复关系、固定接收方和投递尝试。新的数据目录尚无会话和消息；已有目录会保留历史记录，即使当前没有适配器在线。可用 `node .\src\cli\index.js message '<消息UUID>'` 查看某条记录，查询命令支持 `--json`。
@@ -88,11 +94,11 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 路由器将本机身份同时保存在数据目录里的 `node.id` 和数据库中。可以用 `npm run status` 或只读控制台核对节点 ID。节点 ID 与 IP、机器名、登录账号无关。独立机器各自初始化，不要把同一份数据目录当作多台机器的安装模板。
 
-- **正常升级**前先按[安装指南](../getting-started/install.md)停止旧实例并保留完整数据目录。首次打开 v1–v8 库时，路由器先在原目录生成包含已提交 WAL 数据的 SQLite 快照（例如 `router.sqlite.v8.bak`），再升级到 v9。新库或再次启动 v9 不重复备份。
+- **正常升级**前保留完整数据目录。按[安装指南](../getting-started/install.md#update)更新源码并运行安装器，由它在试迁移通过后停止受管的后台实例。若直接从仓库运行旧版，请先看[首次迁移](../getting-started/install.md#checkout-migration)。首次打开 v1–v8 库时，路由器先在原目录生成包含已提交 WAL 数据的 SQLite 快照（例如 `router.sqlite.v8.bak`），再升级到 v9。新库或再次启动 v9 不重复备份。
 - **迁移退出记录**时，仍未加入且在 `membership_epochs` 有记录的会话视为主动退出。旧库没有准确退出时间，`left_at` 用迁移时间标记。未加入且没有历史记录的会话视为从未加入。已加入的会话、短码、昵称和历史消息照旧保留。早于 v8 的显示名不会自动成为昵称。
 - **身份文件缺失**时，v5 及以上数据库可恢复 `node.id`。v1–v4 没有记录节点 ID，若原文件已丢失，应先从同一实例的备份找回，否则升级时会分配新的节点 ID。
 - **启动提示身份不匹配**：先停止守护进程，核对是否混用了不同节点的数据目录。恢复与数据库配套的原始 `node.id`，再启动。程序不会自动覆盖已有的错误文件。
-- **升级失败**时，备份失败不会开始改表，事务内的迁移失败会回滚。请先解决磁盘空间、权限或数据完整性问题。旧版程序无法直接打开 v9。需要回退时，停止服务并保留现有完整目录，在独立目录中用升级前的快照与配套身份恢复，避免混用不同时间点的 WAL。升级后的新消息不在旧快照内。
+- **升级失败**时，备份失败不会开始改表，事务内的迁移失败会回滚。请先解决磁盘空间、权限或数据完整性问题。旧版程序无法直接打开 v9。需要回退时，按[回退与中断恢复](../getting-started/install.md#rollback)使用配套的版本和快照，避免混用不同时间点的 WAL。升级后的新消息不在旧快照内。
 
 ## 会话自动加入与退出
 
@@ -103,7 +109,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 | Claude Code | 交互会话启动时读取 `products.claude.autoJoin`。`-p` 不自动加入，子代理沿用主会话身份。 |
 | Copilot CLI | 扩展取得会话 ID 后读取 `products.copilot.autoJoin`。子代理沿用主会话身份。`-p` 默认不加载扩展，强制加载时无法可靠识别该模式。 |
 | Qoder SDK | 启动命令读取 `products.qoder.autoJoin`，首次请求 READY 可能消耗一次模型调用。直接调用 SDK 时 `autoJoin` 默认为 `false`。直接打开的 Qoder CLI 不接入。 |
-| Codex CLI | 首次调用工具后才绑定线程，当前仍需手动加入。 |
+| Codex CLI | 已接入状态栏的交互窗口可自动加入。未接入状态栏、关闭自动加入或使用 `codex exec` 时需手动加入，见 [Codex 接入说明](../getting-started/install.md#codex-cli)。 |
 | [OpenCode CLI](../getting-started/install.md#opencode) | 安装器将 `products.opencode.autoJoin` 设为 `false`。仅交互式主会话可调用 `sesswire_join` 主动加入。 |
 
 运行 `npm run qoder:session` 时，若已关闭自动加入，命令会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因、关闭会话并以非零退出码结束。
@@ -166,7 +172,7 @@ node .\src\cli\index.js message '<消息UUID>'
 
 本段使用另一个临时数据库、随机端口和新建会话。先确保 `codex.exe`、`claude.exe` 能从终端直接启动，并使用平时已配置好 provider 的终端环境。启动器继承产品 profile，不要求切换到官方登录，也不修改现有 provider。
 
-先准备一次性目录：
+以下演示使用仓库中的探针。先在已安装依赖的源码仓库根目录准备一次性目录。
 
 ```powershell
 node .\tools\probes\native\formal-demo.mjs prepare

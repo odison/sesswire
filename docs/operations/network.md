@@ -1,6 +1,10 @@
 # 两台 Windows 电脑配对与直连检查（试用）
 
-本次试用可以让两个 Sesswire 节点互相确认身份、保存邻居、验证直连并同步明确共享的会话名片。**已在本机双节点回环环境验证直连收发，实体机验收和多跳中继尚未完成。** 仅做配对时无需启动 Agent。两台电脑分别[安装并启动 Sesswire](../getting-started/install.md)，以下命令都在各自的项目目录用 PowerShell 执行。
+本次试用可以让两个 Sesswire 节点互相确认身份、保存邻居、验证直连并同步明确共享的会话名片。**已在本机双节点回环环境验证直连收发，实体机验收和多跳中继尚未完成。** 仅做配对时无需启动 Agent。两台电脑分别[安装并启动 Sesswire](../getting-started/install.md)，在各自的 PowerShell 中进入已安装版本。若更改过本机控制台端口，先按[查询说明](../getting-started/install.md#console)设置 `SESSWIRE_URL`。
+
+```powershell
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
+```
 
 示例：A 为 `192.168.1.2`，B 为 `192.168.1.3`。换成各自网卡的私有 IPv4 地址（`10.x.x.x`、`172.16.x.x` 至 `172.31.x.x` 或 `192.168.x.x`）。节点端口默认为 TCP `43130`，可选 `1024` 至 `65535`。`127.0.0.1` 仅供同一台电脑上的两个隔离实例测试，两端都要选回环地址并使用不同端口。
 

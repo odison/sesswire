@@ -2,11 +2,26 @@
 
 在 Mac 上请使用 [macOS 前台运行指南（待实机验证）](../operations/macos.md)。下面的安装脚本和后台启停命令仅适用于 Windows。
 
-在同一台 Windows 电脑上，用 Codex CLI 向 Claude Code、GitHub Copilot CLI、Qoder CLI SDK 或 OpenCode CLI 会话发送一条测试消息，再收到对方的回复。第一次只需要两个会话的短码，不需要配置角色或组。
+[首次安装](#install) · [启动与查看控制台](#console) · [接入产品](#connect) · [启停服务](#upgrade) · [常规升级](#update) · [仓库版迁移](#checkout-migration) · [回退与恢复](#rollback) · [卸载](#uninstall)
+
+<a id="install"></a>
 
 ## 1. 安装并启动
 
-准备好 Windows PowerShell、Git、Node.js 24 或更高版本及 npm。确认要接入的 CLI 在 PATH 中，可以用原有账号或中转服务正常对话。安装和升级都从 **Sesswire 的 Git 仓库根目录**执行。如果这里已经运行过路由器，请先阅读[升级与回退](#upgrade)。
+准备好 Windows PowerShell、Git、Node.js 24 或更高版本及 npm。确认要接入的 CLI 在 PATH 中，可以用原有账号或中转服务正常对话。如果这台电脑已经运行过路由器，请先看[常规升级](#update)或[仓库版迁移](#checkout-migration)。
+
+### 取得源码
+
+首次安装用 Git 克隆仓库。以下示例放在当前用户主目录下，可以改成其他位置。安装器会调用 Git 检查工作区、读取提交号并列出文件，GitHub 的 Download ZIP 缺少这些信息。只复制 `install.ps1` 也无法安装。
+
+```powershell
+git clone https://github.com/odison/sesswire.git "$HOME\sesswire"
+Set-Location -LiteralPath "$HOME\sesswire"
+```
+
+已有仓库直接进入其根目录即可。这里应该能看到 `install.ps1`、`package.json` 和 `src`。不必预先运行 `npm ci`，安装器会在独立目录安装依赖。请确保 npm 可以取得锁文件中的依赖，系统盘和临时目录有空间存放程序、依赖和备份。
+
+### 选择产品
 
 首次运行 `.\install.ps1`，按提示选择检测到的产品。新产品默认不接入。选中后，支持自动加入的产品默认开启该选项。OpenCode 只支持手动加入。以下示例接入五个产品，并同意开启 Copilot 实验功能。只安装其中几项时请删去无关的产品名和选项。
 
@@ -16,10 +31,15 @@
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
 - `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时通过 `bin\start.ps1` 启动守护进程。省略该选项时，安装器只会把匹配的旧版 `app\current` 快捷方式更新到固定入口，不会新建启动项。
-- 需要定制端口和命名空间时加 `-Port 43130 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。安装或回退前会核对当前进程和 Windows 用户级的这三个变量。与目标不一致时，按提示更正或[移除旧变量](#legacy-env)，重开终端和产品后再试。下文以默认端口 `43129` 和命名空间 `local` 为例。
+- 需要定制端口和命名空间时加 `-Port 43131 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。安装或回退前会核对当前进程和 Windows 用户级的这三个变量。与目标不一致时，按提示更正或[移除旧变量](#legacy-env)，重开终端和产品后再试。下文以默认端口 `43129` 和命名空间 `local` 为例。
 - PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
 
-安装程序在独立目录运行 `npm ci` 和 `npm test`，通过后才切换版本并启动后台守护进程。它不写用户环境变量，也不把路由器令牌写进产品配置。`%LOCALAPPDATA%\Sesswire` 中各项用途如下。
+### 安装成功后能移动源码吗？
+
+安装器在独立目录为新版本运行 `npm ci` 和 `npm test`，通过后才切换版本并启动后台守护进程。看到 `Installed Sesswire … at …\app\current` 后可以关闭安装窗口。它不写用户环境变量，也不把路由器令牌写进产品配置。
+
+- **源码目录**（示例为 `$HOME\sesswire`）用于安装、升级、回退和卸载。独立安装成功后可以移动或重新克隆。若曾从仓库直接启动，或手动设置过 MCP、插件和登录快捷方式，请先[核对旧路径](#checkout-migration)。
+- **安装和数据目录**（`%LOCALAPPDATA%\Sesswire`）供后台进程和各产品长期使用。请保持原位，不要覆盖 `app\current`、手动清理版本目录或在其中执行 `git pull`。可在资源管理器地址栏粘贴 `%LOCALAPPDATA%\Sesswire` 打开此目录。
 
 | 路径 | 用途 |
 | --- | --- |
@@ -32,24 +52,34 @@
 
 脚本会备份要修改的配置。Codex、Claude Code 和 Copilot 会在隔离目录验证候选配置，OpenCode 会在隔离目录用 `opencode plugin list --standalone` 检查能否发现插件。明确选择的产品若有不属于本次安装的同名项，安装器会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
 
-## 2. 确认路由器在线
+<a id="console"></a>
 
-在 PowerShell 中进入安装目录。后面的 `npm run` 和 `node .\src\cli\index.js` 命令都在这里运行。
+## 2. 打开控制台并确认路由器在线
+
+**平时看网页。** 直接打开 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)。如果重启电脑后没有自动启动，或不确定路由器是否在线，从任意 PowerShell 窗口执行以下命令。它先检查健康状态，必要时尝试启动路由器，再打开浏览器。关闭网页不会停服。
+
+```powershell
+npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
+```
+
+页面显示节点 ID、会话和消息。首次启动时列表为空是正常的，打开页面不会让产品加入。安装后新开产品会话，再看短码、加入状态和心跳。要配置跨机配对，请另开[网络管理页](../operations/network.md)。
+
+当前版本会将根路径 `/` 重定向到控制台。若看到 `{"error":"unauthorized"}`，请使用上面的完整地址，只替换实际端口号，不加查询参数。保留 `127.0.0.1`，`localhost` 会收到 `403 local-origin-required`。
+
+浏览器自动取得 30 分钟的只读会话，过期时刷新即可。若浏览器限制 Cookie，仅在本机页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容，不要发到聊天或放在网址中。
+
+**只在终端里查。** 下文的日常 `npm run` 和 `node .\src\cli\index.js` 查询都在 `app\current` 运行。`npm run console` 也会打开浏览器，和查询命令一样要求服务已启动。
+
+如果安装时自定义了端口，先在查询窗口设置 `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'`，把 `43131` 改为实际端口，末尾不加斜杠。`open-console` 会读取 `router.json`，普通 CLI 只读 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，都没设时连接 `43129`。
 
 ```powershell
 Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
-```
-
-```powershell
 npm run status
-npm run open-console
+node .\src\cli\index.js sessions
+node .\src\cli\index.js messages --limit 20
 ```
 
-默认控制台是 `http://127.0.0.1:43129/console/`。浏览器直接打开 `http://127.0.0.1:43129/` 也会跳转到这里。如果旧版服务在根路径返回 `{"error":"unauthorized"}`，请直接打开带 `/console/` 的完整地址。
-
-打开控制台时，浏览器会自动取得 30 分钟的只读会话。若浏览器限制 Cookie，可在页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token`。请保留 `127.0.0.1` 和实际端口，改用 `localhost` 或其他主机名可能收到 `403 local-origin-required`。
-
-首次启动时会话列表为空是正常的。查看控制台和 CLI 不会让任何会话加入 Sesswire。
+在 `status` 输出中找到 `Sesswire node`，后面是节点 ID。`sessions` 显示短码、是否加入及是否在线，`messages` 显示最近的消息、回复关系和投递状态。更多查询见[本机控制台与 CLI](../operations/windows.md#console-cli)。
 
 <a id="connect"></a>
 
@@ -200,7 +230,7 @@ node .\tools\probes\native\copilot-idle.mjs
 
 Claude 使用 `mcp__sesswire__reply`，参数为 `replyTo` 和 `body`。Qoder、Copilot、Codex 和 OpenCode 使用 `sesswire_reply`，参数为 `message_id` 和 `body`。回复都应引用收到的原消息 ID。
 
-在控制台或另一个终端核对：
+在控制台核对，或在另一个已按[第 2 节](#console)进入 `app\current` 的终端运行以下命令。
 
 ```powershell
 node .\src\cli\index.js sessions
@@ -230,7 +260,7 @@ node .\src\cli\index.js scope show project
 
 <a id="upgrade"></a>
 
-## 6. 停止、升级和故障排查
+## 6. 启停、升级和故障排查
 
 在任意 PowerShell 窗口按需运行下面的命令。升级和回退后仍用这两个固定入口。早期版本自带的脚本通过目录联接运行时，可能无法启动或识别守护进程。
 
@@ -246,25 +276,56 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Sessw
 
 日志位于 `%LOCALAPPDATA%\Sesswire\supervisor.log` 和 `supervisor.error.log`。前台调试前先停止后台服务，再进入 `%LOCALAPPDATA%\Sesswire\app\current` 运行 `npm start`，在原窗口按 Ctrl+C 结束。
 
-**升级。** 先保存工作并安排短暂停机。已有数据或正在运行旧实例时，只有在同意切换并升级本机数据库后才加 `-ConfirmUpgrade`。从原仓库启动的旧实例首次迁到独立目录时，还必须用 `-PreviousCommit` 指定当时运行的完整提交号。请先核实旧版本来源，安装程序不会根据时间猜测提交。回到要安装的 Git 仓库根目录，保留原端口和命名空间。原来从这个仓库设置过登录自启时，加 `-Startup` 可将匹配的仓库版快捷方式更新到固定入口。
+<a id="update"></a>
+
+### 已独立安装，更新到新版
+
+先核对 `%LOCALAPPDATA%\Sesswire\app\release.json` 中的 `current` 和 `app\current`。如果旧版直接运行在源码目录，请先看[首次迁移](#checkout-migration)。如果看到 `app\restore.json` 或版本记录和目录不符，请先[处理上次中断](#rollback)。
+
+1. 在控制台记下节点 ID、会话短码和消息数。保存工作，预留短暂停机时间，保留原数据目录和备份。继续使用原来的产品配置目录、端口和命名空间。
+2. 回到**源码目录**。以下示例假设使用 `main` 分支，移动过仓库请替换路径。若已删除源码，用[第 1 节](#install)的 `git clone` 重新获取，跳过首次安装命令。
+
+```powershell
+Set-Location -LiteralPath "$HOME\sesswire"
+git status --short --branch
+```
+
+3. 确认分支正确且没有待提交的文件，再执行 `git pull --ff-only`。拉取失败时先解决 Git 问题。拉取只会更新源码，运行版本仍保持不变。
+4. 拉取成功且同意升级本机数据库后，在同一源码目录运行以下命令。已有产品选择会保留，不必逐个重新接入。
 
 ```powershell
 .\install.ps1 -NonInteractive -ConfirmUpgrade
 ```
 
-上面的命令适用于已有独立安装。首次迁移运行中的仓库版时，用下面的命令替代它。将占位符替换为已经确认的完整提交号，不能填分支、标签或短哈希。
+安装器先备份数据库和凭据，用副本试迁移，验证通过后才停止受管的后台进程、切换版本并检查新路由器。它保留当前版、上一版以及仍在使用的旧版本。完成后重新进入 `app\current`，按[第 2 节](#console)核对节点 ID、原短码和历史消息。旧窗口可能仍在用旧适配器，新开产品窗口复测一次 PING/PONG。
+
+<a id="checkout-migration"></a>
+
+### 首次从仓库版迁移到独立目录
+
+**先别移动或更新旧仓库。** 先确认旧进程实际使用的完整 Git 提交号、是否有未提交的改动，以及原端口和命名空间。`git rev-parse HEAD` 只能显示当前检出的版本。若启动后切换过分支或修改过源码，请先核实，不能按时间猜测。
+
+确认后再准备新版源码。新版仓库须包含该旧提交。用下面的命令替代常规升级命令，把占位符换成完整提交号。即使旧进程已经停止，建议仍传 `-PreviousCommit`，否则可能没有可供回退的旧程序。需要新增产品接入时加 `-Products` 和所选产品名。
 
 ```powershell
-.\install.ps1 -NonInteractive -ConfirmUpgrade -PreviousCommit <完整提交号>
+.\install.ps1 -NonInteractive -ConfirmUpgrade -PreviousCommit '<完整提交号>'
 ```
+
+原来从这个仓库设置过登录自启时，在原路径执行迁移并加 `-Startup`，才能将匹配的仓库版快捷方式改到固定入口。若提示保留旧快捷方式，请检查 Windows 启动文件夹。移动仓库前，核对手工配置的 MCP 和插件是否仍指向旧路径。请勿把旧项目目录直接复制到 `app\current`。
 
 安装器单独导出该提交并按其锁文件安装依赖，在随机端口上用数据库副本试启动。旧版不兼容、会迁移副本或无法通过健康检查时，原路由器会继续运行。首次迁移后回退使用已验证的独立旧版本，并逐项撤销首次迁移写入的产品配置。用户后来改动的项目会保留。
 
+<a id="rollback"></a>
+
+### 回退与中断恢复
+
 若安装、升级或卸载意外中断，请使用原来的产品配置目录重跑安装器。安装器会核对备份，逐项撤销本次未完成的配置修改，并保留用户后来改动的设置。若切换版本时产品备份校验失败，路由器会保持停止，固定入口也会拒绝启停。按提示核对 `app\restore.json` 和 `backups` 下的备份，修复后重跑安装器。请保留恢复记录，避免直接启动路由器。切换版本时若有候选进程正在运行，恢复前会核验它的编号、启动时间和真实目录。身份不符时保留进程并报错。若恢复会丢失消息，请先保存需要的内容，确定接受损失后才在原命令上加 `-ConfirmMessageLoss <数量>`。恢复后如已安装旧版本，无需再次指定 `-PreviousCommit`。
 
-升级先备份数据库和本机凭据，用数据库副本试迁移，再切换版本并核对健康状态、会话、短码和消息数。安装器保留当前版、上一版以及仍在使用的旧版本。更新或移动源码仓库不会改变产品配置中的安装路径。新开会话才会加载新版本。
+确认已保留上一版及配套备份，并另行保存需要的新增内容后，才在源码目录执行 `.\install.ps1 -Rollback`。安装器会恢复旧快照。即使没有新增消息，快照之后的会话、网络配对、撤权和凭据变化也可能丢失。
 
-**回退。** 在仓库根目录执行 `.\install.ps1 -Rollback`。回到旧程序可能需要还原升级前的数据库。若出现消息损失提示，请先核对数量并另行保留需要的内容。确认接受损失后才再次执行 `.\install.ps1 -Rollback -ConfirmMessageLoss <数量>`，将占位符替换为本次提示的确切数字。还原后，新增的消息和其他备份之后的数据库改动可能丢失。请勿直接用旧版打开新版数据库。关于节点身份和备份，见[节点身份与数据库升级](../operations/windows.md#node-identity-upgrades)。
+若出现消息损失提示，核对数量并确认接受损失后，才再次执行 `.\install.ps1 -Rollback -ConfirmMessageLoss <数量>`，将占位符换成本次提示的确切数字。回退成功后重新检查节点、会话和产品接入。请勿直接用旧版打开新版数据库。关于节点身份和备份，见[节点身份与数据库升级](../operations/windows.md#node-identity-upgrades)。
+
+### 常见问题
 
 | 现象 | 排查步骤 |
 | --- | --- |

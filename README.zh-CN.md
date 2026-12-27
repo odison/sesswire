@@ -7,9 +7,9 @@
 
 <p align="center"><strong>为 AI Agent 会话构建的去中心化通信网络。</strong></p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">快速开始</a> · <a href="#web-控制台与命令行">控制台与命令行</a> · <a href="#工作原理">工作原理</a> · <a href="#去中心化组网">网络设计</a> · <a href="#路线图">路线图</a> · <a href="#文档导航">文档</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">首次安装</a> · <a href="#web-控制台与命令行">控制台与启停</a> · <a href="#升级与回退">升级与回退</a> · <a href="docs/operations/macos.md">macOS</a> · <a href="#去中心化组网">组网</a> · <a href="#文档导航">文档</a></p>
 
-**当前支持 Windows 单机通信。** 你可以从 Codex CLI 给 Claude Code 发消息，在原来的 Codex 会话中收到回复。节点配对可试用，消息仍只在本机传递。
+**当前支持 Windows 单机通信。** 你可以从 Codex CLI 给 Claude Code 发消息，在原来的 Codex 会话中收到回复。局域网配对和直连消息可试用。
 
 ## 为什么用 Sesswire？
 
@@ -46,28 +46,36 @@
 
 ## 快速开始
 
-Windows 需要 PowerShell、Git、Node.js 24 或更高版本及 npm。先确认两个产品能用你原有的账号或中转服务正常对话。Mac 请看 [macOS 前台运行指南（待实机验证）](docs/operations/macos.md)。
+以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 请看 [macOS 前台运行指南（待实机验证）](docs/operations/macos.md)。
 
 ### 1. 安装路由器并选择产品
 
-在没有未提交改动的 Git 仓库根目录运行以下命令，接入 Codex 和 Claude。已有实例或数据库时，请先看[升级与回退](docs/getting-started/install.md#upgrade)。
+准备好 Git、Node.js 24 或更高版本和 npm。先确认 `codex` 和 `claude` 能正常对话。打开 PowerShell，用 **Git 克隆仓库**。安装器要读取提交号和文件清单，GitHub 的 Download ZIP 或单独下载的 `install.ps1` 都无法直接安装。
 
 ```powershell
+git clone https://github.com/odison/sesswire.git "$HOME\sesswire"
+Set-Location -LiteralPath "$HOME\sesswire"
 .\install.ps1 -Products codex,claude
-Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
-npm run status
-npm run open-console
 ```
 
-脚本在独立版本目录运行 `npm ci` 和 `npm test`，通过后切换 `app\current` 并启动后台服务。切换仓库分支不影响已安装版本。加 `-Startup` 可启用 Windows 登录自启。单独执行 `.\install.ps1` 可交互选择产品，只安装路由器用 `-NonInteractive`。重复安装保留已有选择。
+已有干净的 Git 仓库可直接在其根目录执行最后一行。想自己选产品就运行 `.\install.ps1`，只装路由器用 `.\install.ps1 -NonInteractive`。需要每次登录 Windows 时自动启动，在安装命令末尾加 `-Startup`。遇到脚本执行限制或需要自定义端口，见[安装指南](docs/getting-started/install.md#install)。
 
-[Web 控制台](http://127.0.0.1:43129/console/)会自动连接。首次安装后会话列表为空，接入产品后才会出现记录。也可以[在终端查看路由器状态](#web-控制台与命令行)。
+安装器在独立版本目录安装依赖并运行测试。看到 `Installed Sesswire … at …\app\current` 后，路由器已在后台运行，可以关闭安装窗口。打开 [Web 控制台](http://127.0.0.1:43129/console/) 查看节点 ID，首次安装时会话列表为空很正常。也可以[从任意 PowerShell 打开控制台或查询状态](#web-控制台与命令行)。
+
+**安装后，哪个文件夹能移动？**
+
+| 目录 | 用途 | 能否移动 |
+| --- | --- | --- |
+| `$HOME\sesswire`（示例克隆位置） | 在这里运行 `install.ps1`，安装、升级、回退或卸载 | 独立安装成功后可以移动。建议保留，删掉后可重新克隆。 |
+| `%LOCALAPPDATA%\Sesswire` | `app\current` 指向运行版本，`bin` 存放启停脚本，数据库、身份、凭据和备份也在这里 | 保持原位，产品和启动项需要这些路径。 |
+
+如果以前直接从仓库启动，或手动把插件、MCP、登录快捷方式指向了源码，先[迁移旧安装并核对路径](docs/getting-started/install.md#checkout-migration)，再移动仓库。
 
 ### 2. 接入两个会话
 
-安装器不改用户环境变量或 Codex 状态栏，产品配置不含路由器令牌。适配器会自行读取本机凭据和 `router.json`。Codex 和 OpenCode 的新会话需调用 `sesswire_join` 加入。
+在你平常工作的项目目录**新开两个产品窗口**。适配器自行读取本机凭据和 `router.json`，无需把路由器令牌写进产品配置。
 
-**终端一 · Codex CLI。** 确认 `codex.exe` 支持 `queue`。安装器会把 Sesswire MCP 加入 `config.toml`，保留已有设置和注释。照常运行 `codex` 即可。
+**终端一 · Codex CLI。** 运行 `codex`，需支持 `queue`。安装器会添加 Sesswire MCP。若状态栏兼容，还会启用状态栏扩展，新交互窗口可显示昵称和短码。遇到已有 provider 等冲突时，安装器会保留原状态栏并提示[手动加入](docs/getting-started/install.md#codex-cli)。
 
 **终端二 · Claude Code。** 运行 `claude` 并按提示批准本地插件。安装器通过指向 `app\current` 的本地 marketplace 注册插件，升级后新开会话即可加载新版。
 
@@ -103,7 +111,9 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 
 ### 3. 让会话加入 Sesswire
 
-已开启自动加入的交互式 Claude Code 和 Copilot 扩展可直接收信。Codex、OpenCode 和其他未开启自动加入的会话按下表手动加入。如果接收方是 Qoder，确认终端显示 `joined as` 和短码，再从 Codex 发送。保持两个会话打开。
+保持两个窗口打开。在控制台核对会话是否已加入并在线，记下接收方短码。开启自动加入后，接入状态栏的 Codex 交互窗口、Claude Code 和 Copilot 可在启动时加入。Qoder 启动后请核对 `joined as` 和短码。
+
+OpenCode 新主会话、未接入状态栏的 Codex、`codex exec`、关闭自动加入或曾主动退出的会话，请手动加入。
 
 | 会话 | 提示 |
 | --- | --- |
@@ -126,9 +136,13 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 
 ### 打开 Web 控制台
 
-在 `%LOCALAPPDATA%\Sesswire\app\current` 运行 **`npm run open-console`**，脚本会检查路由器，必要时启动服务，再打开浏览器。**`npm run console`** 打开同一个页面，需要路由器已在运行。
+路由器已运行时，直接用浏览器打开 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)，可收藏该地址。**重启电脑后没开自启，或不确定服务是否运行**，在任意 PowerShell 窗口执行以下命令。它会检查路由器，必要时启动服务，再打开浏览器。
 
-默认地址是 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)。直接打开根路径 `/` 会跳转到控制台。如果旧版路由器在根路径返回 `{"error":"unauthorized"}`，请打开上面的完整链接。自定义端口时只替换端口号，保留 `127.0.0.1`。使用 `localhost` 会被拒绝。
+```powershell
+npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
+```
+
+关闭网页不会停止路由器。遇到 `{"error":"unauthorized"}`，请用上面的完整地址，只替换实际端口号，不加查询参数。保留 `127.0.0.1`，使用 `localhost` 会被拒绝。
 
 “本机观测”页面只读，每 3 秒刷新一次。在已载入的消息中搜索 `SW-42`，打开 PONG 的“详情”，点击“显式回复到”下的原消息 ID，即可核对 PING 的收件人和投递尝试。
 
@@ -140,7 +154,16 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 
 ### 在 PowerShell 中查询
 
-以下命令每次读取一份快照，需要路由器已在运行。查询详情时，将 `<UUID>` 替换为消息列表中的完整消息 ID。
+想在终端看结果，先进入已安装版本。以下命令需要路由器已在运行，每次查询返回一份快照。`npm run console` 也会打开浏览器，但不会启动服务。
+
+**自定义端口**时，普通 CLI 不读取 `router.json`。查询前请在当前窗口设置 `$env:SESSWIRE_URL = 'http://127.0.0.1:43131'`，换成实际端口，末尾不加斜杠。
+
+```powershell
+Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"
+npm run status
+```
+
+看到 `Sesswire node`、节点 ID、会话数和消息数即表示连通。
 
 | 命令 | 可以查看的内容 |
 | --- | --- |
@@ -149,7 +172,37 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 | `node .\src\cli\index.js messages --limit 20` | 最近 20 条消息的正文、ID、回复关系和投递状态 |
 | `node .\src\cli\index.js message '<UUID>'` | 指定消息的收件人和每次投递尝试的记录 |
 
-用脚本处理结果时，可在 Node 查询命令后加 `--json`。例如，`(node .\src\cli\index.js status --json | ConvertFrom-Json).counts` 会取出汇总数据。
+把 `<UUID>` 换成消息列表里的完整 ID。Node 查询命令支持 `--json`。如需配对或共享会话，在同一目录运行 `npm run network -- open` 打开独立的[网络管理页](docs/operations/network.md)。
+
+### 单独启动或停止路由器
+
+在任意 PowerShell 窗口按需选择一条命令。回退后也使用这两个固定入口。
+
+| 操作 | 命令 |
+| --- | --- |
+| 启动并等待健康检查通过 | `& "$env:LOCALAPPDATA\Sesswire\bin\start.ps1" -Wait` |
+| 停止后台路由器 | `& "$env:LOCALAPPDATA\Sesswire\bin\stop.ps1"` |
+
+## 升级与回退
+
+**旧版还在源码目录运行？** 先核实旧版的完整提交号，再按[仓库版迁移步骤](docs/getting-started/install.md#checkout-migration)使用 `-PreviousCommit`。请在更新或移动源码前完成核实。
+
+**已独立安装**且使用 `main` 分支时，先保存工作，预留短暂停机时间，记下控制台里的节点 ID 和会话短码。回到克隆目录，若已移动请改用新路径。
+
+```powershell
+Set-Location -LiteralPath "$HOME\sesswire"
+git status --short --branch
+```
+
+确认分支正确且没有未提交的改动后，执行 `git pull --ff-only`。这一步只更新源码。拉取成功并同意升级本机数据库后，在同一目录执行以下命令，保留已有产品选择。
+
+```powershell
+.\install.ps1 -NonInteractive -ConfirmUpgrade
+```
+
+安装器先用数据库副本试迁移，再切换版本。完成后重新打开产品窗口，在[控制台](#web-控制台与命令行)核对节点 ID、原会话短码和消息，再做一次 PING/PONG。
+
+有上一版和配套备份时，可从源码目录运行 `.\install.ps1 -Rollback`。**回退会恢复旧快照，可能丢失升级后的消息和其他改动。** 先看[回退与中断恢复](docs/getting-started/install.md#rollback)。若只想移除接入，见[卸载说明](docs/getting-started/install.md#uninstall)。
 
 ## 工作原理
 
@@ -208,5 +261,3 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 - **使用 Sesswire：** [Windows 安装与启用](docs/getting-started/install.md) · [卸载说明](docs/getting-started/install.md#uninstall) · [角色与组](docs/operations/windows.md#roles-groups) · [控制台与 CLI](docs/operations/windows.md#console-cli)
 - **维护路由器：** [自动恢复](docs/operations/windows.md#automatic-recovery) · [节点身份与数据库升级](docs/operations/windows.md#node-identity-upgrades)
 - **开发适配器：** [架构与源码索引](docs/architecture.md) · [协议说明](docs/protocol.md) · [适配器契约](docs/adapter-contract.md) · [工程历史](docs/archive/engineering-history/)
-
-在 `app\current` 用 `npm run stop` 停止路由器，`npm run start:background` 重新启动。升级前会先在数据库副本上试迁移。还原旧备份可能丢失新消息，操作前请看[回退提醒](docs/getting-started/install.md#upgrade)。在仓库根目录执行 `.\install.ps1 -Uninstall codex` 可撤销单个产品，`.\install.ps1 -Uninstall all` 可撤销全部接入并停服。默认保留程序和数据。运行 `npm test` 可执行自动化检查。

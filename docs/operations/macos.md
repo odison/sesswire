@@ -4,7 +4,14 @@
 
 ## 1. 安装并启动路由器
 
-准备好 Git、Node.js 24 或更高版本、npm 和完整的 Sesswire Git 仓库。确认三个产品的 CLI 已安装，在 PATH 中且能正常对话。安装流程也**待 Mac 实机验证**。以下示例采用 zsh，在仓库根目录运行，选择三款产品并同意启用 Copilot 实验功能。已有实例请先看[升级说明](#upgrade)。
+准备好 Git、Node.js 24 或更高版本和 npm。确认要接入的产品 CLI 在 PATH 中且能正常对话。已有实例请先看[升级说明](#upgrade)。首次安装请用 Git 克隆仓库，Download ZIP 缺少安装器读取的 Git 信息。已有干净仓库时直接进入根目录，跳过下面两行。
+
+```sh
+git clone https://github.com/odison/sesswire.git "$HOME/sesswire"
+cd "$HOME/sesswire"
+```
+
+安装流程也**待 Mac 实机验证**。以下示例采用 zsh，选择三款产品并同意启用 Copilot 实验功能。
 
 ```sh
 node --version
@@ -22,9 +29,17 @@ cd "$HOME/Library/Application Support/Sesswire/app/current"
 npm run supervisor
 ```
 
-看到 `Sesswire router healthy at http://127.0.0.1:43129` 后保持这个终端打开。在第二个终端进入同一个 `app/current` 目录运行 `npm run status`，核对节点 ID 和会话数。浏览器可打开 `http://127.0.0.1:43129/console/`，请保留地址中的 `127.0.0.1`。首次运行时会话列表为空是正常的。
+看到 `Sesswire router healthy at http://127.0.0.1:43129` 后**保持这个终端打开**。浏览器可直接访问 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)。首次运行时会话列表为空是正常的。关闭网页不会停服。
 
-安装器将端口和命名空间写入数据目录的 `router.json`。命令行环境变量逐项优先，文件中未指定的字段使用默认值，配置错误会报错。前台启动旧版 supervisor 时仍需显式设置自定义端口。如需换端口，安装时指定 `--port 43130`，每个终端先执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43130`。浏览器地址也要改用相同端口。
+第二个终端可查询节点 ID 和会话数，或让 `npm run console` 打开浏览器。这两个命令都要求前台路由器已在运行。
+
+```sh
+cd "$HOME/Library/Application Support/Sesswire/app/current"
+npm run status
+npm run console
+```
+
+**自定义端口时**，安装器将端口和命名空间写入 `router.json` 供适配器读取。前台 `supervisor` 和查询 CLI 不读取这个文件。例如安装时指定 `--port 43131`，请在两个终端启动或查询前都执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43131`。浏览器地址也要改用相同端口。
 
 ## 2. 确认数据目录
 
@@ -40,11 +55,11 @@ node --input-type=module -e 'import { localPaths } from "./src/runtime/config.js
 
 数据库 `router.sqlite` 含消息正文。macOS 新建数据目录的权限为 `0700`，新建凭据文件为 `0600`。已有目录的权限保持不变。若启动时提示组成员或其他用户可访问，请先检查该目录的所有者和访问权限，再决定是否收紧。
 
-`app/versions` 下各版本独立安装，切换源码分支不会影响它们。`integrations.json` 保存产品选择、自动加入开关和改动记录，`backups/` 保存备份。产品配置引用 `app/current`，安装前会检查同名冲突并用隔离配置验证。已打开的会话继续使用原版本，新会话使用当前版本。
+`app/versions` 下各版本独立安装，产品配置引用 `app/current`。**请保持安装和数据目录原位**。独立安装成功且没有手工配置引用源码时，可以移动或重新克隆 `$HOME/sesswire`。建议保留源码，方便升级、回退和卸载。`integrations.json` 保存产品选择、自动加入开关和改动记录，`backups/` 保存备份。已打开的会话继续使用原版本，新会话使用当前版本。
 
 ## 3. 准备本机凭据
 
-安装器不会写入用户环境变量或把令牌写进产品配置。适配器会自行读取本机凭据，直接运行第 4 节的产品命令即可。Codex 会话仍需调用 `sesswire_join` 加入。
+安装器不会写入用户环境变量或把令牌写进产品配置。适配器会自行读取本机凭据，直接运行第 4 节的产品命令即可。
 
 ## 4. 接入产品（待实机验证）
 
@@ -52,13 +67,13 @@ node --input-type=module -e 'import { localPaths } from "./src/runtime/config.js
 
 ### Codex CLI
 
-需要支持 `queue` 的 Codex CLI。安装器直接在 `config.toml` 中添加 `mcp_servers.sesswire`，保留 `[features]`、`[tui]` 和注释。当前不设置状态栏，先手动加入。请保持安装与运行时的 `CODEX_HOME` 一致。若需指定其他可执行文件，可将 `CODEX_COMMAND` 设为绝对路径。
+需要支持 `queue` 的 Codex CLI。安装器在 `config.toml` 中添加 `mcp_servers.sesswire`，预检通过时还会启用状态栏扩展。交互窗口启动时自动加入和显示身份的效果待 Mac 实机验证。请保持安装与运行时的 `CODEX_HOME` 一致。若需指定其他可执行文件，可将 `CODEX_COMMAND` 设为绝对路径。
 
 ```sh
 codex -a on-request
 ```
 
-在 Codex 中请模型调用 `sesswire_identity` 和 `sesswire_join`，报告短码和加入状态。
+在 Codex 中先调用 `sesswire_identity` 确认状态。未接入状态栏、关闭自动加入或使用 `codex exec` 时，新会话请手动调用 `sesswire_join`，报告短码和加入状态。
 
 ### Claude Code
 
@@ -103,9 +118,9 @@ macOS 暂不支持后台启动、开机自启、`npm run setup`、`npm run start
 
 ## 6. 升级、回退和卸载（待实机验证）
 
-先在第一个终端用 Ctrl+C 停止前台路由器，再回到仓库根目录执行所需操作。升级或回退后，重新进入 `app/current` 并启动 `npm run supervisor`。
+先保存工作和备份，在第一个终端按 Ctrl+C 停止前台路由器，再回到**源码目录**执行所需操作。升级或回退后，按第 1 节重新进入 `app/current` 并运行 `npm run supervisor`，核对节点 ID、原会话和历史消息，再开新的产品窗口验证收发。
 
-- 升级已有实例前，先确认可以停机并备份数据。执行 `sh ./install.sh --non-interactive --confirm-upgrade` 后，安装器在数据库副本上试迁移，保留当前版和上一版。
+- 更新已独立安装的版本时，进入源码目录（示例为 `cd "$HOME/sesswire"`）。用 `git status --short --branch` 确认使用 `main` 且没有未提交的改动，再执行 `git pull --ff-only`。拉取成功且同意升级数据库后，运行 `sh ./install.sh --non-interactive --confirm-upgrade`。安装器在数据库副本上试迁移，保留当前版和上一版。
 - 从仓库版首次迁移时，先停止前台进程。若要保留可回退的旧版本，请在升级命令上加 `--previous-commit <完整提交号>`。旧程序须能在不迁移数据库副本的前提下通过试启动。切换中断后，重跑安装器先处理恢复记录。如提示会丢失消息，先保存需要的内容，再决定是否用 `--confirm-message-loss <数量>` 确认。
 - 回退用 `sh ./install.sh --rollback`。还原数据库备份可能丢失升级后的消息和其他改动。先核对提示的损失数量，确认愿意放弃这些消息后，才加 `--confirm-message-loss <数量>`，将占位符替换为提示的确切数字。
 - 仅撤销 Codex 接入用 `sh ./install.sh --uninstall codex`。撤销全部接入用 `sh ./install.sh --uninstall all`。安装器保留用户后来改过的配置并提示，默认保留程序和数据。
