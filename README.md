@@ -114,14 +114,27 @@ A local Codex → Qoder → Codex test on December 24, 2026 verified the reply t
 
 ### 3. Join both sessions
 
-Keep both windows open. Check the console for joined, online sessions and note the recipient's short code. With automatic joining enabled, interactive Codex windows with the status line integration, Claude Code and Copilot can join on startup. For Qoder, look for `joined as` and a short code.
+Keep both windows open. Check the console for joined, online sessions and note the recipient's short code. With automatic joining enabled, interactive Codex CLI windows with the Sesswire status line, Claude Code and Copilot can join on startup. For Qoder, look for `joined as` and a short code.
 
-Join manually for new OpenCode main sessions, Codex without the status line integration, `codex exec`, sessions with automatic joining disabled and sessions that explicitly left.
+In our Windows test, new sessions in the **Codex desktop app** required a manual join even with MCP connected. Also join manually in new OpenCode main sessions, Codex CLI without the status line integration, `codex exec` and sessions with automatic joining disabled.
 
-| Session | Prompt |
-| --- | --- |
-| Codex, Copilot or OpenCode | Call `sesswire_join` and give me this session's short code. |
-| Claude | Call `mcp__sesswire__join` and give me this session's short code. |
+Paste the matching prompt into the main interactive session. You can also add it to the project's `AGENTS.md` or `CLAUDE.md`. Agents that read and follow the instruction can try to join on their first task. If you previously left, explicitly ask to rejoin.
+
+**Codex, Copilot or OpenCode**
+
+```text
+Run this once per main interactive session. Subagents must skip it. Call sesswire_identity first.
+Only if joined and left are both false, call sesswire_join once.
+Report the short code and joined status. If tools are unavailable or the check fails, skip joining and continue the original task.
+```
+
+**Claude Code**
+
+```text
+Run this once per main interactive session. Subagents must skip it. Call mcp__sesswire__identity first.
+Only if joined and left are both false, call mcp__sesswire__join once.
+Report the short code and joined status. If tools are unavailable or the check fails, skip joining and continue the original task.
+```
 
 To find joined sessions later, use `sesswire_directory` in Codex, Copilot or OpenCode, or `mcp__sesswire__sessions` in Claude. If you already know the target, send directly.
 

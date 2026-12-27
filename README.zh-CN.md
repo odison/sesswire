@@ -91,7 +91,7 @@ Set-Location -LiteralPath "$HOME\sesswire"
 <details>
 <summary>也可选择 OpenCode CLI 作为接收方（实验性）</summary>
 
-在仓库根目录执行 `.\install.ps1 -Products opencode`。新开终端运行 `opencode`，在主会话中按下表手动加入。插件位置、共享标签、服务重启和跨机共享名片的限制见[安装指南](docs/getting-started/install.md#opencode)。
+在仓库根目录执行 `.\install.ps1 -Products opencode`。新开终端运行 `opencode`，在主会话中按第 3 步手动加入。插件位置、共享标签、服务重启和跨机共享名片的限制见[安装指南](docs/getting-started/install.md#opencode)。
 
 </details>
 
@@ -113,14 +113,27 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 
 ### 3. 让会话加入 Sesswire
 
-保持两个窗口打开。在控制台核对会话是否已加入并在线，记下接收方短码。开启自动加入后，接入状态栏的 Codex 交互窗口、Claude Code 和 Copilot 可在启动时加入。Qoder 启动后请核对 `joined as` 和短码。
+保持两个窗口打开。在控制台核对会话是否已加入并在线，记下接收方短码。开启自动加入后，接入 Sesswire 状态栏的 Codex CLI 交互窗口、Claude Code 和 Copilot 可在启动时加入。Qoder 启动后请核对 `joined as` 和短码。
 
-OpenCode 新主会话、未接入状态栏的 Codex、`codex exec`、关闭自动加入或曾主动退出的会话，请手动加入。
+在本次 Windows 测试中，**Codex 桌面版**的新会话已连接 MCP，仍需手动加入。OpenCode 新主会话、未接入状态栏的 Codex CLI、`codex exec` 或关闭自动加入的会话也需手动加入。
 
-| 会话 | 提示 |
-| --- | --- |
-| Codex、Copilot 或 OpenCode | 调用 `sesswire_join`，告诉我本会话的短码。 |
-| Claude | 调用 `mcp__sesswire__join`，告诉我本会话的短码。 |
+把对应指令发给交互式主会话。也可以把它写入项目的 `AGENTS.md` 或 `CLAUDE.md`，让读取并执行该指令的 Agent 在首次处理任务时尝试加入。主动退出过的会话需你明确要求重新加入。
+
+**Codex、Copilot 或 OpenCode**
+
+```text
+每个交互式主会话只执行一次，子代理跳过。先调用 sesswire_identity。
+仅当 joined 和 left 都为 false 时，调用一次 sesswire_join。
+报告短码和 joined 状态。工具不可用或查询失败时跳过加入，继续原任务。
+```
+
+**Claude Code**
+
+```text
+每个交互式主会话只执行一次，子代理跳过。先调用 mcp__sesswire__identity。
+仅当 joined 和 left 都为 false 时，调用一次 mcp__sesswire__join。
+报告短码和 joined 状态。工具不可用或查询失败时跳过加入，继续原任务。
+```
 
 以后需要查找已加入的会话时，在 Codex、Copilot 或 OpenCode 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
 

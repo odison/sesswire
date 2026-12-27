@@ -104,7 +104,7 @@ node .\src\cli\index.js messages --limit 20
 
 安装后新开两个产品会话，分别启动 Codex 和一个接收方。已打开的会话继续使用原来加载的版本。如果产品提示信任工作区、加载本地插件或允许工具调用，请先核对路径和工具。
 
-适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。Codex 交互窗口、Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。OpenCode 的新会话需调用 `sesswire_join`。
+适配器会自行读取本机凭据和 `router.json`，无需设置环境变量。接入 Sesswire 状态栏的 Codex CLI 交互窗口、Claude Code、Copilot 和 Qoder 启动命令按安装时的选择自动加入。OpenCode 的新主会话需调用 `sesswire_join`。
 
 ### Codex CLI
 
@@ -120,10 +120,12 @@ codex -a on-request
 
 Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口可在首次输入前自动加入并收信。原有状态栏下方显示 `● SW 青禾 @ABCDE`，未命名时只显示短码。窗口过窄、过低或使用 `--no-alt-screen` 时，这一行可能被隐藏。使用 `--no-daemon` 或无法确认后台服务时，可能要等首次对话后才上线。
 
-**未接管状态栏、关闭自动加入或使用 `codex exec` 时，新会话仍需手动加入。** 如需关闭自动加入，运行 `.\install.ps1 -Products codex -NoAutoJoin codex`。主动退出的会话也需明确重新加入。已有成员可先调用 `sesswire_identity` 查询身份并恢复收信。需要加入时，在 Codex 中输入以下提示。
+在本次 Windows 测试中，**Codex 桌面版**的新会话需要手动加入。Codex 适配器只在读取 Sesswire 状态栏资源时尝试自动加入。仅连接 MCP 或调用 `sesswire_identity` 不会自动加入新会话。
+
+未接入状态栏、关闭自动加入或使用 `codex exec` 时也需手动加入。如需关闭自动加入，运行 `.\install.ps1 -Products codex -NoAutoJoin codex`。已有成员可用 `sesswire_identity` 恢复收信。以下提示会保留主动退出的选择。要重新加入，请明确要求调用 `sesswire_join`。
 
 ```text
-调用 sesswire_join，报告本会话的短码和 joined 状态。
+在主会话中先调用 sesswire_identity。仅当 joined 和 left 都为 false 时，调用一次 sesswire_join。报告短码和 joined 状态。
 ```
 
 确认 `joined` 为 `true`。如需发现其他会话，可调用 `sesswire_directory`；已知短码时可直接发送。
@@ -139,7 +141,7 @@ claude
 在 Claude Code 中输入：
 
 ```text
-先调用 mcp__sesswire__identity 查询当前身份。若 joined 为 false，再调用 mcp__sesswire__join 加入。报告短码和 joined 状态。收到下一条带 SW-TEST 标记的测试消息后，用 mcp__sesswire__reply 回复一次，replyTo 填原消息 ID，body 按消息要求填写。
+在主会话中先调用 mcp__sesswire__identity。仅当 joined 和 left 都为 false 时，调用一次 mcp__sesswire__join。报告短码和 joined 状态。收到下一条带 SW-TEST 标记的测试消息后，用 mcp__sesswire__reply 回复一次，replyTo 填原消息 ID，body 按消息要求填写。
 ```
 
 配套新版 Claude Code 适配器提供九个工具。
