@@ -108,6 +108,9 @@ test('Windows login and stop work after rollback to an argv-sensitive release an
         await assert.rejects(readFile(join(root, 'supervisor.pid')), { code: 'ENOENT' })
         await offline(root, () => freePort(port))
       }
+      await install(['--rollback', '--no-startup'], options)
+      await assert.rejects(readFile(process.env.TEST_SHORTCUT), { code: 'ENOENT' })
+      await healthy(root, port)
     } finally {
       try { shell('-File', join(source, 'scripts/stop.ps1')) } finally {
         for (const key of Object.keys(process.env)) if (!Object.hasOwn(original, key)) delete process.env[key]

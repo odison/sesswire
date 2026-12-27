@@ -3,11 +3,35 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { selectProducts } from '../../src/installer/selection.js'
+import { selectProducts, selectWindowsStartup } from '../../src/installer/selection.js'
 
 const none = { install: {}, remove: [], all: false, experimental: false }
 const existing = { codex: { autoJoin: false }, claude: { autoJoin: true } }
 const noPrompt = () => assert.fail('Unexpected interactive prompt')
+
+test('Windows sign-in defaults to yes and accepts an explicit no even without detected products', async () => {
+  const questions = []
+  const answers = ['', 'invalid', ' N ', 'yes']
+  const ask = question => { questions.push(question); return answers.shift() }
+  assert.equal(await selectWindowsStartup({}, ask), true)
+  assert.match(questions[0], /Windows.*\[Y\/n\]/)
+  assert.equal(await selectWindowsStartup({}, ask), false)
+  assert.match(questions[2], /\[Y\/n\]/)
+  assert.equal(await selectWindowsStartup({}, ask), true)
+  assert.deepEqual(answers, [])
+})
+
+test('Windows startup stays unspecified outside interactive installs unless explicitly requested', async () => {
+  assert.equal(await selectWindowsStartup({}), undefined)
+  for (const values of [{ 'non-interactive': true }, { products: 'claude' }, { 'no-auto-join': 'codex' },
+    { rollback: true }, { uninstall: 'codex' }, { uninstall: 'all' }]) {
+    assert.equal(await selectWindowsStartup(values, noPrompt), undefined)
+  }
+  for (const values of [{}, { products: 'codex' }, { 'non-interactive': true }, { rollback: true }]) {
+    assert.equal(await selectWindowsStartup({ ...values, startup: true }, noPrompt), true)
+    assert.equal(await selectWindowsStartup({ ...values, 'no-startup': true }, noPrompt), false)
+  }
+})
 
 test('non-interactive installs leave products alone unless explicitly selected', async () => {
   assert.deepEqual(await selectProducts({}, { existing }), none)
