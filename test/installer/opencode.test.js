@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { configure, integrations, migrationChanges, recoverProducts, reverseMigration } from '../../src/installer/products.js'
 import { activate, withInstallation } from '../../src/installer/releases.js'
+import { snapshot } from '../../src/installer/database.js'
+import { recoverDatabase } from '../../src/installer/upgrade.js'
 import { selectProducts } from '../../src/installer/selection.js'
 
 const manual = { opencode: { autoJoin: false } }
@@ -71,7 +73,7 @@ test('OpenCode installs both local entries, repeats without writes and removes o
   }
   await apply(manual, [], { prepare: () => assert.fail('redundant write') })
   assert.equal((await integrations(root)).original, record.original)
-  assert.equal(run.mock.callCount(), 1)
+  assert.equal(run.mock.callCount(), 2)
   const remove = uninstall => selectProducts({ uninstall }, { existing: record.data.products })
   await apply({}, [], { selection: await remove('opencode'), run: () => assert.fail('requires removed CLI') })
   await assert.rejects(realpath(plugin), { code: 'ENOENT' })
@@ -143,31 +145,127 @@ test('OpenCode upgrade and rollback refresh only changed entry points through cu
   assert.equal(await readFile(tui, 'utf8'), before)
   assert.equal(run.mock.callCount(), 3)
   await writeFile(server, 'custom')
-  await assert.rejects(change(second), /OpenCode.*conflict/i)
-  assert.equal(await realpath(current), join(root, 'app/versions', first))
+  await assert.rejects(apply(manual), /OpenCode.*conflict/i)
+  await change(second)
+  assert.equal(await realpath(current), join(root, 'app/versions', second))
   assert.equal(await readFile(server, 'utf8'), 'custom')
   await apply({}, ['opencode'])
   await missing(tui)
   assert.equal(await readFile(server, 'utf8'), 'custom')
 })
 
-test('OpenCode rollback to a pre-adapter release removes owned entries and preserves user edits', async t => {
+for (const issue of ['edited file', 'deleted file', 'missing CLI', 'invalid JSON', 'duplicate registration', 'linked directory']) {
+  test('OpenCode ' + issue + ' blocks explicit setup only, not other products, upgrade, rollback or recovery', async t => {
+    const { apply, config, current, change, root, plugin, server, tui, warnings, run } = await fixture(t)
+    await apply(manual)
+    const original = await integrations(root)
+    const settings = join(config, 'opencode.json')
+    const source = join(root, 'app/versions', second, 'src/adapters/opencode/tui.ts')
+    await writeFile(source, (await readFile(source, 'utf8')) + '\n// candidate\n')
+    if (issue === 'edited file') await writeFile(server, 'my plugin')
+    if (issue === 'deleted file') await rm(tui)
+    if (issue === 'missing CLI') run.mock.mockImplementation(() => { throw new Error('Could not run the opencode CLI') })
+    if (issue === 'invalid JSON') await writeFile(settings, '{"secret":"private-value"')
+    if (issue === 'duplicate registration') await writeFile(settings, '{"plugin":["sesswire@latest"]}')
+    if (issue === 'linked directory') {
+      const moved = join(root, 'moved')
+      await rename(plugin, moved)
+      await symlink(moved, plugin, 'junction')
+    }
+    const contents = () => Promise.all([server, tui, settings].map(path => readFile(path).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })))
+    const before = await contents()
+    const unchanged = async version => {
+      assert.equal(basename(await realpath(current)), version)
+      assert.deepEqual(await contents(), before)
+      const { data } = await integrations(root)
+      assert.deepEqual(data.products.opencode, manual.opencode)
+      assert.deepEqual(data.changes.filter(item => item.product === 'opencode'), original.data.changes)
+      const warning = warnings.pop()
+      assert.match(warning, /OpenCode.*-Uninstall opencode.*reinstall/i)
+      assert.doesNotMatch(warning, /private-value/)
+    }
+    await change(second)
+    await unchanged(second)
+    await change(first, { rollback: true })
+    await unchanged(first)
+    const selection = { install: other, remove: [] }
+    const migration = migrationChanges(original, selection)
+    await apply({}, [], { selection })
+    assert.deepEqual((await integrations(root)).data.products.qoder, other.qoder)
+    await unchanged(first)
+
+    // Pre-journal releases use the migration plan to undo a partial install.
+    const marker = join(root, 'app/restore.json')
+    await writeFile(marker, JSON.stringify({ previous: first, release: second, phase: 'migrating',
+      backup: basename(await snapshot(root)), migration }))
+    await withInstallation(root, () => {}, (paths, state, active) =>
+      recoverDatabase(root, paths, state, active, undefined, undefined, async plan =>
+        apply({}, [], { selection: reverseMigration(await integrations(root), plan), rollback: true })))
+    await missing(marker)
+    await missing(join(root, 'bin/sesswire-qoder.mjs'))
+    await unchanged(first)
+    const explicit = await selectProducts({ products: 'opencode' }, { existing: manual })
+    await assert.rejects(apply({}, [], { selection: explicit }), /opencode.*(conflict|CLI)/i)
+    assert.deepEqual(await contents(), before)
+    assert.equal((await integrations(root)).original, original.original)
+  })
+}
+
+test('OpenCode rollback to a pre-adapter release removes only an intact integration', async t => {
   const { apply, change, root, tui, server, warnings } = await fixture(t)
   await change(second)
   await apply({ ...other, ...manual })
   await rm(join(root, 'app/versions', first, 'src/adapters/opencode'), { recursive: true })
-  await assert.rejects(change(first), /OpenCode.*missing/i)
-  assert.match(await readFile(server, 'utf8'), /Plugin.define/)
+  const original = await readFile(tui)
+  const registered = await integrations(root)
   await writeFile(tui, 'user modified')
   await change(first, { rollback: true })
-  await missing(server)
+  assert.match(await readFile(server, 'utf8'), /Plugin.define/)
   assert.equal(await readFile(tui, 'utf8'), 'user modified')
+  assert.equal((await integrations(root)).original, registered.original)
+  assert.match(warnings.join(' '), /-Uninstall opencode/i)
+  await writeFile(tui, original)
+  await change(first, { rollback: true })
+  await missing(server)
+  await missing(tui)
   assert.deepEqual((await integrations(root)).data.products, other)
-  assert.match(warnings.join(' '), /preserved.*opencode/i)
 })
 
+for (const issue of ['edited file', 'deleted file', 'missing CLI', 'linked directory']) {
+  test('interrupted OpenCode refresh preserves both entries and their registration on ' + issue, async t => {
+    const { apply, change, root, server, tui, plugin, env, run } = await fixture(t)
+    await apply(manual)
+    const source = join(root, 'app/versions', second, 'src/adapters/opencode/tui.ts')
+    await writeFile(source, (await readFile(source, 'utf8')) + '\n// candidate\n')
+    let saved
+    await change(second, { selection: { install: other, remove: [] }, prepare: value => { saved = value } })
+    const candidate = await integrations(root)
+    const text = await readFile(tui)
+    if (issue === 'edited file') await writeFile(server, 'mine')
+    if (issue === 'deleted file') await rm(server)
+    if (issue === 'missing CLI') run.mock.mockImplementation(() => { throw new Error('Could not run the opencode CLI') })
+    if (issue === 'linked directory') {
+      const moved = join(root, 'moved')
+      await rename(plugin, moved)
+      await symlink(moved, plugin, 'junction')
+    }
+    const warnings = []
+    await recoverProducts(root, saved, { env, run, warn: message => warnings.push(message) })
+    assert.match(warnings.join(' '), /OpenCode.*-Uninstall opencode.*reinstall/i)
+    await missing(join(root, 'bin/sesswire-qoder.mjs'))
+    const { data } = await integrations(root)
+    assert.deepEqual(data.products, manual)
+    assert.deepEqual(data.changes, candidate.data.changes.filter(item => item.product === 'opencode'))
+    assert.deepEqual(await readFile(tui), text)
+    if (issue === 'deleted file') await missing(server)
+    if (issue === 'edited file') assert.equal(await readFile(server, 'utf8'), 'mine')
+  })
+}
+
 test('OpenCode recovery restores the matching entry records while keeping unrelated changes', async t => {
-  const { apply, root, env, tui, change } = await fixture(t)
+  const { apply, root, env, tui, change, run } = await fixture(t)
   await apply({ ...manual, ...other })
   const original = await readFile(tui, 'utf8')
   const before = await integrations(root)
@@ -178,7 +276,7 @@ test('OpenCode recovery restores the matching entry records while keeping unrela
   const record = await integrations(root)
   record.data.products.qoder.autoJoin = true
   await writeFile(record.path, JSON.stringify(record.data))
-  await recoverProducts(root, saved, { env })
+  await recoverProducts(root, saved, { env, run })
   assert.equal(await readFile(tui, 'utf8'), original)
   const recovered = await integrations(root)
   assert.equal(recovered.data.products.qoder.autoJoin, true)
@@ -243,7 +341,12 @@ test('an OpenCode plugin directory link cannot redirect installation or recovery
   await apply(manual, [], { prepare: value => { saved = value } })
   await rename(plugin, moved)
   await symlink(moved, plugin, 'junction')
-  await assert.rejects(recoverProducts(root, saved, { env }), /OpenCode.*link|OpenCode.*conflict/i)
+  const before = await integrations(root)
+  const warnings = []
+  await recoverProducts(root, saved, { env, warn: message => warnings.push(message) })
+  assert.match(warnings.join(' '), /-Uninstall opencode/i)
+  assert.equal((await integrations(root)).original, before.original)
+  await assert.rejects(apply(manual), /OpenCode.*link|OpenCode.*conflict/i)
   await assert.rejects(apply({}, ['opencode']), /OpenCode.*link|OpenCode.*conflict/i)
   assert.match(await readFile(server, 'utf8'), /Plugin.define/)
 })

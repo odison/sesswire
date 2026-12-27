@@ -34,6 +34,8 @@ test('interactive OpenCode selection explains explicit join and never prompts ab
   const options = { ask, detected: ['opencode'] }
   assert.deepEqual(await selectProducts({}, options), { ...none, install: manual })
   assert.equal(ask.mock.callCount(), 1)
+  assert.deepEqual(await selectProducts({}, { ...options, existing: manual }), { ...none, install: manual })
+  assert.deepEqual(await selectProducts({}, { ...options, existing: manual, ask: () => 'n' }), none)
   assert.match(ask.mock.calls[0].arguments[0], /sesswire_join.*Configure opencode.*y\/N/)
   assert.deepEqual(await selectProducts({}, { ...options, ask: () => '' }), none)
 })
@@ -44,7 +46,7 @@ test('OpenCode command line selections retain manual joining across installs and
   assert.deepEqual(await selectProducts({ products: 'OpenCode, claude' }, { ask: noPrompt }),
     { ...none, install: { ...manual, claude: { autoJoin: true } } })
   assert.match(warning.mock.calls[0].arguments[0], /OpenCode.*sesswire_join/i)
-  assert.deepEqual(await selectProducts({ products: 'opencode', 'no-auto-join': 'opencode' }, { existing: manual }), none)
+  assert.deepEqual(await selectProducts({ products: 'opencode', 'no-auto-join': 'opencode' }, { existing: manual }), { ...none, install: manual })
   assert.match(warning.mock.calls[1].arguments[0], /OpenCode.*sesswire_join/i)
   assert.deepEqual(await selectProducts({ products: 'opencode' }, { existing: { opencode: { autoJoin: true } } }),
     { ...none, install: manual })

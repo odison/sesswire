@@ -30,7 +30,7 @@
 | `integrations.json`、`backups\` | 产品选择、自动加入开关、配置改动记录及备份 |
 | `router.sqlite`、`node.id`、`*.token` | 数据库、节点身份及本机凭据，沿用原位置 |
 
-脚本会备份要修改的配置。Codex、Claude Code 和 Copilot 会在隔离目录验证候选配置，OpenCode 会在隔离目录用 `opencode plugin list --standalone` 检查能否发现插件。若发现不属于本次安装的同名项，会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
+脚本会备份要修改的配置。Codex、Claude Code 和 Copilot 会在隔离目录验证候选配置，OpenCode 会在隔离目录用 `opencode plugin list --standalone` 检查能否发现插件。明确选择的产品若有不属于本次安装的同名项，安装器会停止并提示冲突。先核对已有配置来源，再决定是否手动移除旧项。请妥善保管备份，原配置可能包含其他服务的凭据。
 
 ## 2. 确认路由器在线
 
@@ -164,7 +164,11 @@ node .\tools\probes\native\copilot-idle.mjs
 
 在仓库根目录运行 `.\install.ps1 -Products opencode`。安装器在 OpenCode 配置目录的 `plugins\sesswire` 下添加 `server.ts` 和 `tui.ts`，两个入口都指向 `app\current`。已有的 `opencode.json`、`opencode.jsonc` 和其他插件保持原样。遇到同名冲突时，先核对现有插件的来源，安装器不会接管它。
 
-配置目录依次取 `OPENCODE_CONFIG_DIR`、`%XDG_CONFIG_HOME%\opencode` 或默认的 `%USERPROFILE%\.config\opencode`。自定义目录请用绝对路径，安装、运行和卸载时使用同一目录。项目内的 `.opencode` 也可能加载插件，请避免在项目中重复注册 Sesswire。回退到尚无 OpenCode 适配器的旧版本时，安装器会移除未被改动的插件入口。重新升级后需再次指定 `-Products opencode`。
+配置目录依次取 `OPENCODE_CONFIG_DIR`、`%XDG_CONFIG_HOME%\opencode` 或默认的 `%USERPROFILE%\.config\opencode`。自定义目录请用绝对路径，安装、运行和卸载时使用同一目录。项目内的 `.opencode` 也可能加载插件，请避免在项目中重复注册 Sesswire。回退到尚无 OpenCode 适配器的旧版本时，安装器会移除通过检查的整套插件入口。重新升级后需再次指定 `-Products opencode`。
+
+明确选择 OpenCode（包括重复安装）时，如果入口文件被改动或删除、插件目录变成链接、配置无法解析、存在同名注册或 CLI 验证失败，安装器会中止。只安装其他产品、升级、回退或中断恢复时，自动刷新遇到这些问题会发出警告，保留 OpenCode 的现有文件和登记，继续处理其他操作。此时 OpenCode 可能暂时无法使用。
+
+如需恢复接入，先备份自行修改的插件并核对配置目录，确保插件目录没有指向其他位置的链接。运行 `.\install.ps1 -Uninstall opencode`，然后检查保留下来的自定义文件、处理同名冲突并确认 `opencode` 命令可用，再运行 `.\install.ps1 -Products opencode`。
 
 运行 `opencode` 打开本机交互窗口。在新建的主会话中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”确认 `joined` 为 `true` 后保持窗口打开，继续第 4 步。子会话和一次性 `opencode run` 无法独立加入。关闭窗口会保留加入状态，主动退出请调用 `sesswire_leave`。
 

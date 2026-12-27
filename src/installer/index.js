@@ -109,6 +109,6 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
   }, (paths, state, current) => recoverDatabase(root, paths, state, current, service, values['confirm-message-loss'], async plan => {
     if (!plan) return
     const record = await integrations(root)
-    await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record })
+    await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record, rollback: true })
   }))
 }

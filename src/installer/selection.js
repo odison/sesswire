@@ -41,7 +41,7 @@ async function confirm(ask, question, defaultYes = false) {
   }
 }
 
-// Only return changes. Skipping a product here never uninstalls it.
+// Keep explicit OpenCode selections even on repeat installs so conflicts remain fatal.
 export async function selectProducts(values, { ask, detected, existing = {} } = {}) {
   const result = { install: {}, remove: [], all: false, experimental: false }
   const explicit = values.products !== undefined || values['no-auto-join'] !== undefined
@@ -77,7 +77,7 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
     if (name === 'copilot' && !prior) {
       result.experimental = accept || (interactive && await confirm(ask, 'Enable Copilot experimental features if needed?'))
     }
-    if (autoJoin !== prior?.autoJoin) result.install[name] = { autoJoin }
+    if (manualOnly || autoJoin !== prior?.autoJoin) result.install[name] = { autoJoin }
   }
   return result
 }

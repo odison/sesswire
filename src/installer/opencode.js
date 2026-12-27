@@ -77,9 +77,9 @@ export async function hasOpenCodeAdapter(current) {
 
 // The host supplies @opencode/plugin and solid-js in this directory. The
 // implementation must continue to resolve through the stable current link.
-export async function openCodeEntries({ directory, current, files, changes, env }) {
+export async function openCodeEntries({ directory, current, files, changes, env, run }) {
   await checkRegistrations(directory, env, changes.length > 0)
-  const adapter = join(current, 'src', 'adapters', 'opencode')
+  const adapter = current && join(current, 'src', 'adapters', 'opencode')
   for (const file of Object.values(files)) {
     const prior = changes.find(item => item.file === file.name)
     if (prior && prior.path !== file.path) conflict('use the original OpenCode configuration directory')
@@ -87,12 +87,15 @@ export async function openCodeEntries({ directory, current, files, changes, env 
       conflict('the installed ' + file.name + ' was changed or removed')
     }
     if (!prior && file.original !== undefined) conflict('existing ' + file.name)
+    // A rollback can verify existing entries without a replacement adapter.
+    if (!adapter) continue
     const source = await readOptional(join(adapter, file.name))
     if (!source) throw new Error('OpenCode adapter is missing ' + file.name + ' in the selected release.')
     file.text = source.replace(/(\bfrom\s+)["'](\.\.?\/[^"']+)["']/g,
       (_, from, path) => from + JSON.stringify(pathToFileURL(join(adapter, path)).href))
     file.edits.push({ after: file.text })
   }
+  await validateOpenCode(files, run)
 }
 
 export async function validateOpenCode(files, run) {

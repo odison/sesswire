@@ -5,9 +5,11 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { addCodex, removeCodex, validateCodex } from './codex.js'
 import { atomicWrite, readOptional } from './files.js'
 import { addKey, removeKey, readJson } from './json.js'
-import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin, validateOpenCode } from './opencode.js'
+import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin } from './opencode.js'
 import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
 
+const skippedOpenCode = 'Skipped OpenCode refresh. Existing files and registration were preserved. ' +
+  'Check the plugin directory, settings and CLI, then run -Uninstall opencode and reinstall with -Products opencode.'
 const launcher = 'sesswire-qoder.mjs'
 const qoderCommand = "import '../app/current/tools/sessions/qoder-sdk.js'\n"
 const names = {
@@ -121,9 +123,7 @@ function undoFile(product, file, change, warn) {
 async function validate({ product, files, run, current, removing }) {
   if (product === 'codex') {
     await isolated(home => validateCodex({ text: files['config.toml'].text ?? '', home, run }))
-  } else if (product === 'opencode') {
-    if (!removing) await validateOpenCode(files, run)
-  } else if (product !== 'qoder') {
+  } else if (product !== 'qoder' && product !== 'opencode') {
     await validatePlugin({ product, files, run, current, removing })
   }
 }
@@ -213,7 +213,6 @@ async function readProductBackup(root, plan, env, record) {
     const path = index === files.length - 1 ? record.path
       : Object.hasOwn(products, product) && names[product]?.includes(name) && join(homes[product], name)
     if (file.path !== path) throw new Error('Product profile changed. Retry with the original configuration directories.')
-    if (product === 'opencode') await checkPluginPath(homes.opencode)
     file.original = await readFile(join(dir, String(index) + '.bak'))
     if (digest(file.original) !== file.before) throw new Error('Damaged product backup')
   }
@@ -221,14 +220,14 @@ async function readProductBackup(root, plan, env, record) {
   return { registry, products, attempted: files.slice(0, last + 1), registryAttempted: last === files.length }
 }
 
-function restoreRegistrations(registry, products, before, record, warn) {
+function restoreRegistrations(registry, products, before, record, warn, keep) {
   const actual = digest(record.original)
-  const keep = new Set()
   let restored = registry.original
-  if (actual !== registry.before && actual !== registry.after) {
+  if (keep.size || (actual !== registry.before && actual !== registry.after)) {
     // Merge only registrations that still match what this transaction wrote.
     const data = structuredClone(record.data)
     for (const [product, expected] of Object.entries(products)) {
+      if (keep.has(product)) continue
       const registered = registration(data, product)
       if (registered === registration(before, product)) continue
       if (registered !== expected) {
@@ -252,18 +251,44 @@ function restoreRegistrations(registry, products, before, record, warn) {
     }
     restored = JSON.stringify(data) === JSON.stringify(record.data) ? record.original : JSON.stringify(data, null, 2) + '\n'
   }
-  return { restored, keep }
+  return restored
+}
+
+// A partially written refresh may contain either revision of each entry. Check
+// both as a pair before reverting either one or its registration.
+async function checkOpenCodeRecovery(directory, before, attempted, env, run) {
+  await checkPluginPath(directory)
+  const written = attempted.filter(file => file.product === 'opencode')
+  if (!before.products.opencode || !written.some(file => !file.removed)) return
+  const files = await loadFiles('opencode', directory)
+  for (const entry of written) {
+    const file = files[entry.name]
+    if (digest(file.original) === entry.after) {
+      file.original = entry.original
+      file.text = entry.original
+    }
+  }
+  const changes = before.changes.filter(item => item.product === 'opencode')
+  await openCodeEntries({ directory, files, changes, env, run })
 }
 
 // The integration record is always written last. An interrupted install may
 // have changed any prefix of the files, with no new registration visible yet.
-export async function recoverProducts(root, plan, { env = process.env, warn = console.warn } = {}) {
+export async function recoverProducts(root, plan, { env = process.env, warn = console.warn, run = runProduct } = {}) {
   const record = await integrations(root)
   const backup = await readProductBackup(root, plan, env, record)
   if (!backup) return
   const { registry, products, attempted, registryAttempted } = backup
   const before = registry.original === undefined ? { products: {}, changes: [] } : JSON.parse(registry.original)
-  const { restored, keep } = restoreRegistrations(registry, products, before, record, warn)
+  const keep = new Set()
+  if (products.opencode) {
+    try { await checkOpenCodeRecovery(openCodeDirectory(env), before, attempted, env, run) }
+    catch {
+      keep.add('opencode')
+      warn(skippedOpenCode)
+    }
+  }
+  const restored = restoreRegistrations(registry, products, before, record, warn, keep)
   for (const file of attempted) {
     if (keep.has(file.product)) continue
     const current = await readFile(file.path)
@@ -297,14 +322,31 @@ export async function configure({ root, current, selection, record, prepare, rol
   // Rebuild owned entry points when a release changes, even with no new selections.
   if (data.products.opencode && (rollback || (!remove.length && !selection.all))) products.add('opencode')
   for (const product of products) {
-    const legacy = product === 'opencode' && rollback && !remove.includes(product) && !await hasOpenCodeAdapter(current)
-    if (legacy) warn('This release predates OpenCode support. Removing unchanged Sesswire plugin entries.')
-    const removing = remove.includes(product) || legacy
+    let removing = remove.includes(product)
     if (removing && !data.products[product]) continue
     if (!removing && data.products[product] && product !== 'opencode') { data.products[product].autoJoin = install[product].autoJoin; continue }
     const directory = homes[product]
-    const files = await loadFiles(product, directory)
     const changes = data.changes.filter(item => item.product === product)
+    let files
+    if (product === 'opencode') {
+      const automatic = rollback || (!removing && !install.opencode)
+      // Stage and validate both entries before touching the shared install plan.
+      try {
+        const legacy = rollback && !removing && !await hasOpenCodeAdapter(current)
+        files = await loadFiles(product, directory)
+        if (!removing || automatic) {
+          await openCodeEntries({ directory, current: removing || legacy ? undefined : current, files, changes, env, run })
+        }
+        if (legacy) {
+          warn('This release predates OpenCode support. Removing unchanged Sesswire plugin entries.')
+          removing = true
+        }
+      } catch (error) {
+        if (!automatic) throw error
+        warn(skippedOpenCode)
+        continue
+      }
+    } else files = await loadFiles(product, directory)
     if (removing) {
       for (const change of changes) {
         undoFile(product, files[change.file], change, warn)
@@ -322,9 +364,7 @@ export async function configure({ root, current, selection, record, prepare, rol
         if (file.original !== undefined) throw new Error('Qoder launcher conflict')
         file.text = qoderCommand
         file.edits.push({ key: launcher, before: null, after: qoderCommand })
-      } else if (product === 'opencode') {
-        await openCodeEntries({ directory, current, files, changes, env })
-      } else await addPlugin({ product, files, directory, current, run, experimental })
+      } else if (product !== 'opencode') await addPlugin({ product, files, directory, current, run, experimental })
       data.products[product] = product === 'opencode' ? { autoJoin: false } : install[product]
       const installationId = selection.installationId ?? randomUUID()
       for (const [name, file] of Object.entries(files)) {
