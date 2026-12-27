@@ -30,16 +30,18 @@
 
 ### Codex
 
-现有 MCP 服务同时作为 `tui.status_line_provider`。provider 会取代原状态栏，因此由它按 `config.statusline_items` 的顺序重绘原有条目，再用 `col` 在下方增加 Sesswire 行。
+现有 MCP 服务同时作为 `tui.status_line_provider`。在 `config.toml` 设置 `features.tui_extensions_statusline = true` 和 `tui.status_line_provider = { server = "sesswire", tool = "sesswire_statusline" }`。provider 会取代原状态栏，因此由它按 `config.statusline_items` 的顺序重绘原有条目，再用 `col` 在下方增加 Sesswire 行。
 
 - 默认条目 `model-with-reasoning`、`current-dir`、`thread-name` 都可由状态快照还原。
 - 分支、改动量、PR 号、项目名和主机名不在快照中，需在本机异步计算并缓存，不能占用每次读取的 1 秒时限。
 - `task-progress` 无法从快照取得。用户启用了该条目、出现未知条目，或某个条目无法等价还原时，不自动接管，提示缺少的条目并改用启动提示。
 - 用户已配置其他 provider 时不替换。
-- 读取必须始终快速返回有效内容，因为报错或超时会让 Codex 停止刷新。
-- 设置写入 `config.toml`，不用 `-c` 传入。
+- 每次读取只使用本次快照和该线程缓存，立即返回有效内容。路由请求、父进程检查、Git 和网络查询在后台执行。任何异常都不能中断刷新，切换线程时不显示旧线程的昵称或短码。
+- 按[自动加入规则](2026-12-26-install-and-auto-join-design.md#各产品)判断投递条件。等待首轮活动时显示“发送第一条消息后上线”，等待旧绑定释放时显示“连接中”。
+- Windows Codex 0.177.4 在模拟模型忙碌、打开 `/model` 弹窗、控制台实际最小化时，读取最大间隔分别为 1018、1017、1019 毫秒。据此将无读取时的释放期限从 30 秒缩短到 10 秒。macOS 尚未实机验证刷新间隔和首轮前绑定。
+- 设置写入 `config.toml`，不用 `-c` 传入。自定义 `CODEX_HOME` 需传给 MCP，确保队列与窗口使用相同目录。
 
-不接管时，可能要等用户发出第一条消息后才能取得会话 ID 并上线。启动提示要说明这一点。
+不接管时，启动提示应告知用户可调用身份查询工具恢复已有成员，或明确调用加入工具。
 
 ### Claude Code
 

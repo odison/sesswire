@@ -1,7 +1,17 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { isMain } from '../runtime/is-main.js'
-import { createSessionClient, sessionTools } from './session-client.js'
+import { sessionTools } from './session-client.js'
+import { createCodexBindings } from './codex-bindings.js'
+import { watchQueueRejection } from './codex-queue.js'
+import { checkCodexStatusline, createCodexStatusline } from './codex-statusline.js'
+
+const statusResource = { uri: 'ui://sesswire/codex-statusline', name: 'Sesswire status', mimeType: 'application/json' }
+const statusTool = {
+  name: 'sesswire_statusline', description: 'Codex status line provider.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  _meta: { 'openai/ui': { entrypoints: [{ type: 'statusline', resourceUri: statusResource.uri }] } }
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -36,7 +46,8 @@ export function windowsCommandLineLength(argv) {
 
 export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, platform = process.platform, ...options } = {}) {
   const command = env.CODEX_COMMAND || (platform === 'win32' ? 'codex.exe' : 'codex')
-  const client = createSessionClient({ ...options, env, product: 'codex', enqueue })
+  const bindings = createCodexBindings({ ...options, env, enqueue })
+  const render = createCodexStatusline()
 
   function enqueue(nativeId, text, signal) {
     return new Promise(resolve => {
@@ -48,19 +59,33 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
           return resolve({ outcome: 'failed', evidence: 'codex-queue-windows-command-line-too-long' })
         }
         child = spawnProcess(command, args, {
-          windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'ignore']
+          windowsHide: true, shell: false, stdio: ['ignore', 'ignore', 'pipe']
         })
       } catch {
         return resolve({ outcome: 'failed', evidence: 'queue-process-not-started' })
       }
+      const rejected = watchQueueRejection(child, nativeId)
+      const pauseIfIdle = bindings.onRejection(nativeId)
       child.once('spawn', () => { started = true })
-      child.once('error', () => resolve(started
-        ? { outcome: 'unknown', evidence: 'queue-process-error-after-start' }
-        : { outcome: 'failed', evidence: 'queue-process-not-started' }))
-      child.once('close', code => resolve(code === 0
-        ? { outcome: 'accepted', evidence: 'codex-queue-exit-zero' }
-        : { outcome: 'unknown', evidence: 'codex-queue-result-unknown' }))
-      signal.addEventListener('abort', () => child.unref?.(), { once: true })
+      child.once('error', () => {
+        child.removeListener('close', finish)
+        resolve(started
+          ? { outcome: 'unknown', evidence: 'queue-process-error-after-start' }
+          : { outcome: 'failed', evidence: 'queue-process-not-started' })
+      })
+      function finish(code) {
+        if (code === 0) return resolve({ outcome: 'accepted', evidence: 'codex-queue-exit-zero' })
+        if (!signal.aborted && Number.isInteger(code) && rejected()) {
+          pauseIfIdle()
+          return resolve({ outcome: 'failed', evidence: 'codex-thread-not-ready' })
+        }
+        resolve({ outcome: 'unknown', evidence: 'codex-queue-result-unknown' })
+      }
+      child.once('close', finish)
+      signal.addEventListener('abort', () => {
+        child.stderr?.unref?.()
+        child.unref?.()
+      }, { once: true })
     })
   }
 
@@ -70,20 +95,37 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
     }
     if (request.method === 'initialize') return {
       jsonrpc: '2.0', id: request.id,
-      result: { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'sesswire-codex', version: '0.1.0' } }
+      result: { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'sesswire-codex', version: '0.1.0' } }
     }
     if (request.method === 'ping') return { jsonrpc: '2.0', id: request.id, result: {} }
-    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: sessionTools } }
+    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [...sessionTools, statusTool] } }
+    if (request.method === 'resources/list') return { jsonrpc: '2.0', id: request.id, result: { resources: [statusResource] } }
+    if (request.method === 'resources/templates/list') return { jsonrpc: '2.0', id: request.id, result: { resourceTemplates: [] } }
+    if (request.method === 'resources/read') {
+      if (request.params?.uri !== statusResource.uri) return { jsonrpc: '2.0', id: request.id, error: { code: -32002, message: 'Resource not found' } }
+      const state = request.params._meta?.['com.openai/codex-statusline-state']
+      const thread = state?.thread
+      let current = { disconnected: true }
+      if (typeof thread?.id === 'string' && UUID.test(thread.id)) {
+        const { supported } = checkCodexStatusline({ status_line: state.config?.statusline_items })
+        try { current = bindings.read(thread, supported) } catch { /* Preserve the native line. */ }
+      }
+      const text = JSON.stringify(render(state, current))
+      const { uri, mimeType } = statusResource
+      return { jsonrpc: '2.0', id: request.id, result: { contents: [{ uri, mimeType, text }] } }
+    }
     if (request.method !== 'tools/call') return { jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Method not found' } }
     try {
-      const result = await client.callTool(nativeThreadId(request), request.params?.name, request.params?.arguments)
+      const id = nativeThreadId(request)
+      const isChild = [request._meta, request.params?._meta].some(meta => meta?.['x-codex-turn-metadata']?.thread_source === 'subagent')
+      const result = await bindings.call(id, isChild, request.params?.name, request.params?.arguments)
       return { jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }
     } catch (error) {
       return { jsonrpc: '2.0', id: request.id, result: { isError: true, content: [{ type: 'text', text: error?.message || 'Sesswire request failed' }] } }
     }
   }
 
-  return { handle, close: client.close }
+  return { handle, close: bindings.close }
 }
 
 if (isMain(import.meta)) {
