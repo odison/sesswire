@@ -90,3 +90,35 @@ test('a running Mac service blocks release changes with actionable stop instruct
     assert.deepEqual(calls, [])
   } finally { lock.close() }
 })
+
+test('Mac login choices take effect only after a successful install, reinstall, upgrade or rollback', async t => {
+  const { root, options, calls } = await profile(t)
+  let id = '1.0.0-0123456789ab'
+  options.buildVersion = async paths => {
+    const dir = join(paths.versions, id)
+    await mkdir(dir, { recursive: true })
+    await cp(join(import.meta.dirname, '../../src/core'), join(dir, 'src/core'), { recursive: true })
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}')
+    await writeFile(join(dir, '.installed'), id)
+    return id
+  }
+  options.manageMac = async (dir, action) => {
+    assert.equal(dir, root)
+    await assert.rejects(readFile(join(dir, 'app/restore.json')), { code: 'ENOENT' })
+    assert.equal(JSON.parse(await readFile(join(dir, 'app/release.json'))).current, id)
+    assert.equal(await readFile(join(dir, 'app/current/.installed'), 'utf8'), id)
+    assert.ok(await readFile(join(dir, 'bin/mac-supervisor.mjs')))
+    calls.push(action)
+    return action === 'enable'
+  }
+  const args = ['--non-interactive', '--port', '59871']
+  await install([...args, '--startup'], options)
+  await install(args, options)
+  await install([...args, '--no-startup'], options)
+  id = '2.0.0-0123456789ab'
+  await assert.rejects(install([...args, '--startup'], options), /confirm-upgrade/)
+  await install([...args, '--confirm-upgrade', '--startup'], options)
+  id = '1.0.0-0123456789ab'
+  await install(['--rollback'], options)
+  assert.deepEqual(calls, ['enable', 'refresh', 'disable', 'enable', 'refresh'])
+})

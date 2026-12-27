@@ -47,7 +47,7 @@ async function targetSettings(root, values, state, readUser) {
 }
 
 export async function install(args, { readUser = readUserEnvironment, startupDirectory,
-  platform = process.platform, manageMac = macService } = {}) {
+  platform = process.platform, manageMac = macService, buildVersion = prepareVersion } = {}) {
   const windows = platform === 'win32', mac = platform === 'darwin'
   const { values } = parseArgs({ args, options: {
     port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' }, 'no-startup': { type: 'boolean' },
@@ -106,7 +106,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
       return
     }
     const previous = await previousRelease(root, paths, state, values, source)
-    const id = values.rollback ? state.previous : await prepareVersion(paths, source, { allowDirty: values['allow-dirty'] })
+    const id = values.rollback ? state.previous : await buildVersion(paths, source, { allowDirty: values['allow-dirty'] })
     if (!id) throw new Error('No previous release available')
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
     const beforeRollback = async prepare => {
