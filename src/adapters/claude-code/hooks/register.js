@@ -298,11 +298,16 @@ function live(state, nativeId, generation = state.generation) {
 
 // Only a fresh host ID read at the entrance to a poll or tool can confirm a
 // switch. During clear/resume Claude can still return the outgoing ID.
-function confirmSession(state, nativeId, generation) {
+function confirmSession(state, nativeId, generation, resumePermit) {
   if (state.closed || generation !== state.generation || !validUuid(nativeId)) return false
   if (state.switchingFrom) {
-    if (nativeId === state.switchingFrom) return false
+    if (nativeId === state.switchingFrom) {
+      if (!resumePermit || state.resumePermit !== resumePermit || resumePermit.generation !== generation ||
+          resumePermit.nativeId !== nativeId) return false
+    }
+    state.resumePermit = undefined
     state.switchingFrom = undefined
+    state.switchReason = undefined
     state.activeNativeId = nativeId
     state.ending.delete(nativeId)
     state.invalid.delete(nativeId)
@@ -338,8 +343,9 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
     try {
       if (state.configInvalid) return { deny: 'router-config-invalid' }
       if (!state.base || (!state.token && !state.tokenPath) || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
+      const resumePermit = state.resumePermit
       nativeId = await $call.session.id()
-      if (!confirmSession(state, nativeId, generation)) throw new Error('native-session-ending')
+      if (!confirmSession(state, nativeId, generation, resumePermit)) throw new Error('native-session-ending')
       const retry = state.retries.get(nativeId)
       if (retry && await $call.clock.now() < retry.until) return { deny: retry.conflict ? 'active-runtime-binding' : 'router-unavailable' }
       let observed
@@ -469,8 +475,9 @@ async function tick($, state, generation) {
       if (handoff.result) { try { await report($, state, handoff) } catch {} }
     }
     if (state.closed || generation !== state.generation) return
+    const resumePermit = state.resumePermit
     const nativeId = await $.session.id()
-    if (!confirmSession(state, nativeId, generation)) return
+    if (!confirmSession(state, nativeId, generation, resumePermit)) return
     const key = handoffKey(state.runtimeId, nativeId)
     let handoff = state.handoffs.get(key)
     if (handoff?.phase === 'submitting' || handoff?.result) return
@@ -642,9 +649,19 @@ export function register(on) {
   const state = { status: createStatusLine(), base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
     timer: undefined, heartbeatTimer: undefined, pollFlight: undefined, heartbeatFlight: undefined,
     closed: false, activeNativeId: undefined, switchingFrom: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
-    generation: 0, bindings: new Map(), handoffs: new Map(), retries: new Map() }
+    generation: 0, switchReason: undefined, resumePermit: undefined, bindings: new Map(), handoffs: new Map(), retries: new Map() }
 
   on('ui.render', { component: 'StatusLine' }, ($, event, next) => next(state.status.render(event)))
+
+  on('classic.SessionStart', ($, event, next) => {
+    // A self-resume has no intermediate ID. Only a new host read started
+    // after this event may confirm it, and only for this transition.
+    if (!state.closed && state.switchReason === 'resume' && state.switchingFrom && event?.source === 'resume' &&
+        event.session_id === state.switchingFrom && event.agent_id == null && event.agent_type == null) {
+      state.resumePermit = { generation: state.generation, nativeId: state.switchingFrom }
+    }
+    return next(event)
+  })
 
   on('session.end', async ($, event, next) => {
     const nativeId = event?.sessionId
@@ -659,12 +676,16 @@ export function register(on) {
     state.ending.add(nativeId)
     state.bindings.delete(nativeId)
     state.retries.delete(nativeId)
-    if (endsActive && !state.closed && (!alreadyEnding || !switching)) {
+    // A second switch can supersede the first before any ID read finishes.
+    // Even for the same outgoing ID it invalidates the previous generation.
+    if (endsActive && !state.closed) {
+      state.resumePermit = undefined
       state.generation++
       state.pollFlight = state.heartbeatFlight = undefined
       state.closed = !switching
       state.activeNativeId = nativeId
       state.switchingFrom = switching ? nativeId : undefined
+      state.switchReason = switching ? event.reason : undefined
       // The router reuses an online lease for the same runtime. A delayed
       // observe or offline from this visit must not own the next visit's lease.
       if (switching) state.runtimeId = 'claude-' + newId()
@@ -697,6 +718,9 @@ export function register(on) {
   on('session.start', async ($, event, next) => {
     try {
       state.closed = false
+      state.resumePermit = undefined
+      state.switchingFrom = undefined
+      state.switchReason = undefined
       updateStatus($, state, 'reset', event?.isInteractive === true && event.agentId == null)
       await configure($, state, event)
       state.runtimeId = 'claude-' + newId()

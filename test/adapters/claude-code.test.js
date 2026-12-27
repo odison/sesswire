@@ -204,6 +204,7 @@ function host() {
   host.call = async (name, args = {}) => hooks.get('mcp__sesswire__' + name)($, args)
   host.start = async (event = {}) => hooks.get('session.start')($, event, async value => value)
   host.end = async (sessionId = ids.a, reason = 'exit') => hooks.get('session.end')($, { sessionId, reason }, async value => value)
+  host.classicStart = async (event = {}) => hooks.get('classic.SessionStart')($, event, async value => value)
   function ok(value) {
     const omitLeft = host.legacy ? (key, field) => key === 'left' ? undefined : field : undefined
     return { ok: true, status: 200, text: JSON.stringify(value, omitLeft) }
@@ -445,6 +446,201 @@ test('Claude /resume preserves leave and can be confirmed by a new native tool c
   assert.equal(fake.line(), '– SW ' + target + ' 已退出')
   assert.equal(fake.calls.filter(x => x.path.endsWith('/join')).length, 2)
   assert.equal(fake.pollCount(), count)
+})
+
+test('Claude restores a same-ID /resume only after its matching host resume event', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  const original = { ...fake.sessions.get(ids.a) }
+  const joins = fake.calls.filter(call => call.path.endsWith('/join')).length
+  await fake.end(ids.a, 'resume')
+  assert.equal(fake.line(), '◌ SW 连接中')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+
+  await fake.classicStart({ source: 'clear', session_id: ids.a })
+  await fake.classicStart({ source: 'resume', session_id: ids.b })
+  await fake.classicStart({ source: 'resume', session_id: ids.a, agent_id: 'subagent-1' })
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '◌ SW 连接中', 'unmatched and subagent events do not restore the same ID')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+
+  const event = { source: 'resume', session_id: ids.a }
+  assert.equal(await fake.classicStart(event), event)
+  fake.tick()
+  await settle()
+  const resumed = fake.sessions.get(ids.a)
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(resumed.address, original.address)
+  assert.notEqual(resumed.bindingId, original.bindingId)
+  assert.equal(resumed.joined, original.joined)
+  assert.equal(fake.calls.filter(call => call.path.endsWith('/join')).length, joins)
+
+  queueForA(fake)
+  fake.tick()
+  await settle()
+  assert.equal(fake.results.length, 1)
+  assert.equal(fake.results[0].outcome, 'accepted')
+  assert.equal(fake.calls.filter(call => call.path === 'prompt.submit').length, 1)
+})
+
+test('Claude ignores a resume event before the matching end and preserves a leave on self-resume', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.call('leave')
+  const event = { source: 'resume', session_id: ids.a }
+  await fake.classicStart(event)
+  await fake.end(ids.a, 'resume')
+  const count = fake.pollCount()
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '◌ SW 连接中')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+
+  await fake.classicStart(event)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '– SW ' + target + ' 已退出')
+  assert.equal(fake.sessions.get(ids.a).left, true)
+  assert.equal(fake.calls.filter(call => call.path.endsWith('/join')).length, 1)
+  assert.equal(fake.pollCount(), count)
+})
+
+for (const [first, last] of [['resume', 'clear'], ['clear', 'resume']]) {
+  test('Claude uses the latest switch reason for /' + first + ' followed by /' + last, async () => {
+    const fake = installed()
+    await fake.start(interactive)
+    await settle()
+    await fake.end(ids.a, first)
+    await fake.end(ids.a, last)
+    await fake.classicStart({ source: 'resume', session_id: ids.a })
+    fake.tick()
+    await settle()
+    assert.equal(fake.sessions.get(ids.a).online, last === 'resume')
+    assert.equal(fake.line(), last === 'resume' ? '● SW ' + target : '◌ SW 连接中')
+  })
+}
+
+test('Claude discards a stale different-ID read and ignores late ends for an inactive session', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'clear')
+  const getId = fake.$.session.id
+  let release
+  fake.$.session.id = () => new Promise(resolve => { release = () => resolve(ids.b) })
+  fake.tick()
+  await settle()
+  fake.$.session.id = getId
+  await fake.end(ids.a, 'resume')
+  release()
+  await settle()
+  assert.equal(fake.sessions.has(ids.b), false)
+  assert.equal(fake.line(), '◌ SW 连接中')
+
+  fake.setId(ids.b)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + other)
+  await fake.end(ids.b, 'resume')
+  await fake.classicStart({ source: 'resume', session_id: ids.b })
+  await fake.end(ids.a, 'clear')
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + other)
+  assert.equal(fake.sessions.get(ids.a).online, false)
+})
+
+test('Claude same-ID /resume cannot be confirmed by an ID read that started before the resume event', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'resume')
+
+  const getId = fake.$.session.id
+  let release
+  fake.$.session.id = () => new Promise(resolve => { release = () => resolve(ids.a) })
+  fake.tick()
+  await settle()
+  assert.equal(typeof release, 'function')
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+  release()
+  await settle()
+  assert.equal(fake.line(), '◌ SW 连接中')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+
+  fake.$.session.id = getId
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.sessions.get(ids.a).online, true)
+})
+
+test('Claude repeated same-ID /resume end revokes an earlier resume event permit', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'resume')
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+
+  const getId = fake.$.session.id
+  let release
+  fake.$.session.id = () => new Promise(resolve => { release = () => resolve(ids.a) })
+  fake.tick()
+  await settle()
+  assert.equal(typeof release, 'function')
+
+  await fake.end(ids.a, 'resume')
+  release()
+  await settle()
+  assert.equal(fake.line(), '◌ SW 连接中')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+  fake.$.session.id = getId
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.sessions.get(ids.a).online, true)
+})
+
+test('Claude same-ID /resume event can be confirmed by a fresh tool call', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'resume')
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+  const response = await fake.call('identity')
+  assert.equal(JSON.parse(response.result).online, true)
+  assert.equal(fake.line(), '● SW ' + target)
+})
+
+test('Claude /clear never grants same-ID resume permission', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'clear')
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '◌ SW 连接中')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+})
+
+test('Claude exit after a resume event closes the session without reviving its binding', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'resume')
+  await fake.classicStart({ source: 'resume', session_id: ids.a })
+  await fake.end(ids.a, 'prompt_input_exit')
+  fake.tick()
+  await settle()
+  assert.equal(fake.line('original'), 'original')
+  assert.equal(fake.sessions.get(ids.a).online, false)
+  assert.equal(fake.calls.filter(call => call.path.endsWith('/observe')).length, 1)
 })
 
 test('Claude /resume cannot share a binding with a delayed first observation of A', async () => {
