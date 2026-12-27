@@ -2,7 +2,7 @@
 
 从 **A 的 Windows Codex CLI** 发出 PING，让 **B 的 Mac Claude Code** 关联原消息回复 PONG，最后在 A 的原会话里核对结果。B 也可以使用 Windows。只想验证两台路由器能否互连，完成第 2 步即可，无需启动 Agent。
 
-**验证范围**　已在一台 Windows 电脑上用两个隔离节点验证直连收发。Mac 安装、自启和两台实体机之间的往返仍待实测。目前两端需要能够直连，多跳中继尚未实现。
+**验证范围**　Mac 安装、自启、Claude Code 接入，以及 Windows 与 Mac 两台实体机之间的直连收发已实测通过。两端仍需要能够直连，多跳中继尚未实现。
 
 [安装与登录自启](#install) · [配对](#pair) · [共享与收发](#round-trip) · [重启与恢复](#recovery) · [排障](#troubleshooting) · [撤销](#revoke)
 
