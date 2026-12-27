@@ -55,6 +55,35 @@ test('two routers require mutual approval, survive restart and move only with th
   assert.equal(disabled.peers.length, 1)
 })
 
+test('the network page shows current local nicknames independently of public card names', async t => {
+  const node = await fixture(t)
+  const { identity, session } = await joinSession(node)
+  const origin = node.app.endpoint
+  const ticket = await node.post('admin/network/ticket')
+  const grant = await node.post('network/exchange', ticket, null, { origin })
+  const local = async () => (await node.post('network/status', {}, grant.session, { origin })).localSessions[0]
+  const rename = nickname => node.post('session/rename', { ...identity, nickname }, node.adapter)
+
+  await rename('测试互通')
+  const privateCard = await local()
+  assert.equal(privateCard.shortcode, session.shortcode)
+  assert.equal(privateCard.nickname, '测试互通')
+  assert.equal(privateCard.shared, false)
+  assert.equal(privateCard.name, null)
+  for (const field of ['projectPath', 'displayName', 'nativeId', 'runtimeId', 'bindingId', 'epoch']) {
+    assert.equal(Object.hasOwn(privateCard, field), false)
+  }
+
+  await node.run('share', { address: session.address, shared: true, name: 'reviewer' })
+  for (const nickname of ['改名后', null]) {
+    await rename(nickname)
+    const card = await local()
+    assert.equal(card.nickname, nickname)
+    assert.equal(card.name, 'reviewer')
+    assert.equal(card.shared, true)
+  }
+})
+
 test('paired routers exchange only explicitly shared session cards and converge after unshare', async t => {
   const a = await fixture(t), b = await fixture(t)
   await a.run('enable', await available())
@@ -70,7 +99,9 @@ test('paired routers exchange only explicitly shared session cards and converge 
   assert.deepEqual(before.remoteSessions, [])
 
   const shared = await a.run('share', { address: local.session.address, shared: true, name: 'reviewer' })
-  assert.equal(shared.localSessions.find(item => item.address === local.session.address).shared, true)
+  const sharedCard = shared.localSessions.find(item => item.address === local.session.address)
+  assert.equal(sharedCard.shared, true)
+  assert.equal(sharedCard.nickname, renamed.nickname)
 
   const synced = await b.run('sync')
   const remote = synced.remoteSessions.find(item => item.homeNodeId === a.app.nodeId)
@@ -273,6 +304,7 @@ test('network management guides users to direct agent sends and explains saved L
   assert.match(html, /Agent.*sesswire_send/)
   assert.match(html, /Claude Code.*mcp__sesswire__send/)
   assert.match(html, /已共享/)
+  assert.match(html, /昵称仅在本机显示.*公开名称/)
   assert.match(html, /别名:@短码.*lab:@ABCDE/)
   assert.match(html, /不支持多跳中继/)
   assert.match(html, /保留配对/)

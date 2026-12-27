@@ -48,7 +48,8 @@ export class NetworkService {
   }
 
   attachStore(store) {
-    if (!store || store.nodeId !== this.#nodeId || typeof store.publicationSessions !== 'function') {
+    if (!store || store.nodeId !== this.#nodeId || typeof store.publicationSessions !== 'function' ||
+        typeof store.networkStatusSessions !== 'function') {
       throw new TypeError('A matching Sesswire store is required')
     }
     this.#store = store
@@ -105,8 +106,8 @@ export class NetworkService {
     const settings = this.#registry?.settings() ?? { nodeId: this.#nodeId, enabled: false, host: null, port: 43130, fingerprint: null }
     const cards = this.#cards()
     const published = new Set(cards.sharing?.map(item => item.address))
-    const local = (this.#store?.publicationSessions() ?? []).map(({ address, product, shortcode, online }) =>
-      ({ address, product, shortcode, online, shared: published.has(address) }))
+    const local = (this.#store?.networkStatusSessions() ?? []).map(item =>
+      ({ ...item, shared: published.has(item.address) }))
     const roster = buildRoster(local, cards)
     return { ...settings, interfaces: interfaces(), listening: !!this.#channel, error: this.#error,
       inviteUntil: this.#inviteUntil ? iso(this.#inviteUntil) : null,

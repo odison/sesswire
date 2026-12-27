@@ -88,6 +88,7 @@
           <div class="directory-columns">
             <div>
               <h3>本机会话</h3>
+              <p class="hint">昵称仅在本机显示。要让邻居看到名称，请另填公开名称。</p>
               <div id="local-directory"></div>
               <p id="local-directory-empty" class="empty" hidden>暂无已加入会话</p>
             </div>
@@ -147,7 +148,7 @@
     <template id="local-directory-template">
       <form class="directory-record">
         <div class="directory-main">
-          <label class="check"><input type="checkbox" data-shared><span data-target></span></label>
+          <label class="check"><input type="checkbox" data-shared><span><span data-target></span> <strong data-nickname hidden></strong></span></label>
           <span class="muted" data-product></span>
           <span class="badge" data-online></span>
         </div>

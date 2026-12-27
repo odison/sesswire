@@ -162,9 +162,12 @@
     const shared = form.querySelector('[data-shared]')
     const name = form.querySelector('[data-name]')
     const target = form.querySelector('[data-target]')
+    const nickname = form.querySelector('[data-nickname]')
     const product = form.querySelector('[data-product]')
     const online = form.querySelector('[data-online]')
     target.textContent = item.shortcode
+    nickname.textContent = item.nickname ?? ''
+    nickname.hidden = !item.nickname
     product.textContent = item.product
     online.textContent = item.online ? '在线' : '离线'
     online.dataset.state = item.online ? 'online' : 'offline'

@@ -87,10 +87,12 @@
       const card = element('article', null, 'session-card')
       const heading = element('div', null, 'session-heading')
       const title = element('h3', null, 'session-name')
-      title.append(element('code', session.shortcode, 'shortcode'), document.createTextNode(session.displayName || session.product || '未命名会话'))
+      title.append(element('code', session.shortcode, 'shortcode'), ' ', session.nickname || session.displayName || session.product || '未命名会话')
       heading.append(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
       const meta = element('div', null, 'session-meta')
-      if (session.nickname) meta.append(element('span', `昵称 ${session.nickname}`))
+      if (session.nickname && session.displayName && session.displayName !== session.nickname) {
+        meta.append(element('span', session.displayName))
+      }
       meta.append(element('span', session.product), statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
       const choose = element('button', '筛选此会话', 'link-button session-filter-link')
       choose.type = 'button'

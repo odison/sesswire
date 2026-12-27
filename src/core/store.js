@@ -241,6 +241,14 @@ export class Store {
       nickname: row.nickname, displayName: row.display_name, projectPath: row.project_path, online: Boolean(row.online) }))
   }
 
+  // The local management page needs nicknames, but polling it must not expire bindings.
+  networkStatusSessions() {
+    const cutoff = new Date(this.#now() - this.#leaseMs).toISOString()
+    return this.#db.prepare(`SELECT s.address,s.product,s.shortcode,n.display_name AS nickname,
+      s.online AND s.seen_at > ? AS online FROM sessions s LEFT JOIN nicknames n USING(address)
+      WHERE s.joined=1 ORDER BY s.shortcode`).all(cutoff).map(row => ({ ...row, online: Boolean(row.online) }))
+  }
+
   // No native identifiers, display labels, paths or runtime bindings on the wire.
   publicationSessions() {
     const cutoff = new Date(this.#now() - this.#leaseMs).toISOString()
