@@ -101,8 +101,6 @@ test('paired routers exchange only explicitly shared session cards and converge 
   assert.equal(after.remoteSessions.some(item => item.homeNodeId === a.app.nodeId), false)
 })
 
-
-
 test('paired routers deliver a remote message and its reply through native queues', async t => {
   const a = await fixture(t), b = await fixture(t)
   await a.run('enable', await available())
@@ -114,27 +112,68 @@ test('paired routers deliver a remote message and its reply through native queue
   const directory = await a.run('sync')
   const card = directory.remoteSessions.find(item => item.address === recipient.session.address)
   assert.ok(card && card.sendable && card.reachable)
+  await roundTrip(a, b, sender.identity, recipient.identity, card.shortcode)
+})
+
+test('paired routers automatically reconnect and exchange messages when the original windows reopen', async t => {
+  const a = await fixture(t), b = await fixture(t)
+  await a.run('enable', await available())
+  await b.run('enable', await available())
+  await pair(a, b)
+  const sender = await joinSession(a)
+  const recipient = await joinSession(b, { product: 'claude' })
+  const { address, shortcode } = recipient.session
+  await b.run('share', { address, shared: true, name: 'reviewer' })
+  for (const [node, { identity, session }] of [[a, sender], [b, recipient]]) {
+    const { bindingId, generation } = session
+    await node.post('session/offline', { ...identity, bindingId, generation }, node.adapter)
+  }
+  await Promise.all([a.restart(), b.restart()])
+  for (const node of [a, b]) assert.equal((await node.run('status')).listening, true)
+
+  // Read status only. A manual sync or probe would mask a broken automatic exchange.
+  const target = 'lab:' + shortcode
+  const waitForCard = online => waitFor(async () => {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const card = (await a.run('status')).remoteSessions.find(item => item.address === address)
+    return card?.reachable && card.qualifiedTarget === target && card.name === 'reviewer' &&
+      card.online === online && card.sendable === online
+  }, 'shared card did not automatically reflect online=' + online, 15_000)
+  await waitForCard(false)
+  async function reopen(node, original) {
+    const identity = { ...original.identity, runtimeId: randomUUID() }
+    const { session } = await node.post('session/observe', { ...identity, displayName: null, projectPath: null }, node.adapter)
+    assert.equal(session.address, original.session.address)
+    assert.equal(session.shortcode, original.session.shortcode)
+    assert.equal(session.joined, true)
+    return identity
+  }
+  const from = await reopen(a, sender), to = await reopen(b, recipient)
+  await waitForCard(true)
+  await roundTrip(a, b, from, to, target)
+})
+
+async function roundTrip(a, b, sender, recipient, target) {
   const messageId = randomUUID()
-  const sent = await a.post('message/send', { ...sender.identity, requestId: messageId, target: card.shortcode, body: 'PING remote round trip' }, a.adapter, {}, 202)
+  const sent = await a.post('message/send', { ...sender, requestId: messageId, target, body: 'PING remote round trip' }, a.adapter, {}, 202)
   assert.equal(sent.queuedCount, 1)
   let incoming
-  for (let attempt = 0; attempt < 30; attempt++) {
-    incoming = await b.post('adapter/poll', recipient.identity, b.adapter)
-    if (incoming.message) break
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  assert.equal(incoming.message?.body, 'PING remote round trip')
-  const reply = await b.post('message/reply', { ...recipient.identity, requestId: randomUUID(), replyTo: incoming.message.id, body: 'PONG remote round trip' }, b.adapter, {}, 202)
+  await waitFor(async () => {
+    incoming = await b.post('adapter/poll', recipient, b.adapter)
+    return incoming.message
+  }, 'PING did not reach the shared session')
+  assert.equal(incoming.message.body, 'PING remote round trip')
+  assert.notEqual(incoming.message.id, messageId)
+  const reply = await b.post('message/reply', { ...recipient, requestId: randomUUID(), replyTo: incoming.message.id, body: 'PONG remote round trip' }, b.adapter, {}, 202)
   assert.equal(reply.queuedCount, 1)
   let returned
-  for (let attempt = 0; attempt < 30; attempt++) {
-    returned = await a.post('adapter/poll', sender.identity, a.adapter)
-    if (returned.message) break
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  assert.equal(returned.message?.body, 'PONG remote round trip')
-  assert.equal(returned.message?.replyTo, messageId)
-})
+  await waitFor(async () => {
+    returned = await a.post('adapter/poll', sender, a.adapter)
+    return returned.message
+  }, 'PONG did not return to the original session')
+  assert.equal(returned.message.body, 'PONG remote round trip')
+  assert.equal(returned.message.replyTo, messageId)
+}
 
 function inCommitOrder(node) {
   const db = new DatabaseSync(node.app.databasePath, { readOnly: true })
