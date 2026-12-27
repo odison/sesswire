@@ -104,3 +104,29 @@ test('failed bootstrap or failed readiness does not leave a new login item, old 
   await assert.rejects(f.run('enable'), /bootstrap failed/)
   assert.equal(await readFile(f.file, 'utf8'), old)
 })
+
+for (const failure of ['bootstrap', 'health check', 'write']) {
+  test('a failed ' + failure + ' restores the previous healthy job and login preference', async t => {
+    const f = await fixture(t)
+    const enabled = failure === 'health check'
+    await f.run(enabled ? 'enable' : 'start')
+    const path = f.loaded
+    const old = await readFile(path, 'utf8')
+    f.options.node = join(f.root, 'new', 'node')
+    const invoke = f.options.launchctl
+    let attempted = false
+    f.options.launchctl = (...args) => {
+      if (args[0] === 'bootstrap' && !attempted) {
+        attempted = true
+        if (failure === 'bootstrap') throw new Error('bootstrap failed')
+        if (failure === 'health check') f.setReady(false)
+      } else if (args[0] === 'bootout') f.setReady(true)
+      return invoke(...args)
+    }
+    if (failure === 'write') f.options.write = async () => { throw new Error('write failed') }
+    await assert.rejects(f.run('enable'), new RegExp(failure))
+    assert.equal(f.loaded, path)
+    assert.equal(await readFile(path, 'utf8'), old)
+    assert.deepEqual(await f.run('status'), { enabled, running: true })
+  })
+}

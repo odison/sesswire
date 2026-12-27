@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,10 +13,13 @@ import { healthy, offline } from '../../src/installer/upgrade.js'
 
 const source = join(import.meta.dirname, '../..')
 
-test('login launcher follows the verified release, honors saved settings and refuses interrupted switches', async t => {
+test('login launcher follows a linked data directory, honors saved settings and refuses interrupted switches', async t => {
   const local = await realpath(await mkdtemp(join(tmpdir(), 'sesswire mac 工具 & ')))
   t.after(() => rm(local, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
   const root = join(local, 'Sesswire')
+  const physical = join(local, 'data', 'moved')
+  await mkdir(physical, { recursive: true })
+  await symlink(physical, root, process.platform === 'win32' ? 'junction' : 'dir')
   const server = createServer().listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address()
@@ -47,6 +50,7 @@ test('login launcher follows the verified release, honors saved settings and ref
   try {
     const deadline = Date.now() + 15000
     while (!(await healthy(root, port))) {
+      await assert.rejects(readFile(join(local, 'data/Sesswire/router.token')), { code: 'ENOENT' })
       assert.equal(child.exitCode, null)
       assert.ok(Date.now() < deadline, 'Launcher failed to reach the saved port')
       await delay(100)
@@ -58,4 +62,5 @@ test('login launcher follows the verified release, honors saved settings and ref
     catch (error) { if (i > 60 || error.code !== 'SESSWIRE_INSTANCE_RUNNING') throw error; await delay(100) }
   }
   await assert.rejects(readFile(join(local, 'wrong/Sesswire/router.token')), { code: 'ENOENT' })
+  await assert.rejects(readFile(join(local, 'data/Sesswire/router.token')), { code: 'ENOENT' })
 })

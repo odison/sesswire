@@ -63,7 +63,7 @@ async function waitFor(check, timeout, message) {
 // One label per GUI user. A one-session plist lives outside Library/LaunchAgents.
 export async function macService(root, action, {
   startupDirectory = join(homedir(), 'Library/LaunchAgents'), uid = process.getuid(),
-  node = process.execPath, launchctl = run, healthy = checkHealth, timeout = 15000
+  node = process.execPath, launchctl = run, healthy = checkHealth, timeout = 15000, write = atomicWrite
 } = {}) {
   if (!['enable', 'disable', 'start', 'stop', 'status', 'refresh'].includes(action)) throw new Error('Invalid service action')
   const login = join(startupDirectory, label + '.plist')
@@ -105,24 +105,37 @@ export async function macService(root, action, {
   const path = saved || action === 'enable' ? login : temporary
   const before = path === login ? saved : session
   const content = plist(root, node)
-  if (loaded) {
-    if (loaded.path === path && before === content && loaded.active && await healthy(root, port)) return true
-    await stop()
-  }
-  await offline(root, () => {})
+  const wasHealthy = loaded?.active && await healthy(root, port)
+  if (wasHealthy && loaded.path === path && before === content) return true
+  const waitReady = expected => waitFor(() => {
+    const job = current()
+    return job?.path === expected && job.active && healthy(root, port)
+  }, timeout, 'Sesswire failed its health check. Check supervisor.error.log and the configured port.')
   if (path === login) await mkdir(startupDirectory, { recursive: true, mode: 0o700 })
-  if (before !== content) await atomicWrite(path, content)
-  let submitted = false
+  if (loaded) await stop()
+  let written = false, submitted = false
   try {
+    await offline(root, () => {})
+    if (before !== content) {
+      await write(path, content)
+      written = true
+    }
     launchctl('bootstrap', domain, path)
     submitted = true
-    await waitFor(async () => current()?.active && await healthy(root, port), timeout,
-      'Sesswire failed its health check. Check supervisor.error.log and the configured port.')
+    await waitReady(path)
   } catch (error) {
     if (submitted && current()?.path === path) await stop()
-    if (before !== content && await ownedFile(path, root) === content) {
-      if (before) await atomicWrite(path, before)
+    if (current()) throw error
+    if (written && await ownedFile(path, root) === content) {
+      if (before) await write(path, before)
       else await unlink(path)
+    }
+    if (wasHealthy) {
+      const original = loaded.path === login ? saved : session
+      await offline(root, () => {})
+      if (await ownedFile(loaded.path, root) !== original || current()) throw new Error(preserved)
+      launchctl('bootstrap', domain, loaded.path)
+      await waitReady(loaded.path)
     }
     throw error
   }

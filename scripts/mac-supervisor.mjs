@@ -5,9 +5,13 @@ import { pathToFileURL } from 'node:url'
 import { readOptional } from './src/installer/files.js'
 import { routerSettings } from './src/installer/router-settings.js'
 
-const root = dirname(import.meta.dirname)
-const app = join(root, 'app')
 try {
+  // Node resolves symlinks in import.meta.dirname. Preserve the launch path so
+  // localPaths() still opens the original Sesswire folder after a data move.
+  const root = dirname(dirname(process.argv[1]))
+  const physical = dirname(import.meta.dirname)
+  if (basename(root) !== 'Sesswire' || await realpath(root) !== physical) throw new Error()
+  const app = join(physical, 'app')
   if (await readOptional(join(app, 'restore.json')) !== undefined) throw new Error()
   const state = JSON.parse(await readFile(join(app, 'release.json'), 'utf8'))
   const current = await realpath(join(app, 'current'))
