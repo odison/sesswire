@@ -11,10 +11,10 @@ import { applyProducts, offline, previousRelease, recoverDatabase, upgrade } fro
 import { readOptional } from './files.js'
 import { checkRouterEnvironment, readUserEnvironment, routerSettings } from './router-settings.js'
 import { configureStartup, installLaunchers, removeStartup } from './startup.js'
+import { macService } from './mac-service.js'
 import { prepareVersion, prune, withInstallation } from './releases.js'
 
 const source = join(import.meta.dirname, '..', '..')
-const windows = process.platform === 'win32'
 
 function windowsScript(directory, script, port, ...args) {
   try {
@@ -46,7 +46,9 @@ async function targetSettings(root, values, state, readUser) {
   return settings
 }
 
-export async function install(args, { readUser = readUserEnvironment, startupDirectory } = {}) {
+export async function install(args, { readUser = readUserEnvironment, startupDirectory,
+  platform = process.platform, manageMac = macService } = {}) {
+  const windows = platform === 'win32', mac = platform === 'darwin'
   const { values } = parseArgs({ args, options: {
     port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' }, 'no-startup': { type: 'boolean' },
     products: { type: 'string' }, 'no-auto-join': { type: 'string' }, uninstall: { type: 'string' },
@@ -55,8 +57,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     'allow-dirty': { type: 'boolean' }, rollback: { type: 'boolean' }
   } })
   if (values.startup && values['no-startup']) throw new Error('Do not combine --startup and --no-startup.')
-  if (!windows && values.startup) throw new Error('--startup is Windows only')
-  if (!windows && values['no-startup']) throw new Error('--no-startup is Windows only')
+  if (!windows && !mac && (values.startup || values['no-startup'])) throw new Error('Login startup requires Windows or macOS.')
   const { root } = localPaths()
   // Reject stale overrides even before creating the installation directories or lock.
   // Recovery under the lock may restore a different router.json, so resolve again there.
@@ -89,16 +90,18 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     if (values.rollback && state.migration) selection = reverseMigration(record, state.migration)
     const migration = migrationChanges(record, selection)
     const apply = async prepare => {
-      if (windows && values.uninstall === undefined) await installLaunchers(root)
+      if ((windows || mac) && values.uninstall === undefined) await installLaunchers(root, platform)
       return configure({ root, current: paths.current, selection, record, prepare, rollback: values.rollback })
     }
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {
         if (windows) windowsScript(source, 'stop', port)
+        if (mac) await manageMac(root, 'stop', { startupDirectory })
         await offline(root, () => {})
       }
       await applyProducts(root, paths, apply)
-      if (selection.all) removeStartup(root, { startupDirectory })
+      if (selection.all && windows) removeStartup(root, { startupDirectory })
+      if (selection.all && mac) await manageMac(root, 'disable', { startupDirectory })
       console.log('Removed selected integrations. Program and data retained.')
       return
     }
@@ -118,7 +121,13 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     if (windows) configureStartup(root, { startupDirectory, enabled: startup })
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
-    if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')
+    // A login job only runs a committed version. Never start it inside upgrade's rollback window.
+    if (mac) {
+      const action = values.startup ? 'enable' : values['no-startup'] ? 'disable' : 'refresh'
+      const started = await manageMac(root, action, { startupDirectory })
+      if (started) console.log('Sesswire background service is healthy. Login startup configured.')
+      else console.log('Run npm run start:background for this session or npm run service -- enable for login startup.')
+    } else if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')
   }, (paths, state, current) => {
     // Resolve from verified version directories before recovery unlinks the candidate.
     const versions = [current, state.current, state.previous].filter(Boolean)

@@ -14,8 +14,9 @@
     "console": "node src/cli/index.js console",
     "network": "node src/cli/index.js network",
     "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1",
-    "start:background": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\start.ps1 -Wait",
-    "stop": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\stop.ps1",
+    "service": "node scripts/service.js",
+    "start:background": "node scripts/service.js start",
+    "stop": "node scripts/service.js stop",
     "open-console": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\open-console.ps1",
     "status": "node src/cli/index.js status",
     "qoder:session": "node tools/sessions/qoder-sdk.js"
