@@ -1,11 +1,42 @@
 import { randomUUID } from 'node:crypto'
+import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { rename, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { UUID } from '../../core/identity.js'
 import { localPaths } from '../../runtime/config.js'
-import { privateJsonFiles } from '../../runtime/private-json.js'
+import { privateJsonFiles, privateMode } from '../../runtime/private-json.js'
 
 const directory = (env, id) => join(localPaths(env).root, 'copilot-status', id)
+const maxAge = 15000
+const readable = info => process.platform === 'win32' || privateMode(info)
+
+// The wrapper only has a session ID. Prefer the live owner over a second
+// extension waiting for that owner, and never fall back to another session.
+export function readCopilotStatus(id, env) {
+  if (typeof id !== 'string' || !UUID.test(id)) return
+  const dir = directory(env, id)
+  const now = Date.now()
+  let best
+  try {
+    if (!lstatSync(dirname(dir)).isDirectory()) return
+    const folder = lstatSync(dir)
+    if (!folder.isDirectory() || !readable(folder)) return
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.json') || !UUID.test(name.slice(0, -5))) continue
+      try {
+        const path = join(dir, name)
+        const info = lstatSync(path)
+        if (!info.isFile() || info.nlink !== 1 || !readable(info) || info.size > 4096) continue
+        const value = JSON.parse(readFileSync(path, 'utf8'))
+        if (value.id !== id || (value.session && value.session.nativeId !== id) ||
+            !Number.isSafeInteger(value.updatedAt) || value.updatedAt > now || now - value.updatedAt >= maxAge) continue
+        const owner = !!value.session && !value.retrying && !value.conflict && !value.disconnected
+        if (!best || (owner !== best.owner ? owner : value.updatedAt > best.value.updatedAt)) best = { owner, value }
+      } catch { /* The extension may be closing or replacing its file. */ }
+    }
+  } catch { /* Missing, inaccessible or malformed status is offline. */ }
+  return best?.value
+}
 
 // One writer per extension. A second window waiting for the same session must
 // neither overwrite the active binding nor delete it when that window exits.
