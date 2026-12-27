@@ -245,7 +245,9 @@ git status --short --branch
 4. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
 5. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
 
-重新登录后，在两端运行 `npm run network -- status`，检查监听和邻居，再恢复原产品会话，用新标记[复测自动恢复](docs/operations/network.md#recovery)。IP 改变时要[更新监听与邻居地址](docs/operations/network.md#address-change)。测试结束后，可在 B [停止共享](docs/operations/network.md#revoke)。
+**下次还要重新配对吗？** 两端会保存配对和共享设置。保持局域网启用，两端路由器启动后，只要原地址和端口仍可达，就会自动恢复监听和目录同步，无需重新配对。IP 或端口改变时要[更新监听与邻居地址](docs/operations/network.md#address-change)。
+
+**登录后会自动启动什么？** 上表的命令会设置当前用户登录时启动路由器。原产品会话还需各自重新打开。两端运行 `npm run network -- status` 检查监听和邻居，用新标记[复测自动恢复](docs/operations/network.md#recovery)。测试结束后，可在 B [停止共享](docs/operations/network.md#revoke)。
 
 ### 组网设计目标
 

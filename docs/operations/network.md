@@ -12,7 +12,7 @@
 
 两台电脑各准备 Git、Node.js 24 或更高版本及 npm。先确认 A 的 `codex` 支持 `queue`、B 的 `claude` 能加载本地插件，两端均能正常对话。**已有安装或数据库**时先看 [Windows 升级说明](../getting-started/install.md#update)或 [Mac 升级说明](macos.md#upgrade)。
 
-首次安装时，两端各自执行 `git clone https://github.com/odison/sesswire.git "$HOME/sesswire"`。也可以使用已有的干净 Git 仓库。先进入各自的仓库根目录（例如 `cd "$HOME/sesswire"`），建议用相同版本。按所在电脑选择下表的一行，先安装，再进入安装器输出的 `app/current`。以下为默认路径。
+首次安装时，两端各自执行 `git clone https://github.com/odison/sesswire.git "$HOME/sesswire"`。也可以使用已有的干净 Git 仓库。先进入各自的仓库根目录（例如 `cd "$HOME/sesswire"`），建议用相同版本。共享 OpenCode 会话前，请先将所有节点升级到支持 OpenCode 的版本，以免旧节点拒绝整批名片。按所在电脑选择下表的一行，先安装，再进入安装器输出的 `app/current`。以下为默认路径。
 
 | 电脑与终端 | 首次安装并启用登录自启 | 进入运行目录 |
 | --- | --- | --- |
@@ -93,7 +93,7 @@
 | B | 「会话目录」→「本机会话」，勾选 Claude 的短码。公开名称可选，例如填 `reviewer` 后点「保存」。 | `npm run network -- share '@VX7C4' reviewer` |
 | A | 点「同步目录」，在「邻居会话」核对 `dev`、实际短码、产品和在线状态。 | `npm run network -- sync` |
 
-共享会触发目录交换，之后约每 5 秒自动同步一次。手动同步也会双向交换，在 A 执行一次即可。**B 关联回复时，A 无需共享。** 若要让 B 主动发起新消息，A 也要共享目标会话，B 在同步后可用 `desk:@ABCDE` 发送（把 `@ABCDE` 换成 A 的短码）。
+共享会触发目录交换，之后约每 5 秒自动同步一次。手动同步也会双向交换，在 A 执行一次即可。**B 关联回复时，A 无需共享。** 若要让 B 主动发起新消息，A 也要共享目标会话，B 在同步后可让 Claude Code 调用 `mcp__sesswire__send`，目标填 `desk:@ABCDE`（把 `@ABCDE` 换成 A 的短码）。
 
 默认不共享任何会话。勾选的名片对所有已信任邻居发布，包含地址、产品、短码、在线状态和可选公开名称。不会共享[本机昵称](windows.md#nicknames)、原生会话 ID、项目路径、绑定信息、令牌或聊天历史。
 
@@ -123,8 +123,8 @@ A 可以让 Codex 调用 `sesswire_directory` 查看远端名片，或在 PowerS
 
 保持局域网启用并保留配对和共享。记下节点 ID、指纹、监听地址、邻居别名和原会话短码，保存工作。在方便中断时依次重启两台电脑，分别用安装时的用户登录。先不要手动启动路由器，以免掩盖自启失败。
 
-1. **查本机路由器。** 两端进入各自的运行目录，执行 `npm run status`，应看到原节点 ID。Mac 可另查 `npm run service -- status`。失败时先检查 [Windows 登录自启与守护进程](windows.md#automatic-recovery)或 [Mac LaunchAgent](macos.md)。
-2. **查局域网。** 两端运行 `npm run network -- status`，核对 `LAN: listening`、原地址、端口、完整指纹和已信任邻居。再次双向 `probe` 或点「检查连接」。IP 和端口不变且网络可达时，已有配对和共享设置应自动恢复，无需重新邀请或发布名片。未完成的邀请和配对请求会过期，重启后需要重新发起。
+1. **查本机路由器。** 两端进入各自的运行目录，执行 `npm run status`，应看到原节点 ID。Mac 可另查 `npm run service -- status`。失败时先检查 [Windows 登录自启](windows.md#windows-login)或 [Mac LaunchAgent](macos.md#service)。
+2. **查局域网。** 两端运行 `npm run network -- status`，核对 `LAN: listening`、原地址、端口、完整指纹和已信任邻居。先观察共享目录能否自动刷新，再双向 `probe` 或点「检查连接」。IP 和端口不变且网络可达时，已有配对和共享设置应自动恢复，无需重新邀请或发布名片。未完成的邀请和配对请求会过期，重启后需要重新发起。
 3. **查原会话。** 分别恢复原 Codex 和 Claude 对话，核对原短码、已加入和在线状态。等目录刷新后，换成 `LAN-02` 再做一次[关联往返](#round-trip)。新建对话会得到新短码，若换了 B 的收件会话，需重新共享它并更新 A 的目标。曾主动退出的会话需要手动重新加入。
 
 **断网时会发生什么？** 已保存的连接设置会在路由器启动时加载。若网卡尚未就绪或端口被占用，本机路由器可先启动，局域网监听从 5 秒开始退避重试，最长间隔 60 秒。连接暂时中断后，目录超过约 15 秒没有成功同步就会显示不可达，旧名片最多保留 24 小时。路由器运行且局域网启用期间，每 2 秒扫描一次远端待发消息。保持原身份和授权有效，恢复连通后检查原消息 ID 的状态，避免重复发送。

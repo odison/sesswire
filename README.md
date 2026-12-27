@@ -246,7 +246,9 @@ Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive t
 4. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
 5. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
 
-After signing in again on both machines, run `npm run network -- status` on each to check the listeners and peers. Resume the same agent sessions and [test recovery](docs/operations/network.md#recovery) with a new marker. If an IP address changes, [update the listener and peer addresses](docs/operations/network.md#address-change). When you finish testing, you can [stop sharing](docs/operations/network.md#revoke) on B.
+**Do I need to pair again?** Both routers remember trusted peers and shared cards. Leave LAN enabled on both machines. When the routers start and the saved addresses and ports are reachable again, they resume listening and syncing automatically. If an IP address or port changes, [update the listener and peer addresses](docs/operations/network.md#address-change).
+
+**What starts at sign-in?** The commands above start the router when each user signs in. Reopen the original agent sessions yourself. Run `npm run network -- status` on both machines and [test recovery](docs/operations/network.md#recovery) with a new marker. When you finish testing, you can [stop sharing](docs/operations/network.md#revoke) on B.
 
 ### Network design goals
 

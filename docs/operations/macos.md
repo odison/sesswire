@@ -1,45 +1,60 @@
-# 在 macOS 前台运行 Sesswire（待实机验证）
+# 在 macOS 安装和运行 Sesswire（待实机验证）
 
-以下步骤用于在一台 Mac 上启动本机路由器，让 Codex CLI、Claude Code 和 GitHub Copilot CLI 互发消息。**前台启停、浏览器访问和三个产品的原生接入都待实机验证。** 每台机器使用自己的数据库、节点身份和凭据，准备第二台 Mac 时无需复制其他机器的数据目录或令牌。
+要用 Mac 上的 Claude Code 接收另一台 Windows 电脑的消息，先完成第 1 节，再按[局域网双机联调指南](network.md)配对和共享会话。两端各自保存数据库、节点身份和凭据，切勿互拷数据目录或令牌。**Mac 图形登录、后台启停、浏览器和原生产品接入仍待实机验证。**
 
 ## 1. 安装并启动路由器
 
-准备好 Git、Node.js 24 或更高版本和 npm。确认要接入的产品 CLI 在 PATH 中且能正常对话。已有实例请先看[升级说明](#upgrade)。首次安装请用 Git 克隆仓库，Download ZIP 缺少安装器读取的 Git 信息。已有干净仓库时直接进入根目录，跳过下面两行。
+准备 Git、Node.js 24 或更高版本及 npm。确认所选产品的 CLI 在 PATH 中，且可以正常对话。**已有实例或数据库**时先看[升级说明](#upgrade)。首次安装请用 Git 克隆，Download ZIP 缺少安装器读取的 Git 信息。已有干净仓库时，直接进入仓库根目录。
 
 ```sh
 git clone https://github.com/odison/sesswire.git "$HOME/sesswire"
 cd "$HOME/sesswire"
-```
-
-安装流程也**待 Mac 实机验证**。以下示例采用 zsh，选择三款产品并同意启用 Copilot 实验功能。
-
-```sh
 node --version
-sh ./install.sh --products codex,claude,copilot --accept-experimental
+sh ./install.sh --startup --products claude
 ```
 
-不指定产品时，交互终端会逐项询问是否接入。`--no-auto-join codex` 可关闭 Codex 的自动加入选项。`--non-interactive` 不指定产品时只安装路由器。安装器默认要求工作区干净，开发调试可显式用 `--allow-dirty`。新版本会在独立目录运行 `npm ci` 和 `npm test`，自检通过后切换 `app/current` 符号链接。重复安装保留已有选择。
+上例只接入 Claude Code。安装器在独立目录执行 `npm ci` 和 `npm test`，通过后切换 `app/current`。`--startup` 会立即启动后台路由器，并设置当前用户每次登录图形桌面时启动。等安装命令成功退出且显示 `Sesswire background service is healthy`，再关闭终端。登录自启只启动路由器，重启后请另行恢复原产品会话。
 
-如需接入 OpenCode，可用 `sh ./install.sh --products opencode`。新建交互式主会话后需调用 `sesswire_join` 手动加入。OpenCode 接入也**待 Mac 实机验证**。
+| 安装时的选项 | 效果 |
+| --- | --- |
+| `--startup` | 创建或更新当前用户的 LaunchAgent，立即启动并检查健康状态。 |
+| `--no-startup` | 移除本安装的登录项，后台服务保持停止。与 `--startup` 互斥。 |
+| 两项都省略 | 首次安装只装程序和所选产品，需手动启动。重装、升级或回退时保留已有设置，若已启用登录自启，会刷新并启动服务。 |
 
-第一个终端进入安装器输出的 `app/current` 目录，前台启动路由器。以下是默认路径，使用旧目录或覆盖设置时按第 2 节调整。
+首次安装时可替换上例的产品参数。不指定产品时，交互终端逐项询问是否接入。`--non-interactive` 不指定产品时只安装路由器。`--no-auto-join codex` 可关闭 Codex 自动加入。需要在同一台 Mac 验证多款产品时，确认同意启用 Copilot 实验功能后可用 `sh ./install.sh --startup --products codex,claude,copilot --accept-experimental`。选用 `--products opencode` 时要在新的交互式主会话调用 `sesswire_join`。安装器默认要求工作区干净，开发调试可显式用 `--allow-dirty`。
+
+### 检查运行状态
+
+进入安装器输出的 `app/current` 运行目录。以下是默认路径，旧目录或自定义设置见第 2 节。自定义端口时先按下方说明设置环境变量。
 
 ```sh
 cd "$HOME/Library/Application Support/Sesswire/app/current"
-npm run supervisor
-```
-
-看到 `Sesswire router healthy at http://127.0.0.1:43129` 后**保持这个终端打开**。浏览器可直接访问 [http://127.0.0.1:43129/console/](http://127.0.0.1:43129/console/)。首次运行时会话列表为空是正常的。关闭网页不会停服。
-
-第二个终端可查询节点 ID 和会话数，或让 `npm run console` 打开浏览器。这两个命令都要求前台路由器已在运行。
-
-```sh
-cd "$HOME/Library/Application Support/Sesswire/app/current"
+npm run service -- status
 npm run status
 npm run console
 ```
 
-**自定义端口时**，安装器将端口和命名空间写入 `router.json` 供适配器读取。前台 `supervisor` 和查询 CLI 不读取这个文件。例如安装时指定 `--port 43131`，请在两个终端启动或查询前都执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43131`。浏览器地址也要改用相同端口。
+`Login startup: configured` 表示已保存登录项，`Background service: healthy` 表示后台进程和路由器健康检查均通过。`npm run status` 显示当前节点 ID 和会话数。首次运行时[只读控制台](http://127.0.0.1:43129/console/)的会话列表可以为空。关闭网页不会停服。
+
+**自定义端口**会写入 `router.json`，由后台启动器、服务管理命令和产品适配器读取。前台 `supervisor` 和查询 CLI 不读取该文件。例如安装时指定 `--port 43131`，请在前台启动、查询或打开控制台前执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43131`。浏览器地址也要改用相同端口。
+
+<a id="service"></a>
+
+### 管理后台服务与登录自启
+
+只想改变自启设置时，无需重新安装。在本版运行目录或本版源码根目录执行下列命令。使用安装时的普通用户，保持相同的数据目录。
+
+| 命令 | 效果 |
+| --- | --- |
+| `npm run service -- enable` | 启动后台服务，并设置以后登录时自启。 |
+| `npm run service -- disable` | 停止后台服务，移除登录项。 |
+| `npm run start:background` 或 `npm run service -- start` | 启动后台服务。未设登录自启时只在本次登录有效，关闭终端后继续运行。 |
+| `npm run stop` 或 `npm run service -- stop` | 本次停止后台服务，保留下次登录的选择。 |
+| `npm run service -- status` | 分别检查登录项和后台服务。 |
+
+登录项位于 `~/Library/LaunchAgents/io.github.odison.sesswire.plist`，记录 Node 的绝对路径和固定入口 `bin/mac-supervisor.mjs`。更换 Node 路径后，用新版 Node 重新执行 `npm run service -- enable`。若启动失败，请检查当前用户的图形登录会话、系统登录项设置和端口占用。数据目录中的 `supervisor.log` 和 `supervisor.error.log` 分别记录正常输出和错误。安装器先完成版本切换再启动服务。若此时启动失败，先核对 `app/release.json`、日志和服务状态，排除问题后再启动。
+
+**前台调试**时，先停止后台服务，再在运行目录执行 `npm run supervisor`，保持终端打开。另开终端用 `npm run status` 查询，结束时在原终端按 Ctrl+C。一个数据目录只能运行一套路由器。
 
 ## 2. 确认数据目录
 
@@ -110,17 +125,15 @@ node src/cli/index.js sessions
 node src/cli/index.js messages --limit 20
 ```
 
-结束时先退出产品会话，再在第一个终端按 **Ctrl+C**，等待命令返回。重新执行 `npm run supervisor` 应能用原目录和端口启动，这一步也待实机验证。
-
-macOS 暂不支持后台启动、开机自启、`npm run setup`、`npm run start:background`、`npm run stop` 或 `npm run open-console`。本指南只涵盖同机通信，跨机配对和投递另行验证。
+如需停服，先退出产品会话。后台运行时执行 `npm run stop`，前台运行时在原终端按 Ctrl+C。跨机时，按[重启与恢复](network.md#recovery)复测原会话的短码和关联回复。
 
 <a id="upgrade"></a>
 
 ## 6. 升级、回退和卸载（待实机验证）
 
-先保存工作和备份，在第一个终端按 Ctrl+C 停止前台路由器，再回到**源码目录**执行所需操作。升级或回退后，按第 1 节重新进入 `app/current` 并运行 `npm run supervisor`，核对节点 ID、原会话和历史消息，再开新的产品窗口验证收发。
+**Mac 重装、升级或回退前需要先停服。** 保存工作并备份。后台运行时在本版源码根目录执行 `npm run stop`，前台运行时在原终端按 Ctrl+C。再从源码根目录执行下列操作。升级或回退后，已设置登录自启的服务会重新启动，其余情况按第 1 节手动启动。回退到没有服务命令的旧版本时，仍从新版源码根目录管理服务。重新进入 `app/current`，核对节点 ID、原短码和历史消息，再恢复产品会话验证收发。
 
 - 更新已独立安装的版本时，进入源码目录（示例为 `cd "$HOME/sesswire"`）。用 `git status --short --branch` 确认使用 `main` 且没有未提交的改动，再执行 `git pull --ff-only`。拉取成功且同意升级数据库后，运行 `sh ./install.sh --non-interactive --confirm-upgrade`。安装器在数据库副本上试迁移，保留当前版和上一版。
 - 从仓库版首次迁移时，先停止前台进程。若要保留可回退的旧版本，请在升级命令上加 `--previous-commit <完整提交号>`。旧程序须能在不迁移数据库副本的前提下通过试启动。切换中断后，重跑安装器先处理恢复记录。如提示会丢失消息，先保存需要的内容，再决定是否用 `--confirm-message-loss <数量>` 确认。
 - 回退用 `sh ./install.sh --rollback`。还原数据库备份可能丢失升级后的消息和其他改动。先核对提示的损失数量，确认愿意放弃这些消息后，才加 `--confirm-message-loss <数量>`，将占位符替换为提示的确切数字。
-- 仅撤销 Codex 接入用 `sh ./install.sh --uninstall codex`。撤销全部接入用 `sh ./install.sh --uninstall all`。安装器保留用户后来改过的配置并提示，默认保留程序和数据。
+- 仅撤销 Codex 接入用 `sh ./install.sh --uninstall codex`。撤销全部接入用 `sh ./install.sh --uninstall all`，这也会停止受管后台服务并移除登录项。安装器保留用户后来改过的配置并提示，默认保留程序和数据。

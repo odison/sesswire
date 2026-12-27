@@ -1,6 +1,6 @@
 # Sesswire Windows 安装与启用
 
-在 Mac 上请使用 [macOS 前台运行指南（待实机验证）](../operations/macos.md)。下面的安装脚本和后台启停命令仅适用于 Windows。
+在 Mac 上请看 [macOS 安装、后台运行与登录自启（待实机验证）](../operations/macos.md)。两台电脑互发消息时请看[局域网双机联调指南](../operations/network.md)。下面以 Windows PowerShell 为例。
 
 [首次安装](#install) · [启动与查看控制台](#console) · [接入产品](#connect) · [启停服务](#upgrade) · [常规升级](#update) · [仓库版迁移](#checkout-migration) · [回退与恢复](#rollback) · [卸载](#uninstall)
 
