@@ -210,15 +210,15 @@
       remoteDirectorySignature = signature
       remoteList.replaceChildren(...remote.map(item => {
         const card = byId('remote-directory-template').content.firstElementChild.cloneNode(true)
-        card.querySelector('[data-target]').textContent = item.target ?? item.shortcode
+        card.querySelector('[data-target]').textContent = item.qualifiedTarget ?? item.target ?? item.shortcode
         card.querySelector('[data-node]').textContent = item.node ? `节点 ${item.node}` : '未知节点'
         card.querySelector('[data-product]').textContent = item.product
         const online = card.querySelector('[data-online]')
         online.textContent = item.reachable ? (item.online ? '在线' : '已连接 · 离线') : '目录过期'
         online.dataset.state = item.reachable ? (item.online ? 'online' : 'offline') : 'failed'
         card.querySelector('[data-meta]').textContent = item.name
-          ? `${item.name}${item.nameConflict ? ' · 名称冲突，需限定节点' : ''} · 仅发现，不可发送`
-          : '未设置公开名称 · 仅发现，不可发送'
+          ? `公开名称 ${item.name}${item.nameConflict ? ' · 名称冲突，请使用上方地址' : ''}`
+          : '未设置公开名称'
         return card
       }))
       byId('remote-directory-empty').hidden = remote.length > 0

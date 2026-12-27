@@ -16,7 +16,7 @@
         <div>
           <p class="eyebrow">SESSWIRE / NETWORK</p>
           <h1>网络管理</h1>
-          <p class="intro">管理本机与邻居的信任关系，并选择哪些会话可以出现在邻居的目录中。当前目录用于发现，跨机消息转发尚未启用。</p>
+          <p class="intro">本页用于管理邻居配对和会话共享。要向邻居已共享的会话直发消息，请在 Agent 中使用 <code>sesswire_send</code>。目前不支持多跳中继。</p>
         </div>
         <div class="header-tools">
           <a class="console-link" href="/console/">← 本机观测</a>
@@ -38,6 +38,7 @@
         <div class="overview">
           <section class="panel" aria-labelledby="node-title">
             <div class="section-header"><h2 id="node-title">本机节点</h2><span id="state" class="badge"></span></div>
+            <p class="hint">保持局域网启用，路由器下次启动时会自动尝试恢复监听。关闭局域网也会保留配对。</p>
             <p id="listen-error" class="notice" hidden></p>
             <p id="address" hidden></p>
             <form id="enable" class="fields">
@@ -76,7 +77,7 @@
         <section class="panel" aria-labelledby="peers-title">
           <div class="section-header"><h2 id="peers-title">已信任的邻居</h2><span id="peer-count" class="badge"></span></div>
           <p id="empty" class="empty">尚未添加邻居</p>
-          <p class="hint" id="peer-hint" hidden>信任关系会保留。上次验证成功的时间不代表当前在线。更改地址后，只有通过原身份验证才会保存。</p>
+          <p class="hint" id="peer-hint" hidden>上次验证成功不代表当前在线。邻居的 IP 或端口变更后，请手动更新下方地址并点击「检查连接」。验证原身份后才会保存新地址。</p>
           <div id="peer-list"></div>
         </section>
         <section class="panel directory-panel" aria-labelledby="directory-title">
@@ -92,7 +93,7 @@
             </div>
             <div>
               <h3>邻居会话</h3>
-              <p class="hint">远端会话只用于发现。跨机发送通道尚未开放，因此不会被当作本机可发送目标。</p>
+              <p class="hint">将下方的 <code>别名:@短码</code> 作为 <code>sesswire_send</code> 的目标，例如 <code>lab:@ABCDE</code>。别名是你在本机为邻居设置的名称。</p>
               <div id="remote-directory"></div>
               <p id="remote-directory-empty" class="empty" hidden>暂无可见的远端名片</p>
             </div>

@@ -70,6 +70,36 @@ test('network CLI distinguishes pending from trusted peers and presents full ide
   assert.deepEqual(requests[3].body, { nodeId: peer.nodeId })
 })
 
+test('network help distinguishes agent delivery from LAN management and quotes PowerShell shortcodes', async t => {
+  const { invoke, requests } = await fixture(t)
+  const { code, out } = await invoke(['help'])
+  assert.equal(code, 0)
+  assert.deepEqual(requests, [])
+  assert.match(out, /PowerShell.*share '@ABCDE'/)
+  assert.match(out, /agent.*sesswire_send.*shared/i)
+  assert.match(out, /lab:@ABCDE/)
+  assert.match(out, /multi-hop.*not supported/i)
+  assert.match(out, /pairings.*saved.*disable/i)
+  assert.match(out, /enabled.*next.*start/i)
+  assert.match(out, /address.*probe/i)
+  assert.doesNotMatch(out, /forwarding is not enabled/i)
+})
+
+test('network status shows qualified agent targets without changing the JSON directory', async t => {
+  const { invoke, status } = await fixture(t)
+  status.remoteSessions = [{
+    node: 'desk', shortcode: '@FGHJK', target: '@FGHJK', qualifiedTarget: 'desk:@FGHJK',
+    product: 'claude', reachable: true, online: true
+  }]
+  const { code, out } = await invoke(['status'])
+  assert.equal(code, 0)
+  assert.match(out, /desk:@FGHJK.*reachable, online/)
+  assert.match(out, /agent.*sesswire_send.*shared/i)
+  assert.match(out, /multi-hop.*not supported/i)
+  assert.doesNotMatch(out, /forwarding is not enabled/i)
+  assert.deepEqual(JSON.parse((await invoke(['status', '--json'])).out), status)
+})
+
 test('network open hands its ticket to the local browser only, even with JSON output or opener failure', async t => {
   const { invoke, env, ticket, requests } = await fixture(t)
   let opened

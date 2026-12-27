@@ -2,6 +2,9 @@ import { isIPv4 } from 'node:net'
 import { UUID } from '../core/identity.js'
 import { CliError, adminRequest, localEndpoint, safeJson, terminalText } from './common.js'
 
+const deliveryHint = `Use your agent's sesswire_send tool to message a session shared by a trusted peer.
+Set the target to alias:@shortcode (e.g. lab:@ABCDE). Multi-hop relay is not supported.`
+
 const usage = `Usage: npm run network -- <action> [--json]
   help                           Show this usage summary
   status                         Show LAN settings, pairing requests and trusted peers
@@ -19,8 +22,15 @@ const usage = `Usage: npm run network -- <action> [--json]
   sync                           Refresh the shared session directory now
 
 Use a private IPv4 address or 127.0.0.1, and a port from 1024 to 65535.
-In PowerShell, run npm.cmd --silent run network -- status --json for machine-readable output.
-The shared directory is for discovery. Remote message forwarding is not enabled yet.
+Pairings are saved even when you disable LAN.
+If LAN stays enabled, the router tries to listen on the saved address at its next start.
+If a peer's address or port changes, use probe to verify and save the new settings.
+
+In Windows PowerShell, quote shortcodes as in npm.cmd run network -- share '@ABCDE'
+For machine-readable output, run npm.cmd --silent run network -- status --json
+
+Use the network page to manage peers and sharing.
+${deliveryHint}
 `
 
 function parse(args) {
@@ -86,10 +96,11 @@ function describe(view) {
   if (Array.isArray(view.remoteSessions)) {
     lines.push(`Shared directory: ${view.remoteSessions.length} remote sessions`)
     for (const item of view.remoteSessions) {
-      lines.push(`  ${text(item.target ?? item.shortcode)}  ${text(item.node)}${item.nameConflict ? '  [name conflict]' : ''}  ${text(item.product)}${item.name ? `  ${text(item.name)}` : ''}  ${item.reachable ? 'reachable' : 'unreachable'}${item.online ? ', online' : ', offline'}`)
+      const target = item.qualifiedTarget ?? item.target ?? item.shortcode
+      lines.push(`  ${text(target)}  ${text(item.node)}${item.nameConflict ? '  [name conflict]' : ''}  ${text(item.product)}${item.name ? `  ${text(item.name)}` : ''}  ${item.reachable ? 'reachable' : 'unreachable'}${item.online ? ', online' : ', offline'}`)
     }
   }
-  lines.push('Trust does not imply current reachability. The shared directory is for discovery; remote message forwarding is not enabled yet.')
+  lines.push('Trust does not imply current reachability.', deliveryHint)
   return lines.join('\n')
 }
 

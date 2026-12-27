@@ -226,6 +226,21 @@ test('paired routers deliver and return a burst through the Qoder SDK input stre
   await completion
 })
 
+test('network management guides users to direct agent sends and explains saved LAN settings', async t => {
+  const { app } = await fixture(t)
+  const html = await (await fetch(app.endpoint + '/console/network')).text()
+  const script = await fetch(app.endpoint + '/console/network.js')
+  assert.equal(script.status, 200)
+  assert.match(html, /Agent.*sesswire_send/)
+  assert.match(html, /已共享/)
+  assert.match(html, /别名:@短码.*lab:@ABCDE/)
+  assert.match(html, /不支持多跳中继/)
+  assert.match(html, /保留配对/)
+  assert.match(html, /启用.*下次启动.*恢复监听/)
+  assert.match(html, /手动更新.*检查连接/)
+  assert.doesNotMatch(html + await script.text(), /仅发现|不可发送|只用于发现|跨机.*尚未/)
+})
+
 test('the browser exchanges a one-use ticket and cannot promote a read-only console session', async t => {
   const { post, app, observer, adapter } = await fixture(t)
   const origin = app.endpoint
