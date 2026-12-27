@@ -39,9 +39,11 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 
 | 产品 | 状态 | 接入方式 |
 | --- | --- | --- |
-| Codex CLI | 正式支持 | MCP 工具和原生 `queue` 命令 |
+| Codex CLI | 正式支持 | MCP 工具、原生 `queue`，启用 Sesswire 状态栏后可自动加入 |
+| Codex / ChatGPT app | 正式支持 | MCP 工具，每个新的应用会话都要手动调用 `sesswire_join` |
 | Claude Code | 正式支持 | 本地插件和 Hook，消息何时显示由 Claude 决定 |
-| GitHub Copilot CLI | 实验性 | 本地扩展将消息放入当前 CLI 会话的队列 |
+| Claude Desktop | 计划中 / 开发中 | 适配器正在开发 |
+| GitHub Copilot CLI | 实验性 | 本地扩展和 MCP 工具，开启自动加入时可在启动时加入，否则让模型调用 `sesswire_join` |
 | Qoder CLI | 实验性 | 新建独立的 SDK 会话，不附着到已打开的桌面窗口 |
 | OpenCode CLI | 实验性 | 终端界面和服务端插件，新建交互会话需手动加入 |
 | CodeBuddy | 探针阶段 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器 |
@@ -57,9 +59,11 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 
 ## 快速开始
 
-以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 首次安装步骤已在实机验证，详见下方[macOS 快速安装](#macos-快速安装)。要从 Windows 上的 Codex 联系另一台电脑的 Claude Code，请看[双机联调](#去中心化组网)。
+以下步骤适用于新装的 Windows 和 macOS 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。macOS 安装已经在真实 Mac 上验证。现有测试中的 Windows 与 Mac 节点已经完成配对，只要路由器身份和地址不变，就不需要再次配对。
 
-### 1. 安装路由器并选择产品
+### 1. 安装 Sesswire
+
+#### 1.1 Windows
 
 准备好 Git、Node.js 24 或更高版本和 npm。先确认 `codex` 和 `claude` 能正常对话。打开 PowerShell，用 **Git 克隆仓库**。安装器要读取提交号和文件清单，GitHub 的 Download ZIP 或单独下载的 `install.ps1` 都无法直接安装。
 
@@ -75,7 +79,16 @@ Set-Location -LiteralPath "$HOME\sesswire"
 
 安装器在独立版本目录安装依赖并运行测试。看到 `Installed Sesswire … at …\app\current` 后，路由器已在后台运行，可以关闭安装窗口。打开 [Web 控制台](http://127.0.0.1:43129/console/) 查看节点 ID，首次安装时会话列表为空很正常。也可以[从任意 PowerShell 打开控制台或查询状态](#web-控制台与命令行)。
 
-### macOS 快速安装
+**Windows 目录**
+
+| 目录 | 用途 | 能否移动 |
+| --- | --- | --- |
+| `$HOME\sesswire`（示例克隆位置） | 运行 `install.ps1`，执行安装、升级、回退或卸载 | 独立安装成功后可以移动。建议保留，删掉后可重新克隆。 |
+| `%LOCALAPPDATA%\Sesswire` | `app\current` 指向运行版本，`bin` 存放启停脚本，数据库、身份、凭据和备份也在这里 | 保持原位，产品设置和启动项需要这些路径。 |
+
+如果以前直接从仓库启动，或手动把插件、MCP、登录快捷方式指向了源码，先[迁移旧安装并核对路径](docs/getting-started/install.md#checkout-migration)，再移动仓库。
+
+#### 1.2 macOS
 
 准备 Git、Node.js 24 或更高版本及 npm，并确认 Claude Code 已登录、能正常对话。在终端中执行：
 
@@ -88,62 +101,51 @@ npm run service -- status
 npm run status
 ```
 
-安装会接入 Claude Code，启动后台路由器，并设置当前 macOS 用户登录时自动启动。看到 `Background service: healthy` 和本机节点 ID 后，可打开[本机控制台](http://127.0.0.1:43129/console/)。要配对另一台电脑或共享会话，点控制台里的「网络管理」。完整选项、升级和排障见 [macOS 安装与运行指南](docs/operations/macos.md)。
+安装会接入 Claude Code，启动后台路由器，并设置当前 macOS 用户登录时自动启动。看到 `Background service: healthy` 和本机节点 ID 后，可打开[本机控制台](http://127.0.0.1:43129/console/)。现有 Windows 与 Mac 节点已经配对，新电脑请按[局域网运维指南](docs/operations/network.md)操作。完整选项、升级和排障见[macOS 安装与运行指南](docs/operations/macos.md)。
 
-**安装后，哪个文件夹能移动？**
+#### 1.3 Linux（待补充）
 
-| 目录 | 用途 | 能否移动 |
-| --- | --- | --- |
-| `$HOME\sesswire`（示例克隆位置） | 在这里运行 `install.ps1`，安装、升级、回退或卸载 | 独立安装成功后可以移动。建议保留，删掉后可重新克隆。 |
-| `%LOCALAPPDATA%\Sesswire` | `app\current` 指向运行版本，`bin` 存放启停脚本，数据库、身份、凭据和备份也在这里 | 保持原位，产品和启动项需要这些路径。 |
+Linux 的安装和服务说明仍在准备中，请不要直接套用 Windows 或 macOS 命令。
 
-如果以前直接从仓库启动，或手动把插件、MCP、登录快捷方式指向了源码，先[迁移旧安装并核对路径](docs/getting-started/install.md#checkout-migration)，再移动仓库。
+#### 安装后单独增加适配器
 
-### 2. 接入两个会话
+回到同一个干净 Git 仓库的根目录再次运行安装器。`-Products` 会新增或刷新指定适配器，列表中省略的产品会保留，已有的登录自启选择也会保留。
 
-在你平常工作的项目目录**新开两个产品窗口**。适配器自行读取本机凭据和 `router.json`，无需把路由器令牌写进产品配置。
-
-**终端一 · Codex CLI。** 运行 `codex`，需支持 `queue`。安装器会添加 Sesswire MCP。若状态栏兼容，还会启用状态栏扩展，新交互窗口可显示昵称和短码。遇到已有 provider 等冲突时，安装器会保留原状态栏并提示[手动加入](docs/getting-started/install.md#codex-cli)。
-
-**终端二 · Claude Code。** 运行 `claude` 并按提示批准本地插件。安装器通过指向 `app\current` 的本地 marketplace 注册插件，升级后新开会话即可加载新版。
-
-<details>
-<summary>也可选择 GitHub Copilot CLI 作为接收方（实验性）</summary>
-
-同意开启实验功能后，在仓库根目录执行 `.\install.ps1 -Products copilot -AcceptExperimental`。运行 `copilot` 并按提示批准扩展启动。保持会话打开以接收消息。单次运行模式和离线测试见[安装指南](docs/getting-started/install.md#copilot)。
-
-</details>
-
-<details>
-<summary>也可选择 OpenCode CLI 作为接收方（实验性）</summary>
-
-在仓库根目录执行 `.\install.ps1 -Products opencode`。新开终端运行 `opencode`，在主会话中按第 3 步手动加入。插件位置、共享标签、服务重启和跨机共享名片的限制见[安装指南](docs/getting-started/install.md#opencode)。
-
-</details>
-
-<details>
-<summary>也可选择 Qoder CLI 作为接收方（实验性）</summary>
-
-安装并登录 Qoder CLI 后，在仓库根目录执行 `.\install.ps1 -Products qoder`，本次测试请保留自动加入。启动命令会打开独立的 SDK 会话，启动时的 READY 请求可能消耗一次模型调用。以下示例仅在当前终端预先允许 Sesswire 回复工具。
+Windows 示例：
 
 ```powershell
-$env:SESSWIRE_QODER_ALLOWED_TOOLS = 'mcp__sesswire__sesswire_reply'
-node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
+.\install.ps1 -Products copilot -AcceptExperimental
+.\install.ps1 -Products opencode
+.\install.ps1 -Products qoder
 ```
 
-启动命令按 [Qoder 的自动加入设置](docs/operations/windows.md#会话自动加入与退出)执行。即使关闭了自动加入，也可在命令末尾加 `--join` 明确加入。每次启动都会新建 SDK 会话，无法用这条命令恢复原会话。
+macOS 示例：
 
-2026 年 12 月 24 日的本机 Codex → Qoder → Codex 往返测试核对了回复正文和消息 ID。
+```sh
+sh ./install.sh --products codex
+sh ./install.sh --products copilot --accept-experimental
+```
 
-</details>
+Copilot 属于实验性接入，需要接受实验功能。OpenCode 的每个新主会话都要显式加入。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
-### 3. 让会话加入 Sesswire
+### 2. 会话接入
 
-保持两个窗口打开。在控制台核对会话是否已加入并在线，记下接收方短码。开启自动加入后，接入 Sesswire 状态栏的 Codex CLI 交互窗口、Claude Code 和 Copilot 可在启动时加入。Qoder 启动后请核对 `joined as` 和短码。
+在你平常工作的项目目录打开产品窗口。适配器会自行读取本机凭据和 `router.json`，无需把路由器令牌写进产品配置。
 
-在本次 Windows 测试中，**Codex 桌面版**的新会话已连接 MCP，仍需手动加入。OpenCode 新主会话、未接入状态栏的 Codex CLI、`codex exec` 或关闭自动加入的会话也需手动加入。
+**自动接入**
 
-把对应指令发给交互式主会话。也可以把它写入项目的 `AGENTS.md` 或 `CLAUDE.md`，让读取并执行该指令的 Agent 在首次处理任务时尝试加入。主动退出过的会话需你明确要求重新加入。
+- **Codex CLI** 在已安装 Sesswire 状态栏、开启自动加入且 CLI 支持 `queue` 时，可以在首次输入前加入新交互会话。没有状态栏时使用下面的手动提示词。
+- **Claude Code** 在开启自动加入后，可以通过会话启动 Hook 加入。若产品提示，请批准本地插件，然后在安装或升级后新开会话。
+- **Qoder SDK 启动器** 遵循自动加入设置。它每次创建新的 SDK 会话，不能恢复以前的会话，请核对输出中的 `joined as` 和短码。
+
+**让模型手动加入**
+
+- **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
+- **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
+- **OpenCode CLI** 的每个新主交互会话都要显式加入。
+- **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
+
+安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
 
 **Codex、Copilot 或 OpenCode**
 
@@ -161,17 +163,25 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 报告短码和 joined 状态。工具不可用或查询失败时跳过加入，继续原任务。
 ```
 
-以后需要查找已加入的会话时，在 Codex、Copilot 或 OpenCode 中调用 `sesswire_directory`，在 Claude 中调用 `mcp__sesswire__sessions`。已知目标时可以直接发送。
+以后需要查找已加入的会话时，在 Codex、Copilot 或 OpenCode 中调用 `sesswire_directory`，在 Claude Code 中调用 `mcp__sesswire__sessions`。
 
-**可选昵称。** 让接收方调用 `sesswire_rename`（Claude 用 `mcp__sesswire__rename`），参数为 `{"nickname":"小舟"}`。重名时路由器会追加四位数字。第 4 步可以直接用返回的 `nickname` 代替短码。[昵称](docs/operations/windows.md#nicknames)只在本机有效，断线后仍会保留。
+### 3. 发消息并验证回复
 
-### 4. 发出消息并验证回复
+确认双方都报告 `joined: true` 后，向接收方短码发送消息。每次验证使用新的标记。
 
-把 `@ABCDE` 换成**接收方的短码**，然后告诉 Codex：
+```text
+调用一次 sesswire_send，向 @ABCDE 发送“PING SW-42。请用 Sesswire 的回复工具关联本消息 ID，只回复一次 PONG SW-42。”收到回复后报告正文和消息 ID，不再回信。
+```
 
-> 调用一次 `sesswire_send`，向 `@ABCDE` 发送“PING SW-42。请用 Sesswire 的回复工具关联本消息 ID，只回复一次 PONG SW-42。”收到回复后报告正文和消息 ID，不再回信。
+把 `@ABCDE` 换成接收方短码，也可以换成角色或昵称。控制台会把回复链接到原消息。投递状态 `accepted` 表示产品已受理，不表示模型已经处理。
 
-在**原来的 Codex 会话**中看到 `PONG SW-42`，并在控制台看到这条回复关联到原消息，就验证了这次往返。每次复测换一个标记。投递状态 `accepted` 只表示原生入口已受理，不能证明 Agent 已读。
+在**原来的 Codex 会话**中看到 `PONG SW-42`，并在控制台看到这条回复关联到原消息，就验证了这次往返。每次复测换一个标记。
+
+### 4. 重命名会话与选择目标（Rename）
+
+让接收方调用 `sesswire_rename`，参数为 `{"nickname":"小舟"}`。Claude Code 使用 `mcp__sesswire__rename`。昵称只在本机路由器内有效，且必须唯一。重名时路由器会追加四位数字，后续消息可以直接使用返回的昵称。
+
+Sesswire 可以按精确短码、角色、昵称或组路由。短码指向单个会话，角色和组指向配置的目标，昵称会在断线重连后保留。详见[本地昵称](docs/protocol.md#local-nicknames)。
 
 ## Web 控制台与命令行
 
@@ -280,7 +290,7 @@ git status --short --branch
    | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` | 同 A |
 
 2. **两端配对。** 局域网默认关闭。各自在本机控制台点「网络管理」并解锁，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
-3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
+3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#2-会话接入)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
 4. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
 5. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
 
