@@ -46,7 +46,7 @@
 
 ## 快速开始
 
-以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 请看 [macOS 前台运行指南（待实机验证）](docs/operations/macos.md)。
+以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 请看 [macOS 安装与登录自启（待实机验证）](docs/operations/macos.md)。要从 Windows 上的 Codex 联系另一台电脑的 Claude Code，请看[双机联调](#去中心化组网)。
 
 ### 1. 安装路由器并选择产品
 
@@ -58,7 +58,9 @@ Set-Location -LiteralPath "$HOME\sesswire"
 .\install.ps1 -Products codex,claude
 ```
 
-已有干净的 Git 仓库可直接在其根目录执行最后一行。想自己选产品就运行 `.\install.ps1`，只装路由器用 `.\install.ps1 -NonInteractive`。需要每次登录 Windows 时自动启动，在安装命令末尾加 `-Startup`。遇到脚本执行限制或需要自定义端口，见[安装指南](docs/getting-started/install.md#install)。
+已有干净的 Git 仓库可直接在其根目录执行最后一行。运行 `.\install.ps1` 可以逐项选择产品，遇到登录自启提示 `[Y/n]` 时回车即启用。只装路由器用 `.\install.ps1 -NonInteractive`。
+
+指定 `-Products` 或 `-NonInteractive` 时，加 `-Startup` 启用当前用户登录自启，加 `-NoStartup` 关闭。省略这两个开关会保留原设置，首次安装时不会创建启动项。遇到脚本执行限制或需要自定义端口，见[安装指南](docs/getting-started/install.md#install)。
 
 安装器在独立版本目录安装依赖并运行测试。看到 `Installed Sesswire … at …\app\current` 后，路由器已在后台运行，可以关闭安装窗口。打开 [Web 控制台](http://127.0.0.1:43129/console/) 查看节点 ID，首次安装时会话列表为空很正常。也可以[从任意 PowerShell 打开控制台或查询状态](#web-控制台与命令行)。
 
@@ -210,7 +212,7 @@ git status --short --branch
 
 | 发送目标 | 路由结果 |
 | --- | --- |
-| `@ABCDE` | 精确指向本机路由器上的一个会话。即便在同一目录，新开对话也有自己的短码。 |
+| `@ABCDE` | 在已加入的本机会话和可见的邻居名片中匹配短码。重码时用 `.:@ABCDE` 指定本机，或用 `dev:@ABCDE` 指定邻居 `dev`。 |
 | `小舟` | 发给受理时持有该昵称的本机会话。之后转让昵称只影响新消息。 |
 | `project/代码审查` | 发给当前担任该角色的会话。如果 `project` 是发送方的默认或唯一作用域，可以直接写 `代码审查`。 |
 | `project/开发组` | 为明确列出的每个成员单独记录投递结果。回复只回给原发送者。 |
@@ -226,13 +228,30 @@ git status --short --branch
 
 ## 去中心化组网
 
-**可试用：节点配对与直连消息。** 两台电脑分别运行 `npm run network -- open`，即可打开本机网络管理页。局域网默认关闭，API 和控制台仍只监听 `127.0.0.1`，无需修改 `SESSWIRE_URL`。参见[双机配对指南](docs/operations/network.md)。
+### 双机联调（试用）
+
+以 **A 端 Windows 的 Codex CLI → B 端 Mac 的 Claude Code → 原 Codex 会话**为例。B 也可以用 Windows。直连收发已在同一台 Windows 电脑的两个隔离节点上验证，**Mac 和两台实体机之间的往返仍待实测**。完整命令、排障与撤销见[局域网联调指南](docs/operations/network.md)。
+
+1. **两端分别安装。** 首次安装时，在各自的 Git 仓库根目录运行下表命令。两端都会启动路由器，并设置当前用户登录自启。Mac 使用 [LaunchAgent](docs/operations/macos.md)。安装后进入各自的运行目录，执行 `npm run status`，确认节点 ID 不同。
+
+   | 电脑 | 首次安装 | 进入运行目录 |
+   | --- | --- | --- |
+   | A · Windows | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
+   | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
+   | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` | 同 A |
+
+2. **两端配对。** 局域网默认关闭。各自运行 `npm run network -- open`，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
+3. **B 共享，A 同步。** 启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。A 点「同步目录」，确认「邻居会话」中显示 B 的短码且在线。关联回复无需 A 共享。
+4. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
+5. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
+
+重新登录后，在两端运行 `npm run network -- status`，检查监听和邻居，再恢复原产品会话，用新标记[复测自动恢复](docs/operations/network.md#recovery)。IP 改变时要[更新监听与邻居地址](docs/operations/network.md#address-change)。测试结束后，可在 B [停止共享](docs/operations/network.md#revoke)。
+
+### 组网设计目标
 
 **最初组网的机器可以永久退出。** 假设 B 介绍 A 和 C 认识。一旦 A 和 C 独立建立互信，且仍有获准的可用路径，即使双方都重启，也应该能自行发现会话、收发消息，无需等 B 回来、选出新主机或取得多数节点同意。
 
 ![单机由 Sesswire 连接 Codex 与 Claude Code；规划中的局域网优先直连，失败时可经授权中继转发](docs/assets/architecture.zh-CN.svg)
-
-**当前局域网范围。** 配对会建立独立节点之间的信任关系，已支持明确共享会话名片并同步目录。直连发送与回复已在 Windows 本机隔离节点中验证。远端 ACK 只表示目标节点已落盘，尚待两台实体机验证。
 
 **共享会话名片，消息只在经过的节点留存。** 每台机器运行自己的路由器。会话名片默认不共享，管理员可以逐个发布；目录不会同步聊天记录。下表是设计目标，包含尚未实现的中继。
 
