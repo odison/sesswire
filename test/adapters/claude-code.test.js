@@ -351,37 +351,224 @@ test('Claude isolates windows, ignores child completion and clears the old displ
   assert.equal(b.line(), '● SW ' + other)
 })
 
-test('Claude shows a disconnected footer when /resume selects a session still marked ended', async () => {
+async function switchClaude(fake, from, to, reason) {
+  await fake.end(from, reason)
+  fake.setId(to)
+  fake.tick()
+  await settle()
+}
+
+function queueForA(fake) {
+  const { address, bindingId, generation } = fake.sessions.get(ids.a)
+  fake.push({ attempt: { id: '44444444-4444-4444-8444-444444444444', bindingId, generation },
+    message: { id: '66666666-6666-4666-8666-666666666666', senderShortcode: other, recipientAddress: address, body: 'only for A' } })
+}
+
+test('Claude /resume restores the same address only after the host switches away and back', async () => {
   const fake = installed()
   await fake.start(interactive)
   await settle()
-  fake.sessions.get(ids.a).nickname = '始皇'
-  fake.tick()
-  await settle()
-  assert.equal(fake.line(), '● SW 始皇 ' + target)
+  const original = { ...fake.sessions.get(ids.a) }
   const delayed = fake.responseBarrier('/v1/session/heartbeat')
   fake.heartbeat()
   await delayed.arrived
-  await fake.end(ids.a, 'clear')
+  fake.sessions.get(ids.a).nickname = '始皇'
+  const offline = fake.barrier('/v1/session/offline')
+  const end = fake.end(ids.a, 'clear')
+  await offline.arrived
+  const count = fake.calls.length
+  fake.tick()
+  fake.heartbeat()
+  assert.ok((await fake.call('identity')).deny)
+  await settle()
+  assert.equal(fake.calls.length, count, 'the host still reports A during clear')
+  assert.equal(fake.line(), '◌ SW 连接中')
   fake.setId(ids.b)
   fake.tick()
   await settle()
   assert.equal(fake.line(), '● SW ' + other)
+  offline.release()
+  await end
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.calls.at(-1).path, '/v1/session/heartbeat')
+  assert.equal(fake.calls.at(-1).payload.nativeId, ids.b)
   await fake.end(ids.b, 'resume')
   assert.equal(fake.line(), '◌ SW 连接中')
-  const calls = fake.calls.length
+  fake.tick()
+  await settle()
+  assert.equal(fake.sessions.get(ids.b).online, false)
   fake.setId(ids.a)
   fake.tick()
   await settle()
-  const refreshes = fake.refreshes.length
+  assert.equal(fake.line('original'), 'original\n● SW 始皇 ' + target)
+  const resumed = { ...fake.sessions.get(ids.a) }
+  assert.equal(resumed.address, original.address)
+  assert.notEqual(resumed.bindingId, original.bindingId)
+  assert.equal(fake.calls.filter(x => x.path.endsWith('/join')).length, 2)
   delayed.release()
   await settle()
+  assert.equal(fake.line(), '● SW 始皇 ' + target)
+  fake.setId(ids.b)
+  assert.ok((await fake.call('identity')).deny, 'resuming A must not lift B’s end guard')
+  fake.setId(ids.a)
+  queueForA(fake)
+  fake.tick()
+  await settle()
+  assert.equal(fake.results[0].outcome, 'accepted')
+  assert.equal(fake.results[0].bindingId, resumed.bindingId)
+  assert.equal(fake.calls.filter(x => x.path === 'prompt.submit').length, 1)
+  await fake.end(ids.a)
+  const calls = fake.calls.length
+  fake.setId(ids.b)
   fake.tick()
   fake.heartbeat()
   await settle()
-  assert.equal(fake.line('original'), 'original\n○ SW 已断开')
-  assert.equal(fake.refreshes.length, refreshes)
-  assert.equal(fake.calls.length, calls, 'the footer cannot reacquire an ended session')
+  assert.equal(fake.line('original'), 'original')
+  assert.equal(fake.calls.length, calls)
+})
+
+test('Claude /resume preserves leave and can be confirmed by a new native tool call', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.call('leave')
+  await switchClaude(fake, ids.a, ids.b, 'clear')
+  await fake.end(ids.b, 'resume')
+  fake.setId(ids.a)
+  const response = await fake.call('identity')
+  assert.ok(response.result)
+  assert.equal(JSON.parse(response.result).left, true)
+  const count = fake.pollCount()
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '– SW ' + target + ' 已退出')
+  assert.equal(fake.calls.filter(x => x.path.endsWith('/join')).length, 2)
+  assert.equal(fake.pollCount(), count)
+})
+
+test('Claude /resume cannot share a binding with a delayed first observation of A', async () => {
+  const fake = installed()
+  const delayed = fake.responseBarrier('/v1/session/observe')
+  await fake.start(interactive)
+  await delayed.arrived
+  const first = { ...fake.sessions.get(ids.a) }
+  await switchClaude(fake, ids.a, ids.b, 'clear')
+  await switchClaude(fake, ids.b, ids.a, 'resume')
+  const observations = fake.calls.filter(x => x.path.endsWith('/observe') && x.payload.nativeId === ids.a)
+  delayed.release()
+  await settle()
+  assert.equal(observations.length, 2)
+  assert.notEqual(observations[1].payload.runtimeId, first.runtimeId)
+  assert.equal(fake.sessions.get(ids.a).online, false, 'old observation released its exact lease')
+  fake.advance(30001)
+  fake.tick()
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.calls.filter(x => x.path.endsWith('/join') && x.payload.nativeId === ids.a).length, 1)
+})
+
+test('Claude /resume fences old callbacks even if the host returns the same ID again', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  const old = fake.responseBarrier('/v1/session/observe')
+  const leave = fake.call('leave')
+  await old.arrived
+  const beat = fake.barrier('/v1/session/heartbeat')
+  fake.heartbeat()
+  await beat.arrived
+  await switchClaude(fake, ids.a, ids.b, 'clear')
+  await switchClaude(fake, ids.b, ids.a, 'resume')
+  old.release()
+  beat.release()
+  assert.ok((await leave).deny)
+  await settle()
+  assert.equal(fake.line(), '● SW ' + target)
+  assert.equal(fake.sessions.get(ids.a).online, true)
+  assert.equal(fake.calls.some(x => x.path.endsWith('/leave')), false)
+})
+
+test('Claude closes on exit while the host is switching, before the first poll of B', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  await fake.end(ids.a, 'clear')
+  fake.setId(ids.b)
+  await fake.end(ids.b, 'prompt_input_exit')
+  assert.equal(fake.hasTimer(1000), false)
+  assert.equal(fake.hasTimer(5000), false)
+  const calls = fake.calls.length
+  fake.setId(ids.a)
+  fake.tick()
+  fake.heartbeat()
+  await settle()
+  assert.equal(fake.calls.length, calls)
+  assert.equal(fake.line('original'), 'original')
+})
+
+test('Claude /resume does not repeat an acknowledged unknown after the pre-submit ID check returns', async () => {
+  const fake = installed()
+  await fake.start(interactive)
+  await settle()
+  queueForA(fake)
+  const getId = fake.$.session.id
+  let release
+  fake.$.session.id = async () => {
+    if (fake.calls.some(x => x.path.endsWith('/start'))) {
+      fake.$.session.id = getId
+      return new Promise(resolve => { release = resolve })
+    }
+    return getId()
+  }
+  fake.tick()
+  await settle()
+  assert.ok(release)
+  await switchClaude(fake, ids.a, ids.b, 'clear')
+  await switchClaude(fake, ids.b, ids.a, 'resume')
+  assert.equal(fake.results[0]?.outcome, 'unknown')
+  release(ids.a)
+  await settle()
+  assert.equal(fake.calls.filter(x => x.path.endsWith('/result')).length, 1)
+  assert.equal(fake.calls.some(x => x.path === 'prompt.submit'), false)
+  assert.equal(fake.line(), '● SW ' + target)
+})
+
+test('Claude /resume keeps old start, native submission and result tied to their original attempt', async t => {
+  for (const phase of ['start', 'submitting', 'result']) await t.test(phase, async () => {
+    const fake = installed()
+    await fake.start(interactive)
+    await settle()
+    const first = { ...fake.sessions.get(ids.a) }
+    queueForA(fake)
+    const gate = phase === 'start' ? fake.responseBarrier('/v1/adapter/start') : null
+    if (phase === 'submitting') fake.hold()
+    if (phase === 'result') {
+      fake.setSubmitAnswer(new Error('ambiguous'))
+      fake.dropResponses('/v1/adapter/result', 2)
+    }
+    fake.tick()
+    await settle()
+    if (gate) await gate.arrived
+    await switchClaude(fake, ids.a, ids.b, 'clear')
+    assert.equal(fake.line(), '● SW ' + other)
+    await switchClaude(fake, ids.b, ids.a, 'resume')
+    assert.equal(fake.line(), '● SW ' + target)
+    gate?.release()
+    fake.release()
+    await settle()
+    fake.tick()
+    await settle()
+    assert.equal(fake.results.length, 1)
+    const result = fake.results[0]
+    assert.equal(result.runtimeId, first.runtimeId)
+    assert.equal(result.bindingId, first.bindingId)
+    assert.equal(result.nativeId, ids.a)
+    assert.equal(result.outcome, phase === 'submitting' ? 'accepted' : 'unknown')
+    for (const call of fake.calls.filter(x => x.path.endsWith('/result'))) assert.deepEqual(call.payload, result)
+    assert.equal(fake.calls.filter(x => x.path === 'prompt.submit').length, phase === 'start' ? 0 : 1)
+    assert.equal(fake.calls.filter(x => x.path.endsWith('/start')).length, 1)
+  })
 })
 
 test('Claude never republishes an earlier heartbeat over a completed leave', async () => {

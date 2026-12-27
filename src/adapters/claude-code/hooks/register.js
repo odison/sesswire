@@ -211,12 +211,13 @@ async function renewBinding($, state, caller, binding, generation) {
     const result = await request($, state, '/v1/session/heartbeat', {
       ...caller, bindingId: binding.bindingId, generation: binding.generation
     }, { timeoutMs: 1000 })
+    if (!live(state, caller.nativeId, generation)) throw new Error('native-binding-changed')
     if (!sameBinding(result?.session, caller, binding)) {
       loseBinding($, state, caller.nativeId, binding)
       state.invalid.add(caller.nativeId)
       throw new Error('router-binding-mismatch')
     }
-    if (!live(state, caller.nativeId, generation) || !sameBinding(state.bindings.get(caller.nativeId), caller, binding)) {
+    if (!sameBinding(state.bindings.get(caller.nativeId), caller, binding)) {
       throw new Error('native-binding-changed')
     }
     state.bindings.set(caller.nativeId, result.session)
@@ -224,7 +225,7 @@ async function renewBinding($, state, caller, binding, generation) {
     if (revision === state.status.revision) updateStatus($, state, 'update', result.session)
     return result.session
   } catch (error) {
-    if (error?.status === 409) loseBinding($, state, caller.nativeId, binding)
+    if (error?.status === 409 && live(state, caller.nativeId, generation)) loseBinding($, state, caller.nativeId, binding)
     else if (revision === state.status.revision && live(state, caller.nativeId, generation)) updateStatus($, state, 'fail', caller.nativeId)
     throw error
   }
@@ -251,7 +252,7 @@ async function joinAutomatically($, state, caller, session, generation) {
   try {
     result = await request($, state, '/v1/session/join', { ...caller, automatic: true })
   } catch (error) {
-    if (error.status !== 400 || error.message !== 'invalid-fields') throw error
+    if (!live(state, id, generation) || error.status !== 400 || error.message !== 'invalid-fields') throw error
     // A legacy router cannot enforce an earlier leave. Only an explicit tool
     // call may send the old form of join.
     state.autoJoin = false
@@ -283,7 +284,7 @@ async function backgroundBinding($, state, nativeId, generation) {
     if (state.autoJoin && !current.session.joined && !current.session.left) {
       current = await joinAutomatically($, state, caller, current.session, generation)
     }
-    state.retries.delete(nativeId)
+    if (live(state, nativeId, generation)) state.retries.delete(nativeId)
     return current
   } catch (error) {
     await deferRetry($, state, nativeId, generation, error)
@@ -293,6 +294,20 @@ async function backgroundBinding($, state, nativeId, generation) {
 
 function live(state, nativeId, generation = state.generation) {
   return !state.closed && generation === state.generation && !state.ending.has(nativeId)
+}
+
+// Only a fresh host ID read at the entrance to a poll or tool can confirm a
+// switch. During clear/resume Claude can still return the outgoing ID.
+function confirmSession(state, nativeId, generation) {
+  if (state.closed || generation !== state.generation || !validUuid(nativeId)) return false
+  if (state.switchingFrom) {
+    if (nativeId === state.switchingFrom) return false
+    state.switchingFrom = undefined
+    state.activeNativeId = nativeId
+    state.ending.delete(nativeId)
+    state.invalid.delete(nativeId)
+  }
+  return live(state, nativeId, generation)
 }
 
 async function releaseBinding($, state, caller, session, timeoutMs = 500) {
@@ -324,13 +339,13 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
       if (state.configInvalid) return { deny: 'router-config-invalid' }
       if (!state.base || (!state.token && !state.tokenPath) || !state.namespace || !state.runtimeId) return { deny: 'Sesswire router is not configured' }
       nativeId = await $call.session.id()
-      if (!live(state, nativeId, generation)) throw new Error('native-session-ending')
+      if (!confirmSession(state, nativeId, generation)) throw new Error('native-session-ending')
       const retry = state.retries.get(nativeId)
       if (retry && await $call.clock.now() < retry.until) return { deny: retry.conflict ? 'active-runtime-binding' : 'router-unavailable' }
       let observed
       try {
         observed = await observe($call, state, nativeId, generation)
-        state.retries.delete(nativeId)
+        if (live(state, nativeId, generation)) state.retries.delete(nativeId)
       } catch (error) {
         await deferRetry($call, state, nativeId, generation, error)
         if (state.retries.has(nativeId)) return { deny: state.retries.get(nativeId).conflict ? 'active-runtime-binding' : 'router-unavailable' }
@@ -418,17 +433,22 @@ async function registerTool($, on, state, name, path, schema, { method, readOnly
   })
 }
 
+// A submitted prompt and its receipt may outlive a visit to a conversation.
+// A later visit to the same ID must never pick up that visit's request.
+function handoffKey(runtimeId, nativeId) {
+  return runtimeId + '/' + nativeId
+}
+
 async function heartbeat($, state, generation) {
   if (state.heartbeatFlight || state.closed || generation !== state.generation || !state.base || !state.token || !state.namespace || !state.runtimeId) return
   const flight = {}
   state.heartbeatFlight = flight
   try {
     const nativeId = await $.session.id()
-    flight.nativeId = nativeId
     const retry = state.retries.get(nativeId)
     // The poller owns normal reconnects. A native prompt can keep it suspended
     // indefinitely, so the independent heartbeat may still renew its lease.
-    if (retry && (state.handoffs.get(nativeId)?.phase !== 'submitting' || await $.clock.now() < retry.until)) return
+    if (retry && (state.handoffs.get(handoffKey(state.runtimeId, nativeId))?.phase !== 'submitting' || await $.clock.now() < retry.until)) return
     const cached = state.bindings.get(nativeId)
     if (!cached || !live(state, nativeId, generation)) return
     const caller = identity(state.namespace, state.runtimeId, nativeId)
@@ -450,13 +470,9 @@ async function tick($, state, generation) {
     }
     if (state.closed || generation !== state.generation) return
     const nativeId = await $.session.id()
-    flight.nativeId = nativeId
-    // /resume can select an ID ended earlier in this same window. The existing
-    // poller cannot bind it. Do not keep an unbound footer in “connecting”.
-    if (state.pollFlight === flight && generation === state.generation && state.ending.has(nativeId)) {
-      updateStatus($, state, 'fail')
-    }
-    let handoff = state.handoffs.get(nativeId)
+    if (!confirmSession(state, nativeId, generation)) return
+    const key = handoffKey(state.runtimeId, nativeId)
+    let handoff = state.handoffs.get(key)
     if (handoff?.phase === 'submitting' || handoff?.result) return
     const observed = await backgroundBinding($, state, nativeId, generation)
     if (!observed) return
@@ -475,8 +491,8 @@ async function tick($, state, generation) {
       handoff.phase = 'claim'
     }
     if (!handoff) {
-      handoff = { caller, requestId: newId(), phase: 'claim', session: observed.session }
-      state.handoffs.set(nativeId, handoff)
+      handoff = { key, caller, requestId: newId(), phase: 'claim', session: observed.session }
+      state.handoffs.set(key, handoff)
     }
     if (!handoff.attempt) {
       let result
@@ -487,21 +503,22 @@ async function tick($, state, generation) {
           bindingId: observed.session.bindingId, generation: observed.session.generation
         }, { retrySameRequest: true })
       } catch (error) {
-        if (error?.status === 409) {
+        if (error?.status === 409 && live(state, nativeId, generation)) {
           if (error.message === 'claim-no-longer-active') {
-            if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+            if (state.handoffs.get(key) === handoff) state.handoffs.delete(key)
           }
           else loseBinding($, state, nativeId, observed.session)
         }
         throw error
       }
-      if (result?.message === null) { state.handoffs.delete(nativeId); return }
+      if (!live(state, nativeId, generation) || state.handoffs.get(key) !== handoff) return
+      if (result?.message === null) { state.handoffs.delete(key); return }
       const attempt = result?.attempt
       const message = result?.message
       if (!attempt || !validUuid(attempt.id) || !validUuid(attempt.bindingId) || !Number.isSafeInteger(attempt.generation) ||
           attempt.requiresStart !== true || attempt.bindingId !== observed.session.bindingId || attempt.generation !== observed.session.generation ||
           !message || !validUuid(message.id) || message.recipientAddress !== observed.session.address || messageBodyError(message.body)) {
-        state.handoffs.delete(nativeId)
+        state.handoffs.delete(key)
         state.invalid.add(nativeId)
         updateStatus($, state, 'fail', nativeId)
         return
@@ -512,10 +529,12 @@ async function tick($, state, generation) {
       handoff.phase = 'prepared'
     }
     const stopBeforeSubmit = async evidence => {
+      // The end hook can already have queued or drained this exact outcome.
+      if (handoff.result) return
       if (handoff.started) {
         cacheResult($, state, handoff, 'unknown', evidence)
         await report($, state, handoff)
-      } else if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+      } else if (state.handoffs.get(key) === handoff) state.handoffs.delete(key)
     }
     if (await $.session.id() !== nativeId || !live(state, nativeId, generation)) {
       await stopBeforeSubmit('native-identity-changed-before-submit')
@@ -538,8 +557,8 @@ async function tick($, state, generation) {
           ...handoff.caller, attemptId: handoff.attempt.id, bindingId: handoff.attempt.bindingId, generation: handoff.attempt.generation
         }, { retrySameRequest: true })
       } catch (error) {
-        if (error?.status === 409) {
-          if (state.handoffs.get(nativeId) === handoff) state.handoffs.delete(nativeId)
+        if (error?.status === 409 && live(state, nativeId, generation)) {
+          if (state.handoffs.get(key) === handoff) state.handoffs.delete(key)
           if (error.message === 'stale-runtime-binding' || error.message === 'session-not-observed') loseBinding($, state, nativeId, handoff.session)
         }
         throw error
@@ -601,12 +620,11 @@ function cacheResult($, state, handoff, outcome, evidence) {
   // invocation still leaves the durable started attempt unknown, never replayed.
   handoff.result ??= resultPayload(handoff, outcome, evidence)
   handoff.phase = 'result'
-  state.handoffs.set(handoff.caller.nativeId, handoff)
+  state.handoffs.set(handoff.key, handoff)
   // End may have cancelled the normal timer while start acknowledgement was
   // in flight. Arm draining only once a concrete result exists.
   if (!state.timer) {
-    const generation = state.generation
-    state.timer = $.clock.every(1000, () => { void tick($, state, generation) })
+    state.timer = $.clock.every(1000, () => { void tick($, state, state.generation) })
   }
 }
 
@@ -615,7 +633,7 @@ async function report($, state, handoff) {
   handoff.reporting = (async () => {
     const result = await request($, state, '/v1/adapter/result', handoff.result, { retrySameRequest: true })
     if (result?.recorded !== true) throw new Error('invalid-result-response')
-    if (state.handoffs.get(handoff.caller.nativeId) === handoff) state.handoffs.delete(handoff.caller.nativeId)
+    if (state.handoffs.get(handoff.key) === handoff) state.handoffs.delete(handoff.key)
   })()
   try { await handoff.reporting } finally { handoff.reporting = undefined }
 }
@@ -623,7 +641,7 @@ async function report($, state, handoff) {
 export function register(on) {
   const state = { status: createStatusLine(), base: undefined, token: undefined, namespace: undefined, runtimeId: undefined,
     timer: undefined, heartbeatTimer: undefined, pollFlight: undefined, heartbeatFlight: undefined,
-    closed: false, activeNativeId: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
+    closed: false, activeNativeId: undefined, switchingFrom: undefined, ending: new Set(), seen: new Set(), lost: new Set(), invalid: new Set(),
     generation: 0, bindings: new Map(), handoffs: new Map(), retries: new Map() }
 
   on('ui.render', { component: 'StatusLine' }, ($, event, next) => next(state.status.render(event)))
@@ -631,21 +649,32 @@ export function register(on) {
   on('session.end', async ($, event, next) => {
     const nativeId = event?.sessionId
     const alreadyEnding = state.ending.has(nativeId)
-    const endsActive = !state.activeNativeId || state.activeNativeId === nativeId
+    const endsActive = !state.activeNativeId || state.activeNativeId === nativeId ||
+      (state.switchingFrom && !alreadyEnding)
     const binding = state.bindings.get(nativeId)
+    const key = handoffKey(state.runtimeId, nativeId)
+    const switching = event?.reason === 'clear' || event?.reason === 'resume'
     // These guards must change before the first await: in-flight operations
     // cannot republish or use the ending identity while cleanup is pending.
     state.ending.add(nativeId)
     state.bindings.delete(nativeId)
     state.retries.delete(nativeId)
-    if (endsActive && !alreadyEnding) updateStatus($, state, 'reset', event.reason === 'clear' || event.reason === 'resume')
-    const handoff = state.handoffs.get(nativeId)
-    if (handoff && !['start', 'started', 'submitting'].includes(handoff.phase) && !handoff.result) state.handoffs.delete(nativeId)
-    if (state.pollFlight?.nativeId === nativeId) state.pollFlight = undefined
-    if (state.heartbeatFlight?.nativeId === nativeId) state.heartbeatFlight = undefined
-    if (!alreadyEnding && endsActive && event?.reason !== 'clear' && event?.reason !== 'resume') {
-      state.closed = true
+    if (endsActive && !state.closed && (!alreadyEnding || !switching)) {
       state.generation++
+      state.pollFlight = state.heartbeatFlight = undefined
+      state.closed = !switching
+      state.activeNativeId = nativeId
+      state.switchingFrom = switching ? nativeId : undefined
+      // The router reuses an online lease for the same runtime. A delayed
+      // observe or offline from this visit must not own the next visit's lease.
+      if (switching) state.runtimeId = 'claude-' + newId()
+      updateStatus($, state, 'reset', switching)
+    }
+    const handoff = state.handoffs.get(key)
+    if (handoff?.phase === 'started') cacheResult($, state, handoff, 'unknown', 'native-identity-changed-before-submit')
+    // A late start acknowledgement can still record unknown on its own key.
+    if (handoff && handoff.phase !== 'submitting' && !handoff.result) state.handoffs.delete(key)
+    if (state.closed) {
       if (![...state.handoffs.values()].some(item => item.phase === 'submitting' || item.result)) {
         state.timer?.cancel()
         state.timer = undefined
@@ -659,7 +688,7 @@ export function register(on) {
         ? (remainingMs >= 100 ? Math.min(500, Math.floor(remainingMs - 50)) : 0)
         : 500
       if (timeoutMs > 0 && typeof nativeId === 'string' && binding && state.base && state.token && state.namespace && state.runtimeId) {
-        await releaseBinding($, state, identity(state.namespace, state.runtimeId, nativeId), binding, timeoutMs)
+        await releaseBinding($, state, identity(state.namespace, binding.runtimeId, nativeId), binding, timeoutMs)
       }
     } catch {}
     return next(event)
@@ -708,11 +737,11 @@ export function register(on) {
 
       if (state.timer) state.timer.cancel()
       if (state.heartbeatTimer) state.heartbeatTimer.cancel()
-      const started = ++state.generation
+      state.generation++
       if (state.base && (state.token || state.tokenPath) && state.namespace && event?.isInteractive !== false && event?.agentId == null) {
-        state.timer = $.clock.every(1000, () => { void tick($, state, started) })
-        state.heartbeatTimer = $.clock.every(5000, () => { void heartbeat($, state, started) })
-        if (event?.isInteractive === true) void tick($, state, started)
+        state.timer = $.clock.every(1000, () => { void tick($, state, state.generation) })
+        state.heartbeatTimer = $.clock.every(5000, () => { void heartbeat($, state, state.generation) })
+        if (event?.isInteractive === true) void tick($, state, state.generation)
       } else updateStatus($, state, 'fail')
     } catch {
       // Registration errors are surfaced by the host. Do not start a partially configured poller.

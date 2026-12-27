@@ -120,7 +120,7 @@ The plugin adds the Sesswire address below the original terminal status text thr
 
 Rendering reads only the current window's cached label. Observations, heartbeats and tool results refresh it when the label changes. The address stays visible during a disconnect, with an offline marker until the binding recovers. A competing runtime shows as connecting. Session switches clear the previous address immediately. Subagent completion does not switch the displayed session. Use `mcp__sesswire__identity` to check membership when the footer is hidden.
 
-If `/resume` returns to an ID already ended in the same Claude process, the adapter cannot bind it again in that process. The footer shows `○ SW 已断开` without a cached address. Resume the conversation in a new Claude process to reconnect.
+After `/clear` or `/resume` the plugin waits for Claude to report a different session ID. Returning to an earlier conversation restores its address, nickname and membership, including a previous decision to leave. Each visit has a separate runtime binding. Pending receipts stay with the original delivery attempt.
 
 ### Qoder launcher
 
