@@ -47,7 +47,7 @@ See the [compatibility matrix](docs/harness-compatibility.md) for verification c
 
 ## Quick start
 
-These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. See [macOS setup and login startup](docs/operations/macos.md) (Chinese, pending verification on a Mac) or [test a conversation across two computers](#decentralized-networking).
+These steps are for a fresh Windows installation. If you already have a router or database, read [Upgrades and rollback](#upgrades-and-rollback) first. macOS installation has been verified on a Mac. See the [macOS quick start](#macos-quick-start) or [test a conversation across two computers](#decentralized-networking).
 
 ### 1. Install the router and select products
 
@@ -64,6 +64,21 @@ Already have a clean clone? Run just the last line from its root. Run `.\install
 With `-Products` or `-NonInteractive`, add `-Startup` to enable startup at sign-in for the current user or `-NoStartup` to disable it. Omitting both preserves the existing setting and leaves startup off on a fresh install. See the [Windows guide](docs/getting-started/install.md#install) for script restrictions and custom ports.
 
 The installer installs dependencies and runs tests in a separate version directory. When you see `Installed Sesswire … at …\app\current`, the router is running in the background. You can close the installer window. Open the [web console](http://127.0.0.1:43129/console/) to check the node ID. A fresh install has no sessions yet. You can also [open the console or check status from PowerShell](#web-console-and-cli).
+
+### macOS quick start
+
+Install Git, Node.js 24 or later and npm. Sign in to Claude Code and confirm it can chat. In Terminal, run:
+
+```sh
+git clone https://github.com/odison/sesswire.git "$HOME/sesswire"
+cd "$HOME/sesswire"
+sh ./install.sh --startup --products claude
+cd "$HOME/Library/Application Support/Sesswire/app/current"
+npm run service -- status
+npm run status
+```
+
+This installs the Claude Code integration, starts the router and configures it to start when the current macOS user signs in. After `Background service: healthy` and the local node ID appear, open the [local console](http://127.0.0.1:43129/console/). Select **网络管理** there to pair another computer or share a session. See the [macOS operations guide](docs/operations/macos.md) for options, upgrades and troubleshooting.
 
 **Which folder can I move?**
 
@@ -244,14 +259,14 @@ The router resolves the target when it accepts the message. Unknown names never 
 
 ### Test a LAN round trip (experimental)
 
-Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive the reply in the original Codex session. B can also run Windows. We verified direct delivery and replies between isolated routers on Windows loopback. **Testing on a Mac and between two physical machines is still pending.** See the [LAN guide](docs/operations/network.md) (Chinese) for CLI commands, troubleshooting and revocation.
+Send from **Codex CLI on Windows (A) to Claude Code on a Mac (B)** and receive the reply in the original Codex session. B can also run Windows. Mac installation, Claude Code send and reply, and the Windows-to-Mac LAN round trip have been tested. See the [LAN guide](docs/operations/network.md) (Chinese) for CLI commands, troubleshooting and revocation.
 
 1. **Install on both computers.** For fresh installs, run the command for each machine from its own Git checkout. These commands start each router now and at sign-in for the current user. The Mac uses a [LaunchAgent](docs/operations/macos.md). Switch to each installed directory, run `npm run status` and check that the node IDs differ.
 
    | Computer | Install | Switch to the installed directory |
    | --- | --- | --- |
    | A · Windows | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
-   | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
+   | B · Mac (tested) | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
    | B · Windows alternative | `.\install.ps1 -Products claude -Startup` | Same as A |
 
 2. **Pair the routers.** LAN access is off by default. On each computer, open **网络管理** in the local dashboard and unlock management. Select each machine’s private IPv4 address, enable LAN access and allow the other computer through the firewall on the selected TCP port (default `43130`). On B, allow a request. On A, enter B’s address and request pairing. Compare the full node IDs and public key fingerprints on both screens, name B `dev` on A and A `desk` on B, then confirm and check the connection in both directions. Keep the API, console and `SESSWIRE_URL` local to each machine on `127.0.0.1`.

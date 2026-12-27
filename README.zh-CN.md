@@ -46,7 +46,7 @@
 
 ## 快速开始
 
-以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 请看 [macOS 安装与登录自启（待实机验证）](docs/operations/macos.md)。要从 Windows 上的 Codex 联系另一台电脑的 Claude Code，请看[双机联调](#去中心化组网)。
+以下步骤适用于首次安装的 Windows 电脑。已有路由器或数据库，请先看[升级与回退](#升级与回退)。Mac 首次安装步骤已在实机验证，详见下方[macOS 快速安装](#macos-快速安装)。要从 Windows 上的 Codex 联系另一台电脑的 Claude Code，请看[双机联调](#去中心化组网)。
 
 ### 1. 安装路由器并选择产品
 
@@ -63,6 +63,21 @@ Set-Location -LiteralPath "$HOME\sesswire"
 指定 `-Products` 或 `-NonInteractive` 时，加 `-Startup` 启用当前用户登录自启，加 `-NoStartup` 关闭。省略这两个开关会保留原设置，首次安装时不会创建启动项。遇到脚本执行限制或需要自定义端口，见[安装指南](docs/getting-started/install.md#install)。
 
 安装器在独立版本目录安装依赖并运行测试。看到 `Installed Sesswire … at …\app\current` 后，路由器已在后台运行，可以关闭安装窗口。打开 [Web 控制台](http://127.0.0.1:43129/console/) 查看节点 ID，首次安装时会话列表为空很正常。也可以[从任意 PowerShell 打开控制台或查询状态](#web-控制台与命令行)。
+
+### macOS 快速安装
+
+准备 Git、Node.js 24 或更高版本及 npm，并确认 Claude Code 已登录、能正常对话。在终端中执行：
+
+```sh
+git clone https://github.com/odison/sesswire.git "$HOME/sesswire"
+cd "$HOME/sesswire"
+sh ./install.sh --startup --products claude
+cd "$HOME/Library/Application Support/Sesswire/app/current"
+npm run service -- status
+npm run status
+```
+
+安装会接入 Claude Code，启动后台路由器，并设置当前 macOS 用户登录时自动启动。看到 `Background service: healthy` 和本机节点 ID 后，可打开[本机控制台](http://127.0.0.1:43129/console/)。要配对另一台电脑或共享会话，点控制台里的「网络管理」。完整选项、升级和排障见 [macOS 安装与运行指南](docs/operations/macos.md)。
 
 **安装后，哪个文件夹能移动？**
 
@@ -243,14 +258,14 @@ git status --short --branch
 
 ### 双机联调（试用）
 
-以 **A 端 Windows 的 Codex CLI → B 端 Mac 的 Claude Code → 原 Codex 会话**为例。B 也可以用 Windows。直连收发已在同一台 Windows 电脑的两个隔离节点上验证，**Mac 和两台实体机之间的往返仍待实测**。完整命令、排障与撤销见[局域网联调指南](docs/operations/network.md)。
+以 **A 端 Windows 的 Codex CLI → B 端 Mac 的 Claude Code → 原 Codex 会话**为例。B 也可以用 Windows。Mac 安装、Claude Code 收发以及 Windows 与 Mac 的局域网往返已经实测通过。完整命令、排障与撤销见[局域网联调指南](docs/operations/network.md)。
 
 1. **两端分别安装。** 首次安装时，在各自的 Git 仓库根目录运行下表命令。两端都会启动路由器，并设置当前用户登录自启。Mac 使用 [LaunchAgent](docs/operations/macos.md)。安装后进入各自的运行目录，执行 `npm run status`，确认节点 ID 不同。
 
    | 电脑 | 首次安装 | 进入运行目录 |
    | --- | --- | --- |
    | A · Windows | `.\install.ps1 -Products codex -Startup` | `Set-Location -LiteralPath "$env:LOCALAPPDATA\Sesswire\app\current"` |
-   | B · Mac | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
+   | B · Mac（已实测） | `sh ./install.sh --startup --products claude` | `cd "$HOME/Library/Application Support/Sesswire/app/current"` |
    | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` | 同 A |
 
 2. **两端配对。** 局域网默认关闭。各自在本机控制台点「网络管理」并解锁，选择本机私有 IPv4 并启用监听，在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。B 点「允许请求 2 分钟」，A 填 B 的地址发起配对。双方核对对方的节点 ID 和完整公钥指纹，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自确认后点「检查连接」。API 和控制台仍在 `127.0.0.1`，不要将 `SESSWIRE_URL` 指向对方。
