@@ -247,6 +247,8 @@ for (const stage of ['marker', 'applied', 'starting', 'repeat']) {
     }
     const actual = await readFile(config, 'utf8')
     assert.equal(actual.includes('[mcp_servers.sesswire]'), stage !== 'marker')
+    assert.equal(actual.includes('tui_extensions_statusline = true'), stage !== 'marker')
+    assert.equal(actual.includes('tool = "sesswire_statusline"'), stage !== 'marker')
     // The next invocation must also keep a user's unrelated comment.
     await writeFile(config, '# user\r\n' + actual)
     const recover = () => withInstallation(root, (paths, state) => assert.equal(state.current, stage === 'repeat' ? one : null),

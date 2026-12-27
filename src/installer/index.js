@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { configure, integrations, migrationChanges, reverseMigration } from './products.js'
+import { loadCodexToml } from './codex.js'
 import { selectProducts } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
@@ -106,9 +107,14 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
     if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')
-  }, (paths, state, current) => recoverDatabase(root, paths, state, current, service, values['confirm-message-loss'], async plan => {
-    if (!plan) return
-    const record = await integrations(root)
-    await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record, rollback: true })
-  }))
+  }, (paths, state, current) => {
+    // Resolve from verified version directories before recovery unlinks the candidate.
+    const versions = [current, state.current, state.previous].filter(Boolean)
+    loadCodexToml(...versions.map(id => join(paths.versions, id)))
+    return recoverDatabase(root, paths, state, current, service, values['confirm-message-loss'], async plan => {
+      if (!plan) return
+      const record = await integrations(root)
+      await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record, rollback: true })
+    })
+  })
 }

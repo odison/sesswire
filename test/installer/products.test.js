@@ -101,7 +101,8 @@ test('activation failure rolls back and uninstall preserves later changes with a
   await writeFile(codex, changed)
   await writeFile(copilot, (await readFile(copilot, 'utf8')).replace('"experimental": true', '"experimental": false'))
   await apply({}, ['codex', 'copilot'])
-  assert.equal(await readFile(codex, 'utf8'), changed)
+  // The modified MCP stays, but the two independent status settings go away.
+  assert.equal(await readFile(codex, 'utf8'), changed.slice(0, changed.indexOf('[features]')))
   assert.deepEqual(readJson(await readFile(copilot, 'utf8')), { experimental: false })
   assert.equal(warnings.length, 2)
 })
