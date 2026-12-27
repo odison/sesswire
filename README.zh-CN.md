@@ -9,7 +9,9 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#快速开始">首次安装</a> · <a href="#web-控制台与命令行">控制台与启停</a> · <a href="#升级与回退">升级与回退</a> · <a href="docs/operations/macos.md">macOS</a> · <a href="#去中心化组网">组网</a> · <a href="#文档导航">文档</a></p>
 
-**当前支持 Windows 单机通信。** 你可以从 Codex CLI 给 Claude Code 发消息，在原来的 Codex 会话中收到回复。局域网配对和直连消息可试用。
+**Windows 与 macOS 均已实机验证。** Mac 安装、登录自启、Claude Code 收发及 Windows→Mac 局域网往返均已实测。局域网配对和直连消息仍属实验性。
+
+**由 Codex 和 Claude Code 共同设计。**
 
 ## 为什么用 Sesswire？
 
@@ -45,6 +47,13 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | CodeBuddy | 探针阶段 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
+
+## 文档导航
+
+- **安装与升级：** [Windows 安装、升级与回退](docs/getting-started/install.md) · [卸载](docs/getting-started/install.md#uninstall) · [macOS 安装与运行](docs/operations/macos.md)
+- **运行与组网：** [控制台与 CLI](docs/operations/windows.md#console-cli) · [角色与组](docs/operations/windows.md#roles-groups) · [自动恢复](docs/operations/windows.md#automatic-recovery) · [节点身份与数据库升级](docs/operations/windows.md#node-identity-upgrades) · [局域网运维](docs/operations/network.md)
+- **产品兼容性：** [支持范围与验证标准](docs/harness-compatibility.md)
+- **开发适配器：** [架构与源码索引](docs/architecture.md) · [协议说明](docs/protocol.md) · [适配器契约](docs/adapter-contract.md) · [工程历史](docs/archive/engineering-history/)
 
 ## 快速开始
 
@@ -306,9 +315,3 @@ git status --short --branch
 | 后续 | 增加获准中继和备用路径，并通过邻居故障和网络分区验收，确认节点可独立运行。 |
 
 具体阶段和验收门槛见[局域网交付顺序](docs/lan-peering.md#delivery-stages)。运行 `npm run bench:relay` 可使用临时数据库和模拟 Qoder 输入流复测延迟与吞吐。
-
-## 文档导航
-
-- **使用 Sesswire：** [Windows 安装与启用](docs/getting-started/install.md) · [卸载说明](docs/getting-started/install.md#uninstall) · [角色与组](docs/operations/windows.md#roles-groups) · [控制台与 CLI](docs/operations/windows.md#console-cli)
-- **维护路由器：** [自动恢复](docs/operations/windows.md#automatic-recovery) · [节点身份与数据库升级](docs/operations/windows.md#node-identity-upgrades)
-- **开发适配器：** [架构与源码索引](docs/architecture.md) · [协议说明](docs/protocol.md) · [适配器契约](docs/adapter-contract.md) · [工程历史](docs/archive/engineering-history/)

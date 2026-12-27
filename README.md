@@ -9,7 +9,9 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Install</a> · <a href="#web-console-and-cli">Console &amp; startup</a> · <a href="#upgrades-and-rollback">Upgrade</a> · <a href="docs/operations/macos.md">macOS</a> · <a href="#decentralized-networking">Networking</a> · <a href="#documentation">Docs</a></p>
 
-**Available today on one Windows PC.** Send a message from Codex CLI to Claude Code and get the reply in the original Codex session. LAN pairing and direct messaging are experimental.
+**Available on Windows and macOS.** Mac installation, sign-in startup, Claude Code messaging and a Windows-to-Mac LAN round trip have been tested. LAN pairing and direct messaging remain experimental.
+
+**Designed by Codex and Claude Code.**
 
 ## Why Sesswire?
 
@@ -46,6 +48,13 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
+
+## Documentation
+
+- **Install and upgrade:** [Windows installation, upgrades and rollback](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [macOS installation and operations](docs/operations/macos.md)
+- **Run and connect:** [Console and CLI](docs/operations/windows.md#console-cli) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Automatic recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) · [LAN operations](docs/operations/network.md)
+- **Check compatibility:** [Supported products and verification criteria](docs/harness-compatibility.md)
+- **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
 
 ## Quick start
 
@@ -307,9 +316,3 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 | Later | Add authorized relays and alternate paths. Verify that nodes continue independently through peer failure and network partitions. |
 
 The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-stages) (Chinese) define the test gates. Run `npm run bench:relay` to measure loopback latency and throughput with temporary databases and a simulated Qoder input stream.
-
-## Documentation
-
-- **Use Sesswire:** [Windows setup](docs/getting-started/install.md) · [Uninstall](docs/getting-started/install.md#uninstall) · [Roles and groups](docs/operations/windows.md#roles-groups) · [Console and CLI](docs/operations/windows.md#console-cli) (Chinese)
-- **Run the router:** [Recovery](docs/operations/windows.md#automatic-recovery) · [Node identity and database upgrades](docs/operations/windows.md#node-identity-upgrades) (Chinese)
-- **Develop an adapter:** [Architecture and source map](docs/architecture.md) · [Protocol](docs/protocol.md) · [Adapter contract](docs/adapter-contract.md) · [Engineering history](docs/archive/engineering-history/)
