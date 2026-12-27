@@ -2,6 +2,7 @@ param(
   [int]$Port,
   [string]$Namespace,
   [switch]$Startup,
+  [switch]$NoStartup,
   [switch]$AllowDirty,
   [switch]$Rollback,
   [string[]]$Products,

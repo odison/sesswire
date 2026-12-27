@@ -42,7 +42,7 @@ async function fixture(t) {
   return { root, warnings, path, install, remove, legacy, check, args }
 }
 
-test('startup is opt-in, uses bin/start.ps1 and tolerates repeated updates and removal', { skip: !windows }, async t => {
+test('unspecified startup preserves bin/start.ps1 and never creates a missing shortcut', { skip: !windows }, async t => {
   const { warnings, path, install, remove, check } = await fixture(t)
   install(true)
   check()
@@ -53,6 +53,19 @@ test('startup is opt-in, uses bin/start.ps1 and tolerates repeated updates and r
   await assert.rejects(readFile(path), { code: 'ENOENT' })
   remove()
   install()
+  await assert.rejects(readFile(path), { code: 'ENOENT' })
+  assert.deepEqual(warnings, [])
+})
+
+test('declining sign-in removes only a matching installed shortcut and is idempotent', { skip: !windows }, async t => {
+  const { warnings, path, install, legacy } = await fixture(t)
+  for (const create of [() => install(true), () => legacy()]) {
+    create()
+    await readFile(path)
+    install(false)
+    await assert.rejects(readFile(path), { code: 'ENOENT' })
+  }
+  install(false)
   await assert.rejects(readFile(path), { code: 'ENOENT' })
   assert.deepEqual(warnings, [])
 })
@@ -91,7 +104,7 @@ test('keeps user changes and unrelated checkouts on both installation and remova
   ]) {
     legacy(directory, changes)
     const bytes = await readFile(path)
-    for (const action of [() => install(true), remove]) {
+    for (const action of [() => install(true), () => install(false), remove]) {
       action()
       assert.deepEqual(await readFile(path), bytes)
       assert.match(warnings.pop(), /Sesswire\.lnk/)

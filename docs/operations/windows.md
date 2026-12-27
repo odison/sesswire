@@ -128,6 +128,23 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 
 主机固定为 `127.0.0.1`。缺少 `SESSWIRE_TOKEN` 时，适配器只读取本机数据目录中已有的 `router.token`，不会创建凭据。
 
+<a id="windows-login"></a>
+
+## 登录自启管理
+
+交互安装时，产品选择结束后会询问是否在当前用户登录 Windows 时启动路由器。`[Y/n]` 表示回车默认开启，输入 `n` 关闭。关闭登录自启后，安装器仍会启动本次路由器。如需立即停服，使用[固定停止入口](../getting-started/install.md#upgrade)。
+
+要修改已有独立安装的选择，在**与已安装版本对应的干净源码目录**按需选一条命令。它们会运行安装器并保留已有产品选择。如果已更新源码，请先阅读[升级步骤](../getting-started/install.md#update)。
+
+| 目的 | PowerShell 命令 |
+| --- | --- |
+| 登录时自动启动 | `.\install.ps1 -NonInteractive -Startup` |
+| 取消登录自启 | `.\install.ps1 -NonInteractive -NoStartup` |
+
+在 Windows 按 `Win+R`，输入 `shell:startup` 查看当前用户的启动文件夹。开启后应有 `Sesswire.lnk`，在快捷方式属性里可以看到 PowerShell 调用 `%LOCALAPPDATA%\Sesswire\bin\start.ps1`。下次登录后，按[本机控制台与 CLI](#console-cli)运行 `npm run status` 检查节点 ID。验证前请勿运行 `open-console`，它可能自行启动路由器。
+
+关闭时仅移除与本安装的 `bin` 或旧版 `app\current` 入口完全匹配的快捷方式。遇到手工改过的同名项或指向源码仓库的旧项，安装器会保留并警告。请核对来源，以免旧快捷方式继续在登录时启动程序。仅执行 `-NonInteractive`、指定产品或回退时，省略两个自启开关会沿用已有设置。单独卸载产品不影响自启，全部卸载会移除匹配的启动项。
+
 <a id="automatic-recovery"></a>
 
 ## 本机自动恢复

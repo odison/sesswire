@@ -27,6 +27,26 @@ async function profile(t) {
   return { root, port, options }
 }
 
+test('opposite sign-in flags fail before touching the installation', async t => {
+  const { root, options } = await profile(t)
+  await assert.rejects(install(['--startup', '--no-startup'], options), /--startup.*--no-startup/)
+  await assert.rejects(readdir(root), { code: 'ENOENT' })
+})
+
+test('install.ps1 forwards the explicit Windows startup choice to Node', { skip: process.platform !== 'win32' }, async t => {
+  const { root } = await profile(t)
+  const script = join(import.meta.dirname, '../../install.ps1')
+  // Copy just the wrapper and capture argv, without ever calling the real installer.
+  await mkdir(join(root, 'scripts'), { recursive: true })
+  await writeFile(join(root, 'install.ps1'), await readFile(script))
+  await writeFile(join(root, 'scripts/install.js'), 'console.log(JSON.stringify(process.argv.slice(2)))')
+  for (const [option, flag] of [['-Startup', '--startup'], ['-NoStartup', '--no-startup']]) {
+    const output = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      join(root, 'install.ps1'), '-NonInteractive', option], { windowsHide: true, encoding: 'utf8' })
+    assert.deepEqual(JSON.parse(output).sort(), [flag, '--non-interactive'].sort())
+  }
+})
+
 test('conflicting environment settings stop installation before creating the data directory or selecting products', async t => {
   const { root, port, options } = await profile(t)
   const args = ['--products', 'invalid', '--port', String(port), '--namespace', 'wanted']

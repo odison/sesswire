@@ -37,6 +37,7 @@ function updateStartup(root, mode, { startupDirectory, warn = console.warn }) {
 }
 
 export function configureStartup(root, options = {}) {
+  if (options.enabled === false) return removeStartup(root, options)
   updateStartup(root, options.enabled ? undefined : '-MigrateOnly', options)
 }
 

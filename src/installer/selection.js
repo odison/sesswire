@@ -41,6 +41,17 @@ async function confirm(ask, question, defaultYes = false) {
   }
 }
 
+function interactiveInstall(values, ask) {
+  return !!ask && !values['non-interactive'] && !values.rollback && values.uninstall === undefined &&
+    values.products === undefined && values['no-auto-join'] === undefined
+}
+
+export async function selectWindowsStartup(values, ask) {
+  if (values.startup) return true
+  if (values['no-startup']) return false
+  if (interactiveInstall(values, ask)) return confirm(ask, 'Start Sesswire automatically when you sign in to Windows?', true)
+}
+
 // Keep explicit OpenCode selections even on repeat installs so conflicts remain fatal.
 export async function selectProducts(values, { ask, detected, existing = {} } = {}) {
   const result = { install: {}, remove: [], all: false, experimental: false }
@@ -56,7 +67,7 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
     return result
   }
 
-  const interactive = !explicit && !values['non-interactive'] && !!ask
+  const interactive = interactiveInstall(values, ask)
   const disabled = values['no-auto-join'] === undefined ? [] : list(values['no-auto-join'], 'no-auto-join')
   const selected = interactive ? detected ?? products.filter(productCommand)
     : values.products === undefined ? disabled : list(values.products, 'products')

@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises'
 import { configure, integrations, migrationChanges, reverseMigration } from './products.js'
 import { loadCodexToml } from './codex.js'
 import { hasCopilotWrapper } from './copilot.js'
-import { selectProducts } from './selection.js'
+import { selectProducts, selectWindowsStartup } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
 import { applyProducts, offline, previousRelease, recoverDatabase, upgrade } from './upgrade.js'
@@ -48,13 +48,15 @@ async function targetSettings(root, values, state, readUser) {
 
 export async function install(args, { readUser = readUserEnvironment, startupDirectory } = {}) {
   const { values } = parseArgs({ args, options: {
-    port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' },
+    port: { type: 'string' }, namespace: { type: 'string' }, startup: { type: 'boolean' }, 'no-startup': { type: 'boolean' },
     products: { type: 'string' }, 'no-auto-join': { type: 'string' }, uninstall: { type: 'string' },
     'accept-experimental': { type: 'boolean' }, 'non-interactive': { type: 'boolean' },
     'confirm-upgrade': { type: 'boolean' }, 'previous-commit': { type: 'string' }, 'confirm-message-loss': { type: 'string' },
     'allow-dirty': { type: 'boolean' }, rollback: { type: 'boolean' }
   } })
+  if (values.startup && values['no-startup']) throw new Error('Do not combine --startup and --no-startup.')
   if (!windows && values.startup) throw new Error('--startup is Windows only')
+  if (!windows && values['no-startup']) throw new Error('--no-startup is Windows only')
   const { root } = localPaths()
   // Reject stale overrides even before creating the installation directories or lock.
   // Recovery under the lock may restore a different router.json, so resolve again there.
@@ -78,9 +80,11 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     let record = await integrations(root)
     const terminal = process.stdin.isTTY && process.stdout.isTTY && !values['non-interactive']
       ? createInterface({ input: process.stdin, output: process.stdout }) : undefined
-    let selection
+    let selection, startup
     try {
-      selection = await selectProducts(values, { ask: terminal?.question.bind(terminal), existing: record.data.products })
+      const ask = terminal?.question.bind(terminal)
+      selection = await selectProducts(values, { ask, existing: record.data.products })
+      if (windows) startup = await selectWindowsStartup(values, ask)
     } finally { terminal?.close() }
     if (values.rollback && state.migration) selection = reverseMigration(record, state.migration)
     const migration = migrationChanges(record, selection)
@@ -111,7 +115,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     }
     const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous, beforeRollback,
       previousSettings: configured ? existing : settings, migration })
-    if (windows) configureStartup(root, { startupDirectory, enabled: values.startup })
+    if (windows) configureStartup(root, { startupDirectory, enabled: startup })
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))
     console.log('Installed Sesswire ' + id + ' at ' + paths.current)
     if (!windows) console.log('Run npm run supervisor from this directory to start the foreground service.')

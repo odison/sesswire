@@ -30,9 +30,26 @@ Set-Location -LiteralPath "$HOME\sesswire"
 ```
 
 - 只安装路由器用 `.\install.ps1 -NonInteractive`。重复安装保留已有选择，省略某个产品不会将它卸载。自动加入还需要相应适配器支持，见[第 3 节](#connect)。
-- `-Startup` 可选。在当前用户的 Windows 启动文件夹创建 `Sesswire.lnk`，登录时通过 `bin\start.ps1` 启动守护进程。省略该选项时，安装器只会把匹配的旧版 `app\current` 快捷方式更新到固定入口，不会新建启动项。
 - 需要定制端口和命名空间时加 `-Port 43131 -Namespace local`。安装器把这两个值保存在数据目录的 `router.json`。启动脚本优先使用当前进程的 `SESSWIRE_URL` 或 `SESSWIRE_PORT`，命名空间由 `SESSWIRE_NAMESPACE` 单独覆盖。未设置的项从文件读取，缺失时使用默认值。地址固定为 `127.0.0.1`，配置无效时会报错。安装或回退前会核对当前进程和 Windows 用户级的这三个变量。与目标不一致时，按提示更正或[移除旧变量](#legacy-env)，重开终端和产品后再试。下文以默认端口 `43129` 和命名空间 `local` 为例。
 - PowerShell 若禁止运行脚本，可用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`。有未提交改动时脚本会拒绝安装。仅限开发调试时可加 `-AllowDirty`，此时版本目录带 `-dirty` 后缀。
+
+### Windows 登录时自动启动
+
+在交互式 PowerShell 中运行 `.\install.ps1`，选完产品后还会看到下面的问题。即使没有选中任何产品，也可设置路由器自启。
+
+```text
+Start Sesswire automatically when you sign in to Windows? [Y/n]
+```
+
+按 **回车** 或输入 `y`，安装成功后会在当前用户的 Windows 启动文件夹创建或更新 `Sesswire.lnk`。下次登录时，它通过 `bin\start.ps1` 启动路由器。输入 `n` 会移除与本次安装匹配的快捷方式。两种选择都会在安装成功后启动本次路由器，产品会话是否自动加入另行设置。
+
+| 安装方式 | 登录自启行为 |
+| --- | --- |
+| `-Startup` 或 `-NoStartup` | 明确开启或关闭，跳过自启提问。两个参数不能同时使用。 |
+| 非交互安装、`-Products`、`-NoAutoJoin` 或 `-Rollback`，且未指定自启开关 | 不额外询问，也不新建或删除启动项。匹配的旧版 `app\current` 快捷方式仍会更新到固定入口。 |
+| `-Uninstall` | 不询问。卸载单个产品保留启动项，全部卸载移除匹配的启动项。 |
+
+要检查现有快捷方式或修改选择，见[登录自启管理](../operations/windows.md#windows-login)。
 
 ### 安装成功后能移动源码吗？
 
@@ -311,7 +328,7 @@ git status --short --branch
 .\install.ps1 -NonInteractive -ConfirmUpgrade -PreviousCommit '<完整提交号>'
 ```
 
-原来从这个仓库设置过登录自启时，在原路径执行迁移并加 `-Startup`，才能将匹配的仓库版快捷方式改到固定入口。若提示保留旧快捷方式，请检查 Windows 启动文件夹。移动仓库前，核对手工配置的 MCP 和插件是否仍指向旧路径。请勿把旧项目目录直接复制到 `app\current`。
+原来从这个仓库设置过登录自启时，在原路径执行迁移并加 `-Startup`，或在交互安装中同意开启自启，即可将匹配的仓库版快捷方式改到固定入口。选择关闭时会保留指向源码仓库的旧快捷方式并提示，请在 Windows 启动文件夹核对。移动仓库前，也要核对手工配置的 MCP 和插件是否仍指向旧路径。请勿把旧项目目录直接复制到 `app\current`。
 
 安装器单独导出该提交并按其锁文件安装依赖，在随机端口上用数据库副本试启动。旧版不兼容、会迁移副本或无法通过健康检查时，原路由器会继续运行。首次迁移后回退使用已验证的独立旧版本，并逐项撤销首次迁移写入的产品配置。用户后来改动的项目会保留。
 
