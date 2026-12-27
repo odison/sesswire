@@ -61,6 +61,16 @@ function parse(text) {
 
 export function readJson(text) { return parse(text).value }
 
+// Preserve the exact string literal (including escape spelling) without storing
+// an executable command in integrations.json or in a transaction manifest.
+export function jsonString(text, keys) {
+  let node = parse(text)
+  for (const key of keys) node = node?.members?.get(key)?.child
+  if (typeof node?.value !== 'string') return
+  return { value: node.value, raw: text.slice(node.start, node.end),
+    replace: literal => text.slice(0, node.start) + literal + text.slice(node.end) }
+}
+
 export function addKey(text, keys, value, { replace = false } = {}) {
   if (!keys.length || keys.some(key => typeof key !== 'string') || value === undefined) throw new Error('Invalid JSON edit')
   let parent = parse(text)

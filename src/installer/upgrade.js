@@ -113,7 +113,7 @@ export async function applyProducts(root, paths, apply, finish) {
 }
 
 export async function upgrade({ root, paths, state, id, values, port, namespace, service, apply,
-  previous, migration, previousSettings }) {
+  previous, migration, previousSettings, beforeRollback }) {
   const target = join(paths.versions, id)
   const previousPort = state.port ?? previousSettings?.port ?? port
   const previousNamespace = state.namespace ?? previousSettings?.namespace ?? namespace
@@ -145,7 +145,7 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   await writeJson(join(trial, 'upgrade.json'), { ...before, pid, healthy: wasRunning, port: previousPort, release: state.current ?? previous })
   if (wasRunning) await service('stop', previousPort)
   const marker = join(paths.app, 'restore.json')
-  let saved, undo
+  let saved, undo, undoWithdrawal
   const journal = { previous: state.current ?? previous ?? null, previousPort, previousNamespace,
     release: id, port, namespace, restart: wasRunning, phase: 'prepared', candidate: null, products: null, migration }
   try {
@@ -167,9 +167,16 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   const baseline = rollback ?? saved
   const metadata = { port, namespace, backup: journal.backup, previousPort, previousNamespace,
     ...(state.current?.startsWith('previous-') ? { migration } : {}) }
+  const prepare = key => async products => {
+    journal[key] = products
+    await writeJson(marker, journal)
+  }
+  const beforeSwitch = rollback && beforeRollback ? async () => {
+    undoWithdrawal = await beforeRollback(prepare('withdrawnProducts'))
+  } : undefined
   const recoverData = (paths, state, current) => recoverDatabase(root, paths, state, current, service, undefined,
-    async () => { await undo?.() })
-  const next = await activate(paths, state, id, { metadata, recoverData, check: async () => {
+    undo, undoWithdrawal)
+  const next = await activate(paths, state, id, { metadata, beforeSwitch, recoverData, check: async () => {
     await offline(root, async () => {
       journal.phase = 'migrating'
       await writeJson(marker, journal)
@@ -178,10 +185,7 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
       await verify(root, baseline)
       await writeRouterSettings(root, { port, namespace })
     })
-    undo = await apply(async products => {
-      journal.products = products
-      await writeJson(marker, journal)
-    })
+    undo = await apply(prepare('products'))
     if (service) {
       journal.phase = 'starting'
       await writeJson(marker, journal)
@@ -195,7 +199,7 @@ export async function upgrade({ root, paths, state, id, values, port, namespace,
   return next
 }
 
-export async function recoverDatabase(root, paths, state, current, service, loss, undoProducts) {
+export async function recoverDatabase(root, paths, state, current, service, loss, undoProducts, undoWithdrawal) {
   const marker = join(paths.app, 'restore.json')
   const data = await readOptional(marker)
   if (!data) return
@@ -237,6 +241,11 @@ export async function recoverDatabase(root, paths, state, current, service, loss
     if (state.current && state.current.startsWith('previous-')) await writeRouterSettings(root, state)
     if (journal.products) await restoreProducts(root, marker, journal.products, saved)
     else await undoProducts?.(journal.products === undefined ? journal.migration : undefined)
+    if (journal.withdrawnProducts) {
+      // Do not replay the later edits if interrupted while restoring the earlier ones.
+      if (journal.products) await writeJson(marker, { ...journal, phase: 'restoring', products: null })
+      await restoreProducts(root, marker, journal.withdrawnProducts, saved)
+    } else await undoWithdrawal?.()
     await rm(marker)
     if (restart && state.current && isRouterPort(state.port)) await service?.('start', state.port)
     return state

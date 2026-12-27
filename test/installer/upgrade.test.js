@@ -8,6 +8,7 @@ import test from 'node:test'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { withInstallation } from '../../src/installer/releases.js'
+import { configure, integrations } from '../../src/installer/products.js'
 import { acquireSupervisorLock } from '../../src/runtime/instance-lock.js'
 import { inspect, snapshot } from '../../src/installer/database.js'
 import { previousRelease, recoverDatabase, upgrade } from '../../src/installer/upgrade.js'
@@ -192,6 +193,23 @@ test('first migration records the verified program before switching and restores
   assert.equal(await realpath(join(app, 'current')), old)
 })
 
+test('rollback withdraws release-specific settings before switching and undoes both stages in reverse order', async t => {
+  const { root, run } = await setup(t)
+  const events = []
+  const log = async event => { events.push([event, basename(await realpath(join(root, 'app', 'current')))]) }
+  const beforeRollback = async () => { await log('withdraw'); return () => log('restore') }
+  const apply = async () => { await log('apply'); return () => log('undo') }
+  await run(one, { 'confirm-upgrade': true }, { beforeRollback })
+  await run(two, { 'confirm-upgrade': true }, { beforeRollback })
+  await assert.rejects(run(one, { rollback: true }, {
+    beforeRollback, apply, service: () => { throw new Error('startup failed') }
+  }), /startup failed/)
+  assert.deepEqual(events, [['withdraw', two], ['apply', one], ['undo', two], ['restore', two]])
+  events.length = 0
+  await run(one, { rollback: true }, { beforeRollback, apply })
+  assert.deepEqual(events, [['withdraw', two], ['apply', one]])
+})
+
 // Exit the installer process directly so neither catch/finally nor the in-memory
 // undo callback can help. The simulated product needs no external CLI or profile.
 const interrupt = `
@@ -202,12 +220,23 @@ const interrupt = `
   import { withInstallation } from './src/installer/releases.js'
   import { upgrade } from './src/installer/upgrade.js'
   const [root, id, port, stage] = process.argv.slice(1)
+  const rollback = stage.startsWith('rollback-')
   const record = await integrations(root)
   const selection = { install: { codex: { autoJoin: true }, qoder: { autoJoin: false } }, remove: [] }
   const migration = migrationChanges(record, selection)
   await withInstallation(root, (paths, state) => upgrade({
-    root, paths, state, id, port: Number(port), namespace: 'test', migration, values: { 'confirm-upgrade': true },
+    root, paths, state, id, port: Number(port), namespace: 'test', migration, values: { 'confirm-upgrade': true, rollback },
+    beforeRollback: async prepare => {
+      const undo = await configure({ root, current: paths.current, record, prepare, selection: { install: {}, remove: ['qoder'] } })
+      if (stage === 'rollback-withdrawn') process.exit(73)
+      return undo
+    },
     apply: async prepare => {
+      if (rollback) {
+        await configure({ root, current: paths.current, record: await integrations(root), prepare,
+          selection: { install: { qoder: { autoJoin: true } }, remove: [] } })
+        process.exit(73)
+      }
       if (stage === 'marker') {
         await readFile(join(paths.app, 'restore.json'))
         process.exit(73)
@@ -225,6 +254,44 @@ const interrupt = `
     }
   }))
 `
+
+for (const stage of ['rollback-withdrawn', 'rollback-applied']) {
+  test('rollback restores the original product registration after interruption at ' + stage, async t => {
+    const { root, run, port } = await setup(t)
+    await run(one, { 'confirm-upgrade': true })
+    await run(two, { 'confirm-upgrade': true })
+    const current = join(root, 'app', 'current')
+    await configure({ root, current, record: await integrations(root), selection: { install: { qoder: { autoJoin: false } }, remove: [] } })
+    const original = await integrations(root)
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', interrupt, root, one, String(port), stage],
+      { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: root } })
+    assert.equal(child.status, 73, child.stderr)
+    const withdrawn = stage === 'rollback-withdrawn'
+    assert.equal(basename(await realpath(current)), withdrawn ? two : one)
+    const interrupted = await integrations(root)
+    assert.equal(interrupted.data.products.qoder?.autoJoin, withdrawn ? undefined : true)
+    if (!withdrawn) assert.notEqual(interrupted.data.changes[0].installationId, original.data.changes[0].installationId)
+    const marker = join(root, 'app', 'restore.json')
+    const recover = () => withInstallation(root, (paths, state) => assert.equal(state.current, two),
+      (paths, state, current) => recoverDatabase(root, paths, state, current))
+    if (!withdrawn) {
+      // Interrupt between the two undo steps. Recovery must not replay an
+      // already undone edit when the earlier backup becomes available again.
+      const { withdrawnProducts } = JSON.parse(await readFile(marker))
+      const first = join(root, 'backups', withdrawnProducts.backup)
+      await rename(first, first + '.saved')
+      await assert.rejects(recover(), /Damaged product backup/)
+      assert.equal((await integrations(root)).data.products.qoder, undefined)
+      assert.equal(JSON.parse(await readFile(marker)).products, null)
+      await rename(first + '.saved', first)
+    }
+    await recover()
+    await recover()
+    assert.equal((await integrations(root)).original, original.original)
+    assert.ok(await readFile(join(root, 'bin', 'sesswire-qoder.mjs')))
+    await assert.rejects(readFile(marker), { code: 'ENOENT' })
+  })
+}
 
 for (const stage of ['marker', 'applied', 'starting', 'repeat']) {
   test('a new installer reverses interrupted product configuration at ' + stage, async t => {

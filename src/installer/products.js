@@ -2,9 +2,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { privateJsonFiles } from '../runtime/private-json.js'
+import { addCopilotLine, commandFile, hasCopilotWrapper, isCopilotWrapperCommand, restoreCommand, savedCopilotCommand, skipCopilot, statusEdit, undoCommand, writePrivateCommand } from './copilot.js'
 import { loadCodexToml, prepareCodex, removeCodex, restoreCodex, validCodexToml, validateCodex, warnCodex } from './codex.js'
 import { atomicWrite, readOptional } from './files.js'
-import { addKey, removeKey, readJson } from './json.js'
+import { addKey, jsonString, removeKey, readJson } from './json.js'
 import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin } from './opencode.js'
 import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
 
@@ -105,9 +107,10 @@ function undoFile(product, file, change, warn, statusOnly = false) {
   if (file.path !== change.path) throw new Error('Product profile changed. Use the original ' + product + ' directory to uninstall.')
   for (let index = change.edits.length - 1; index >= 0; index--) {
     const edit = change.edits[index]
-    if (statusOnly && edit.key === 'mcp_servers.sesswire') continue
+    if (statusOnly && (product === 'copilot' ? !statusEdit(edit) : edit.key === 'mcp_servers.sesswire')) continue
     let result
     if (product === 'codex') result = removeCodex(file.text, edit)
+    else if (product === 'copilot' && edit.commandDigest) result = undoCommand(file, edit)
     else if (product === 'opencode') result = file.text === edit.after ? { text: '' } : { modified: true }
     else if (product === 'qoder') result = file.text === qoderCommand ? { text: '' } : { modified: true }
     else if (change.file === installed && edit.keys[0] === 'version' && Object.keys(readJson(file.text).plugins ?? {}).length) continue
@@ -135,7 +138,8 @@ async function replace(file, value, expected) {
   if (value === undefined) {
     await rm(file.path, { force: true })
     if (file.product === 'opencode') await removeEmptyPlugin(dirname(file.path))
-  } else await atomicWrite(file.path, value)
+  } else if (file.name === commandFile) await writePrivateCommand(file.path, value)
+  else await atomicWrite(file.path, value)
 }
 
 function digest(text) {
@@ -152,11 +156,21 @@ async function saveProducts(root, pending, before, after) {
   const parent = join(root, 'backups')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   if (!(await lstat(parent)).isDirectory()) throw new Error('Invalid backup directory')
-  const backup = await mkdtemp(join(parent, 'products-'))
+  const protect = pending.some(file => file.product === 'copilot' && file.original !== undefined)
+  const backup = protect ? join(parent, 'products-' + randomUUID().replaceAll('-', '')) : await mkdtemp(join(parent, 'products-'))
+  if (protect) await privateJsonFiles(backup)
   const files = []
   for (const [index, file] of pending.entries()) {
     if (file.original !== undefined) await atomicWrite(join(backup, String(index) + '.bak'), file.original)
     const { product, name, path, edits, removed } = file
+    if (product === 'copilot' && name === 'settings.json') {
+      const command = edits.find(edit => edit.commandDigest)
+      if (command) {
+        command.backup = basename(backup)
+        command.index = index
+        pending.at(-1).text = JSON.stringify(after, null, 2) + '\n'
+      }
+    }
     files.push({ product, name, path, edits, removed, before: digest(file.original), after: digest(file.text) })
   }
   const products = {}
@@ -177,6 +191,10 @@ function restoreRemoved(file, text, before, warn) {
   if (file.product === 'codex') return restoreCodex(text, change.edits, file.removed.map(i => change.edits[i]), warn)
   for (const index of file.removed) {
     const edit = change.edits[index]
+    if (file.product === 'copilot' && edit.commandDigest) {
+      text = restoreCommand(text, edit, warn)
+      continue
+    }
     try {
       text = addKey(text, edit.keys, edit.after, { replace: edit.before === false }).text
     } catch (error) {
@@ -206,6 +224,76 @@ async function configureCodex({ directory, current, previous, legacy, run, warn 
     if (previous) previous.edits.push(...file.edits)
   }
   return file
+}
+
+async function configureCopilot({ root, directory, current, selection, data, changes, pending, removing, rollback, withdrawCopilot, run, warn }) {
+  const previous = changes[0]
+  const owned = previous?.edits.some(statusEdit)
+  const legacy = withdrawCopilot || (rollback && !await hasCopilotWrapper(current))
+  if (legacy && !removing && !owned) return
+  const product = 'copilot'
+  const required = removing || legacy || !data.products.copilot
+  let files
+  try {
+    if (data.products.copilot && (changes.length !== 1 || previous.path !== join(directory, 'settings.json'))) {
+      throw new Error('Check the Copilot registration and use the original COPILOT_HOME profile.')
+    }
+    files = await loadFiles(product, directory)
+    if (previous && !removing && !legacy && files['settings.json'].original === undefined) throw new Error()
+  } catch (error) {
+    if (required) throw error
+    return skipCopilot(warn, 'check the registration and original COPILOT_HOME profile')
+  }
+  const file = files['settings.json']
+  if (removing || legacy) {
+    const commandEdit = previous.edits.find(edit => edit.commandDigest)
+    let currentCommand
+    try { currentCommand = jsonString(file.text, ['statusLine', 'command'])?.value }
+    catch { throw new Error('Check Copilot settings.json before removing its status line.') }
+    if ((rollback || withdrawCopilot) && commandEdit && currentCommand !== commandEdit.after &&
+        isCopilotWrapperCommand(currentCommand)) {
+      throw new Error('Check Copilot settings.json before rolling back its status line.')
+    }
+    const command = await savedCopilotCommand(root, commandEdit, file, warn)
+    try { undoFile(product, file, previous, warn, !removing) }
+    catch { throw new Error('Check Copilot settings.json before removing its status line.') }
+    if (removing) {
+      delete data.products.copilot
+      data.changes = data.changes.filter(item => item.product !== product)
+    } else {
+      if (previous.edits.some((edit, i) => statusEdit(edit) && !file.removed?.includes(i))) previous.statusLineChanged = true
+      previous.edits = previous.edits.filter(edit => !statusEdit(edit))
+    }
+    if (file.text !== file.original) {
+      if (removing) await validate({ product, files, current, run, removing })
+      pending.push(file)
+    }
+    if (command) pending.push(command)
+    return
+  }
+  if (!previous) await addPlugin({ product, files, directory, current, run, experimental: selection.experimental })
+  if (owned || previous?.statusLineChanged) return
+  let candidate
+  try {
+    if (await hasCopilotWrapper(current)) candidate = await addCopilotLine(root, current, file, warn)
+    if (candidate) await validate({ product, files: { 'settings.json': { ...file, text: candidate.text } }, current, run })
+  } catch {
+    candidate = undefined
+    skipCopilot(warn, 'could not validate the settings or CLI')
+  }
+  if (candidate) {
+    if (candidate.refresh) warn('Copilot status line refresh is set to 1 second. The original command, if present, runs every second.')
+    if (candidate.saved) pending.push(candidate.saved)
+    file.text = candidate.text
+    file.edits.push(...candidate.edits)
+  } else if (!previous) await validate({ product, files, current, run })
+  if (previous) previous.edits.push(...file.edits)
+  else {
+    data.products.copilot = selection.install.copilot
+    data.changes.push({ product, installationId: selection.installationId ?? randomUUID(), file: file.name,
+      path: file.path, existed: file.original !== undefined, edits: file.edits })
+  }
+  if (file.original !== file.text) pending.push(file)
 }
 
 async function hasStatusResource(current) {
@@ -238,6 +326,7 @@ async function readProductBackup(root, plan, env, record) {
   for (const [index, file] of files.entries()) {
     const { product, name } = file
     const path = index === files.length - 1 ? record.path
+      : products.copilot && product === 'copilot' && name === commandFile ? join(root, commandFile)
       : Object.hasOwn(products, product) && names[product]?.includes(name) && join(homes[product], name)
     if (file.path !== path) throw new Error('Product profile changed. Retry with the original configuration directories.')
     file.original = await readFile(join(dir, String(index) + '.bak'))
@@ -316,13 +405,13 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
     }
   }
   const restored = restoreRegistrations(registry, products, before, record, warn, keep)
-  for (const file of attempted) {
+  for (const file of attempted.toReversed()) {
     if (keep.has(file.product)) continue
     const current = await readFile(file.path)
     if (current === file.original) continue
     let text = file.original
     if (digest(current) !== file.after) {
-      if (!current || file.product === 'qoder' || file.product === 'opencode') {
+      if (!current || file.product === 'qoder' || file.product === 'opencode' || file.name === commandFile) {
         warn('Preserved a changed or missing ' + file.product + ' file.')
         continue
       }
@@ -333,6 +422,7 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
       if (file.removed) text = restoreRemoved(file, current, before, warn)
       else {
         const edited = { path: file.path, original: current, text: current }
+        if (file.product === 'copilot' && file.original) edited.commandLiteral = jsonString(file.original, ['statusLine', 'command'])?.raw
         undoFile(file.product, edited, { ...file, file: file.name, existed: file.original !== undefined }, warn)
         text = edited.text
       }
@@ -344,22 +434,29 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
 
 // Validate all proposed files before the first replacement. Keep the rollback
 // function available until the router health check and release commit finish.
-export async function configure({ root, current, selection, record, prepare, rollback = false, env = process.env, run = runProduct, warn = console.warn }) {
+export async function configure({ root, current, selection, record, prepare, rollback = false, withdrawCopilot = false, env = process.env, run = runProduct, warn = console.warn }) {
   const { install, remove, experimental } = selection
   const data = structuredClone(record.data)
   const homes = directories(root, env)
   const pending = []
   const products = new Set([...remove, ...Object.keys(install)])
   // Rebuild owned entry points when a release changes, even with no new selections.
-  if (data.products.codex && (rollback || (!remove.length && !selection.all))) products.add('codex')
-  if (data.products.opencode && (rollback || (!remove.length && !selection.all))) products.add('opencode')
+  if (withdrawCopilot) products.add('copilot')
+  else if (rollback || (!remove.length && !selection.all)) {
+    for (const name of ['codex', 'opencode', 'copilot']) if (data.products[name]) products.add(name)
+  }
   for (const product of products) {
     let removing = remove.includes(product)
     if (removing && !data.products[product]) continue
     if (product === 'codex') loadCodexToml(current)
-    if (!removing && data.products[product] && !['codex', 'opencode'].includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
+    if (!removing && data.products[product] && !['codex', 'opencode', 'copilot'].includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
     const directory = homes[product]
     const changes = data.changes.filter(item => item.product === product)
+    if (product === 'copilot') {
+      if (data.products.copilot && install.copilot) data.products.copilot.autoJoin = install.copilot.autoJoin
+      await configureCopilot({ root, directory, current, selection, data, changes, pending, removing, rollback, withdrawCopilot, run, warn })
+      continue
+    }
     let files
     if (product === 'codex' && !removing) {
       // An explicit auto-join choice still applies when status line refresh is skipped.

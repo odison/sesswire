@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { configure, integrations, migrationChanges, reverseMigration } from './products.js'
 import { loadCodexToml } from './codex.js'
+import { hasCopilotWrapper } from './copilot.js'
 import { selectProducts } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
@@ -74,7 +75,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     const settings = await targetSettings(root, values, state, userSettings)
     const { port, namespace } = settings
     const existing = await routerSettings(root)
-    const record = await integrations(root)
+    let record = await integrations(root)
     const terminal = process.stdin.isTTY && process.stdout.isTTY && !values['non-interactive']
       ? createInterface({ input: process.stdin, output: process.stdout }) : undefined
     let selection
@@ -101,7 +102,14 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     const id = values.rollback ? state.previous : await prepareVersion(paths, source, { allowDirty: values['allow-dirty'] })
     if (!id) throw new Error('No previous release available')
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
-    const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous,
+    const beforeRollback = async prepare => {
+      if (!record.data.products.copilot || await hasCopilotWrapper(join(paths.versions, id))) return
+      const undo = await configure({ root, current: paths.current, selection: { install: {}, remove: [] },
+        record, prepare, withdrawCopilot: true })
+      record = await integrations(root)
+      return undo
+    }
+    const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous, beforeRollback,
       previousSettings: configured ? existing : settings, migration })
     if (windows) configureStartup(root, { startupDirectory, enabled: values.startup })
     await prune(paths, next).catch(() => console.warn('Deferred cleanup of older versions.'))

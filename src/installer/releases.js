@@ -175,7 +175,7 @@ export async function prepareVersion(paths, source, { allowDirty, runNpm = npm }
   }
 }
 
-export async function activate(paths, state, id, { check = async () => {}, abort, metadata = {}, recoverData } = {}) {
+export async function activate(paths, state, id, { check = async () => {}, beforeSwitch, abort, metadata = {}, recoverData } = {}) {
   if (!id || !versionName.test(id) || await readOptional(join(paths.versions, id, '.installed')) !== id) {
     throw new Error('No verified release available')
   }
@@ -186,6 +186,7 @@ export async function activate(paths, state, id, { check = async () => {}, abort
   const next = { ...metadata, current: id, previous: state.current }
   try {
     await symlink(join(paths.versions, id), paths.next, windows ? 'junction' : 'dir')
+    await beforeSwitch?.()
     if (state.current) await rename(paths.current, paths.saved)
     await rename(paths.next, paths.current)
     await check()
