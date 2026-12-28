@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { chmod, link, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -53,11 +53,13 @@ test('a new publisher removes only valid dead-process records and preserves unre
   const dir = await fixture(t)
   const live = endpoint(), stale = endpoint(), next = endpoint()
   const closeLive = await publishEndpoint(dir, live)
-  const child = spawnSync(process.execPath, ['-e', ''], { windowsHide: true })
-  assert.equal(child.status, 0)
-  await writeFile(file(dir, stale), JSON.stringify({ ...stale, pid: child.pid }), { mode: 0o600 })
+  // A recently exited child's PID can be reused between readEndpoint and publication.
+  const pid = 0x7fffffff
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  const record = JSON.stringify({ ...stale, pid })
+  await writeFile(file(dir, stale), record, { mode: 0o600 })
   const foreign = join(dir, 'other.json')
-  await writeFile(foreign, JSON.stringify({ ...stale, pid: child.pid }), { mode: 0o600 })
+  await writeFile(foreign, record, { mode: 0o600 })
   const malformed = file(dir, endpoint())
   await writeFile(malformed, '{', { mode: 0o600 })
   await assert.rejects(readEndpoint(dir, stale.instance), safeError(stale))
