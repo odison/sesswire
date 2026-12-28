@@ -325,5 +325,4 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 | Next | Verify on separate machines and distinguish remote storage from native handoff in the console. |
 | Later | Add authorized relays and alternate paths. Verify that nodes continue independently through peer failure and network partitions. |
 
-The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-stages) (Chinese) define the test gates. Run `npm run bench:relay` to measure loopback latency and throughput with temporary databases and a simulated Qoder input stream.
-
+The [LAN delivery stages and acceptance checks](docs/lan-peering.md#delivery-stages) (Chinese) define the test gates. Run `npm run bench:relay` to measure loopback latency and throughput with temporary databases and a simulated Qoder input stream.`r`n

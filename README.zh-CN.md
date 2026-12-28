@@ -336,5 +336,4 @@ git status --short --branch
 | 下一步 | 双机实测，控制台区分目标节点落盘和原生会话交接。 |
 | 后续 | 增加获准中继和备用路径，并通过邻居故障和网络分区验收，确认节点可独立运行。 |
 
-具体阶段和验收门槛见[局域网交付顺序](docs/lan-peering.md#delivery-stages)。运行 `npm run bench:relay` 可使用临时数据库和模拟 Qoder 输入流复测延迟与吞吐。
-
+具体阶段和验收门槛见[局域网交付顺序](docs/lan-peering.md#delivery-stages)。运行 `npm run bench:relay` 可使用临时数据库和模拟 Qoder 输入流复测延迟与吞吐。`r`n
