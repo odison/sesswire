@@ -100,7 +100,7 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
         protocolVersion: request.params?.protocolVersion || '2024-11-05',
         capabilities: {
           tools: {}, resources: {},
-          extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } }
+          extensions: { 'io.modelcontextprotocol/ui': {} }
         },
         serverInfo: { name: 'sesswire-codex', version: '0.1.0' }
       }

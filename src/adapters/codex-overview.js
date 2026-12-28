@@ -56,7 +56,8 @@ export const codexOverviewHtml = `<!doctype html>
 body { margin: 0; padding: 14px; }
 main { display: grid; gap: 8px; border: 1px solid #8885; border-radius: 10px; padding: 12px; }
 .title { font-weight: 650; }
-.muted { opacity: .72; }
+.muted { opacity: .72; overflow-wrap: anywhere; }
+.state:empty { display: none; }
 .state { font-weight: 600; }
 </style>
 <main aria-live="polite">
@@ -69,28 +70,56 @@ const identity = document.getElementById('identity')
 const state = document.getElementById('state')
 const labels = ${JSON.stringify(labels)}
 const initializeId = 1
-function render(value) {
-  const data = value && typeof value === 'object' ? value : {}
+const protocolVersion = '2026-01-26'
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+let phase = 'starting'
+function validHost(result) {
+  return isRecord(result) && result.protocolVersion === protocolVersion &&
+    isRecord(result.hostInfo) && typeof result.hostInfo.name === 'string' &&
+    typeof result.hostInfo.version === 'string' && isRecord(result.hostCapabilities) && isRecord(result.hostContext)
+}
+function unavailable(label = '请查看工具文字结果') {
+  identity.textContent = '当前会话'
+  state.textContent = label
+}
+function render(result) {
+  if (!isRecord(result) || result.isError) return unavailable()
+  const data = result.structuredContent
+  if (typeof data?.connectionState !== 'string' || !Object.hasOwn(labels, data.connectionState)) {
+    const text = Array.isArray(result.content) && result.content
+      .filter(item => item?.type === 'text' && typeof item.text === 'string')
+      .map(item => item.text).join('\\n')
+    if (!text) return unavailable()
+    identity.textContent = text
+    state.textContent = ''
+    return
+  }
   const identityText = [data.nickname, data.shortcode].filter(item => typeof item === 'string' && item).join(' ')
   identity.textContent = identityText || '当前会话'
-  state.textContent = labels[data.connectionState] || labels.unknown
+  state.textContent = labels[data.connectionState]
 }
 function receive(event) {
   if (event.source !== window.parent) return
-  const message = event && event.data
-  if (!message || message.jsonrpc !== '2.0') return
-  if (message.id === initializeId && !message.method) {
-    if (message.error) return
+  const message = event.data
+  if (!isRecord(message) || message.jsonrpc !== '2.0') return
+  if (phase === 'starting' && message.id === initializeId && !('method' in message)) {
+    if ('error' in message || !validHost(message.result)) {
+      phase = 'failed'
+      return unavailable()
+    }
+    phase = 'ready'
     window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*')
-    if (window.openai && Object.prototype.hasOwnProperty.call(window.openai, 'toolOutput')) render(window.openai.toolOutput)
+    if (isRecord(window.openai?.toolOutput)) render({ structuredContent: window.openai.toolOutput })
     return
   }
-  if (message.method === 'ui/notifications/tool-result') render(message.params && message.params.structuredContent)
+  if (phase !== 'ready' || 'id' in message) return
+  if (message.method === 'ui/notifications/tool-result') render(message.params)
+  if (message.method === 'ui/notifications/tool-cancelled') unavailable('已取消')
 }
 window.addEventListener('message', receive)
 window.parent.postMessage({
   jsonrpc: '2.0', id: initializeId, method: 'ui/initialize', params: {
-    appInfo: { name: 'Sesswire', version: '0.1.0' }, appCapabilities: {}, protocolVersion: '2026-01-26'
+    appInfo: { name: 'Sesswire', version: '0.1.0' }, appCapabilities: {}, protocolVersion
   }
 }, '*')
 </script>`

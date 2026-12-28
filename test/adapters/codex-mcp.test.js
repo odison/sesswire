@@ -848,8 +848,17 @@ test('Codex only accepts display IDs from the advertised resource and never bloc
   assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
 })
 
-test('Codex advertises a desktop overview UI and keeps a readable tool fallback', async t => {
+test('Codex advertises server UI support without claiming client MIME capabilities', async t => {
   const { adapter } = await displayFixture(t)
+  const ui = 'io.modelcontextprotocol/ui'
+  const capabilities = { extensions: { [ui]: { mimeTypes: ['text/html;profile=mcp-app'] } } }
+  const init = await adapter.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities } })
+  assert.deepEqual(init.result.capabilities.extensions[ui], {})
+})
+
+test('Codex keeps overview resource discovery and readable text even without a client MIME declaration', async t => {
+  const { adapter } = await displayFixture(t)
+  await adapter.handle({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { capabilities: {} } })
   const list = (await adapter.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools
   const tool = list.find(value => value.name === 'sesswire_overview')
   assert.ok(tool, 'missing desktop overview tool')
@@ -924,7 +933,12 @@ test('overview reads only its own cached thread and remembers subagent metadata 
   assert.equal(current(threadB).joined, false)
 })
 
-function overviewCard() {
+const hostResult = {
+  protocolVersion: '2026-01-26', hostInfo: { name: 'Test host', version: '1.0' },
+  hostCapabilities: {}, hostContext: {}
+}
+
+function startOverviewCard() {
   const script = codexOverviewHtml.match(/<script>([\s\S]*)<\/script>/)?.[1]
   assert.ok(script, 'overview script is missing')
   const posted = []
@@ -941,22 +955,75 @@ function overviewCard() {
   assert.equal(posted[0].message.params.protocolVersion, '2026-01-26')
   assert.equal(elements.identity.textContent, '等待会话信息')
 
-  handlers.get('message')({
-    source: parent,
-    data: { jsonrpc: '2.0', id: posted[0].message.id, result: { protocolVersion: '2026-01-26' } }
-  })
+  const send = data => handlers.get('message')({ source: parent, data: { jsonrpc: '2.0', ...data } })
+  const reply = response => send({ id: posted[0].message.id, ...response })
+  return { posted, send, reply, elements }
+}
+
+function overviewCard() {
+  const { posted, reply, send, elements } = startOverviewCard()
+  reply({ result: hostResult })
   assert.equal(posted[1].message.method, 'ui/notifications/initialized')
+  send({ method: 'ui/notifications/tool-input', params: { arguments: {} } })
 
   return params => {
-    handlers.get('message')({ source: parent, data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params } })
+    send({ method: 'ui/notifications/tool-result', params })
     return elements
   }
 }
 
+test('overview never acknowledges an error or incomplete host initialization', () => {
+  for (const response of [
+    {}, { error: { code: -32603, message: 'private host details' } },
+    { result: null }, { result: { protocolVersion: hostResult.protocolVersion } },
+    { result: { ...hostResult, protocolVersion: undefined } }, { result: { ...hostResult, protocolVersion: 'unsupported' } },
+    { result: { ...hostResult, hostInfo: { name: 'Missing version' } } },
+    { result: { ...hostResult, hostCapabilities: [] } }, { result: { ...hostResult, hostContext: null } }
+  ]) {
+    const { posted, reply, elements } = startOverviewCard()
+    reply(response)
+    assert.equal(posted.length, 1)
+    assert.equal(elements.state.textContent, '请查看工具文字结果')
+    assert.doesNotMatch(elements.identity.textContent, /private host details/)
+  }
+})
+
+test('overview ignores early results and acknowledges only one matching host response', () => {
+  const { posted, reply, send, elements } = startOverviewCard()
+  send({ id: 'wrong', result: hostResult })
+  send({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: 'early' }] } })
+  assert.equal(elements.identity.textContent, '等待会话信息')
+  assert.equal(posted.length, 1)
+  reply({ result: hostResult })
+  reply({ result: hostResult })
+  assert.equal(posted.length, 2)
+})
+
 test('Codex desktop overview completes MCP Apps initialization before rendering tool results', () => {
-  const elements = overviewCard()({ structuredContent: { nickname: '调试 <script>', shortcode: '@ABCDE', connectionState: 'online' } })
+  const elements = overviewCard()({
+    content: [{ type: 'text', text: 'Sesswire 调试 <script> @ABCDE · 在线' }],
+    structuredContent: { nickname: '调试 <script>', shortcode: '@ABCDE', connectionState: 'online' }
+  })
   assert.equal(elements.identity.textContent, '调试 <script> @ABCDE')
   assert.equal(elements.state.textContent, '在线')
+})
+
+test('overview renders a content-only result as literal text without claiming a second state', () => {
+  const text = 'Sesswire <b>示例</b> @ABCDE · 已断开'
+  const elements = overviewCard()({ content: [{ type: 'text', text }] })
+  assert.equal(elements.identity.textContent, text)
+  assert.equal(elements.state.textContent, '')
+})
+
+test('overview does not display raw tool errors or cancellation details', () => {
+  const failed = overviewCard()({ isError: true, content: [{ type: 'text', text: 'private details' }] })
+  assert.equal(failed.state.textContent, '请查看工具文字结果')
+  assert.doesNotMatch(failed.identity.textContent, /private details/)
+  const { reply, send, elements } = startOverviewCard()
+  reply({ result: hostResult })
+  send({ method: 'ui/notifications/tool-cancelled', params: { reason: 'private details' } })
+  assert.equal(elements.state.textContent, '已取消')
+  assert.doesNotMatch(elements.identity.textContent, /private details/)
 })
 
 for (const [status, error, state, label] of [

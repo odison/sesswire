@@ -148,7 +148,11 @@ On Windows, Codex 0.177.4 launched the MCP server directly with `--no-daemon` or
 
 The read-only `sesswire_overview` tool looks up the calling thread's cached snapshot. It makes no router requests, starts no binding, and cannot resume paused claims or extend a display lease. The adapter still remembers native subagent metadata to prevent automatic joining. If the thread has no cached observation, its membership and online flags are `null` and its state is `unknown`. Calling `sesswire_identity` explicitly can reconnect an existing member and resume delivery.
 
-The text result and optional `ui://sesswire/codex-overview` MCP Apps card use the same fixed status labels. A retry or competing binding overrides a previously online snapshot. Nickname changes can take until the next heartbeat to appear. Each call returns a snapshot. Rendering the card in Codex Desktop remains unverified.
+The text result and optional `ui://sesswire/codex-overview` MCP Apps card use the same fixed status labels. A retry or competing binding overrides a previously online snapshot. Nickname changes and transfers can take until the next heartbeat to appear. Each call returns a snapshot.
+
+The adapter keeps the card resource discoverable even when the client omits UI MIME types. In an isolated test, Codex App Server 0.180.0 retained the tool's UI metadata and read the HTML resource without declaring a UI MIME type. Rendering the card in Codex Desktop remains unverified.
+
+The card acknowledges a valid MCP Apps `2026-01-26` initialization response once. When a successful result contains only text, the card displays that text literally. An invalid handshake or a tool error directs the user to the tool's text result without copying diagnostic details into the card.
 
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
