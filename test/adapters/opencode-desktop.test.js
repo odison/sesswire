@@ -93,7 +93,7 @@ async function fixture(t) {
     }
   }
   // Run the generated plugin against a real helper with fragmented stdout.
-  const host = { intercept: () => false }
+  const host = { intercept: () => false, elapsed: 0 }
   const Process = { Spawn(spec) {
     assert.equal(spec.program, process.execPath)
     assert.ok(isAbsolute(spec.args[0]) && spec.args.length === 1 && spec.keepStdin && !spec.detached)
@@ -122,7 +122,8 @@ async function fixture(t) {
   assert.match(manifest, /"process"/)
   assert.match(manifest, /"server-write"/)
   const module = {}
-  runInNewContext(code, { module, require: () => ({ defineWindow: fn => fn }), task: { spawn: fn => fn() } })
+  runInNewContext(code, { module, require: () => ({ defineWindow: fn => fn }), Date: { now: () => Date.now() + host.elapsed },
+    task: { spawn: fn => fn(), wait: async seconds => { host.elapsed += seconds * 1000 } } })
   module.exports({ services: { Process, Server, Servers, Sessions, Tabs }, Disposing })
   return { a, b, c, sub, remote, show, ready, get, call, delivery, children, prompts, frames, token, host, Server, Servers, Disposing }
 }
@@ -192,6 +193,62 @@ test('Desktop verifies the local service again if it changes between the helper 
   await until(() => delivery(messageId, a).state !== 'pending')
   assert.equal(prompts.length, 0)
   assert.equal(delivery(messageId, a).state, 'failed')
+})
+
+test('Desktop resumes only visited local tabs still open after the server comes back', async t => {
+  const { a, b, c, ready, show, get, Servers } = await fixture(t)
+  show(a); const first = await ready(a)
+  show(b, [a, b, c]); await ready(b)
+  Servers.Endpoint = () => null
+  Servers.Changed.fire()
+  await until(() => !get(a).online && !get(b).online)
+  Servers.Endpoint = () => ({ sameMachine: true })
+  Servers.Changed.fire()
+  await ready(b)
+  assert.equal((await ready(a)).shortcode, first.shortcode)
+  assert.ok(!get(c))
+  Servers.Endpoint = () => null
+  show(b, [b, c])
+  await until(() => !get(a).online && !get(b).online)
+  Servers.Endpoint = () => ({ sameMachine: true })
+  show(b, [a, b, c]); await ready(b)
+  assert.ok(!get(a).online && !get(c))
+})
+
+test('Desktop bounds final service retries so failed preflight cannot outlast the queue deadline', async t => {
+  const { a, b, ready, show, call, host, Server, delivery, prompts } = await fixture(t)
+  show(a); await ready(a)
+  const target = (await call(a, 'join')).shortcode
+  show(b, [a, b]); await ready(b); await call(b, 'join')
+  host.intercept = chunk => {
+    if (chunk.includes('expire-proof')) {
+      Server.RpcAsync = async (_, method, input, options) => {
+        host.elapsed += 1000 * options.timeout
+        throw new Error('timeout')
+      }
+    }
+    return false
+  }
+  const { messageId } = await call(b, 'send', { target, body: 'expire-proof' })
+  await until(() => delivery(messageId, a).state === 'failed')
+  assert.ok(host.elapsed >= 2000 && host.elapsed < 10000, String(host.elapsed))
+  assert.equal(prompts.length, 0)
+})
+
+test('Desktop distinguishes definite native rejections from ambiguous responses without leaking details', async t => {
+  const { a, b, ready, show, call, Server, delivery, frames } = await fixture(t)
+  show(a); await ready(a)
+  const target = (await call(a, 'join')).shortcode
+  show(b, [a, b]); await ready(b); await call(b, 'join')
+  for (const [status, tag, state] of [[404, 'SessionNotFoundError', 'failed'], [409, 'ConflictError', 'failed'],
+    [500, 'ConflictError', 'unknown'], [400, 'private-tag', 'unknown']]) {
+    Server.RequestAsync = async () => ({ status, json: { _tag: tag, message: 'private-error' } })
+    const { messageId } = await call(b, 'send', { target, body: 'case ' + status })
+    await until(() => delivery(messageId, a).state !== 'pending')
+    assert.equal(delivery(messageId, a).state, state)
+    assert.equal(delivery(messageId, a).attemptCount, 1)
+  }
+  assert.doesNotMatch(frames.join(''), /private-tag|private-error/)
 })
 
 test('Desktop rejects a delayed dispatch after closing and reopening the same tab', async t => {

@@ -3,6 +3,7 @@ const { defineWindow } = require('@opencode/plugin')
 module.exports = defineWindow(ctx => {
   const { Sessions, Tabs, Server, Servers, Process } = ctx.services
   const helper = Process.Spawn(SESSWIRE_HELPER_SPEC)
+  const visited = new Map()
   const roots = new Map()
   let ready = false, disposed = false, epoch = 0, tail = ''
 
@@ -18,29 +19,35 @@ module.exports = defineWindow(ctx => {
     if (disposed) return
     const connected = Servers.Endpoint('local')?.sameMachine === true
     const route = Sessions.Routed()
-    const active = connected && local(route) ? route : null
-    const tabs = Tabs.List()
-    for (const [id, root] of roots) {
-      const session = connected && Sessions.Get(id, 'local')
-      const showing = active && (active.id === id || active.parentId === id)
-      if (local(session) && !session.parentId && session.directory === root.directory &&
-          (showing || tabs.some(tab => tab.server === 'local' && tab.kind === 'session' &&
-            tab.sessionId === id && tab.directory === root.directory))) continue
-      roots.delete(id)
-      send({ type: 'close', ...root })
-    }
+    const active = local(route) ? route : null
     // Restoring a list of tabs is not a visit. A child can retain its parent
     // but can never acquire the parent's identity or a binding of its own.
-    if (!active || active.parentId || roots.has(active.id)) return
-    const session = Sessions.Get(active.id, 'local')
-    if (!local(session) || session.parentId || session.directory !== active.directory) return
-    const root = { id: active.id, directory: active.directory, epoch: ++epoch }
-    roots.set(root.id, root)
-    send({ type: 'open', ...root })
+    if (connected && active && !active.parentId) visited.set(active.id, active.directory)
+    const tabs = new Map(Tabs.List().filter(tab => tab.server === 'local' && tab.kind === 'session')
+      .map(tab => [tab.sessionId, tab.directory]))
+    for (const [id, directory] of visited) {
+      const showing = active && (active.id === id || active.parentId === id)
+      const session = connected && Sessions.Get(id, 'local')
+      // A temporarily absent server or missing session snapshot suspends the
+      // binding, but only a closed tab or changed identity forgets the visit.
+      if ((!showing && tabs.get(id) !== directory) || (session &&
+          (!local(session) || session.id !== id || session.parentId || session.directory !== directory))) visited.delete(id)
+      const bind = visited.has(id) && session
+      const prior = roots.get(id)
+      if (prior && (!bind || prior.directory !== directory)) {
+        roots.delete(id)
+        send({ type: 'close', ...prior })
+      }
+      if (bind && !roots.has(id)) {
+        const root = { id, directory, epoch: ++epoch }
+        roots.set(id, root)
+        send({ type: 'open', ...root })
+      }
+    }
   }
-  async function inspect(directory, probe) {
+  async function inspect(directory, probe, timeout = 2) {
     const response = await Server.RpcAsync('sesswire', 'inspect', { probe },
-      { server: 'local', directory, timeout: 2 })
+      { server: 'local', directory, timeout })
     const output = response.status === 200 && response.json?.output
     if (output && output.probe === probe && typeof output.instance === 'string') return output
   }
@@ -65,14 +72,24 @@ module.exports = defineWindow(ctx => {
         if (!/^msg_[a-f0-9]{26}$/.test(id) || typeof text !== 'string') return send(reply)
         let proof
         while (current(frame) && !proof) {
-          try { proof = await inspect(directory, key) } catch {}
+          // The host clamps native request timeouts to at least one second.
+          const seconds = Math.floor((frame.expires - Date.now()) / 1000)
+          if (seconds < 1) break
+          try { proof = await inspect(directory, key, Math.min(2, seconds)) } catch {}
           if (!proof) await task.wait(0.1)
         }
         if (!proof || proof.instance !== frame.instance || !current(frame)) return send(reply)
         delete reply.skipped
         const response = await Server.RequestAsync('POST', '/api/session/' + sessionID + '/prompt',
           { id, text, delivery: 'queue' }, { server: 'local', directory, timeout: 8 })
-        if (response.status === 200) reply.result = response.json?.data
+        const { status, json } = response
+        if (status === 200) reply.result = json?.data
+        else {
+          const tag = json?._tag
+          if ((status === 400 && (tag === 'InvalidRequestError' || tag === 'SkillLoadError')) ||
+              (status === 401 && tag === 'UnauthorizedError') || (status === 409 && tag === 'ConflictError') ||
+              (status === 404 && (tag === 'SessionNotFoundError' || tag === 'LocationNotFoundError'))) reply.rejected = tag
+        }
       }
     } catch { /* Never forward raw host errors or retry a submission. */ }
     send(reply)

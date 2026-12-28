@@ -21,6 +21,7 @@ function request(frame, signal) {
       pending.delete(key)
       signal.removeEventListener('abort', abort)
       if (reply.skipped) reject(notSubmitted)
+      else if (reply.rejected) reject({ _tag: reply.rejected })
       else if (!reply.result) reject(new Error('opencode-desktop-unavailable'))
       else resolve(reply.result)
     }
