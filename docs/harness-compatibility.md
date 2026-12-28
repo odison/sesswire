@@ -51,7 +51,9 @@ If a session is still closing, reopening it waits for the previous client to rel
 
 ### OpenCode Desktop verification
 
-On December 28, 2026, the [Windows acceptance test](../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) ran two native OpenCode Desktop 2.6.7 processes in headless Drive mode against a local service, a temporary router and a scripted model. The development plugin directory supplied the window plugin. No interactive terminal session was running. All nine tools and four linked PING/PONG exchanges passed, including a busy receiver, zero delivery attempts after closing its window, and recovery under its original shortcode. A background tab replied without taking focus. Closing the tab removed the binding.
+The Windows tests started the local OpenCode service with `opencode serve` before launching Desktop. No interactive CLI session was running. Whether Desktop can start the service automatically remains unverified.
+
+On December 28, 2026, the [Windows acceptance test](../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) ran two native OpenCode Desktop 2.6.7 processes in headless Drive mode against a local service, a temporary router and a scripted model. The development plugin directory supplied the window plugin. All nine tools and four linked PING/PONG exchanges passed, including a busy receiver, zero delivery attempts after closing its window, and recovery under its original shortcode. A background tab received a message and replied. The same foreground tab was active before and after the exchange. The test did not continuously monitor input focus. Closing the background tab removed its binding.
 
 The Desktop plugin uses the same `opencode` session identity as the CLI and checks the local service instance for each workspace. Each new root requires an explicit `sesswire_join`.
 

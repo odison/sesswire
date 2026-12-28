@@ -18,7 +18,9 @@ Use OpenCode Desktop 2.6.7 at `%LOCALAPPDATA%\Programs\@opencode-aidesktop\openc
 python tools/acceptance/opencode/smoke.py --desktop
 ```
 
-This runs two real Desktop processes in headless Drive mode. Each has a separate temporary application profile, a generated window plugin and a [test driver](tabs.js) that operates native tabs. Both connect to the same isolated OpenCode service with only the server side of the CLI integration installed. The script terminates the second process, confirms its session is offline and reopens it as the foreground tab in the first process. It also checks that the background session receives and replies exactly once without taking focus, rejects tool calls after its tab closes and recovers its original shortcode on reopen.
+The script starts an isolated local OpenCode service with `opencode serve` before launching two real Desktop processes in headless Drive mode. Whether Desktop can start the service automatically remains unverified. Each process has a separate temporary application profile, a generated window plugin and a [test driver](tabs.js) that operates native tabs. Both connect to the same service with only the server side of the CLI integration installed.
+
+The script terminates the second process, confirms its session is offline and reopens it as the foreground tab in the first process. It checks that the background tab receives a message and replies exactly once, with the same foreground tab active before and after the exchange. It does not continuously monitor input focus. The script also verifies that the background session rejects tool calls after its tab closes and recovers its original shortcode on reopen.
 
 The delivery test uses a development plugin directory. Run the following separate check for ordinary plugin discovery and the permission prompt.
 
