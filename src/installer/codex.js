@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { checkCodexStatusline } from '../adapters/codex-statusline.js'
+import { checkCodexStatusline } from '../adapters/codex/statusline.js'
 import { isolated } from './plugins.js'
 
 const key = 'mcp_servers.sesswire'

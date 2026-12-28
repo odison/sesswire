@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SHORTCODE } from '../core/addressing.js'
-import { MAX_MESSAGE_BYTES, messageBodyError } from '../core/text.js'
-import { localPaths } from '../runtime/config.js'
-import { isRouterPort } from '../runtime/port.js'
-import { readRouterSettings, validNamespace } from './claude-code/hooks/router-settings.js'
+import { SHORTCODE } from '../../core/addressing.js'
+import { MAX_MESSAGE_BYTES, messageBodyError } from '../../core/text.js'
+import { localPaths } from '../../runtime/config.js'
+import { isRouterPort } from '../../runtime/port.js'
+import { readRouterSettings, validNamespace } from './router-settings.js'
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const BODY_HINT = 'The body limit is ' + MAX_MESSAGE_BYTES + ' UTF-8 bytes.'

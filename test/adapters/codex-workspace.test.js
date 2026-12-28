@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
-import { readCodexWorkspace } from '../../src/adapters/codex-workspace.js'
+import { readCodexWorkspace } from '../../src/adapters/codex/workspace.js'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'sesswire project & '))

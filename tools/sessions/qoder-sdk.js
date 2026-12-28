@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
-import { createQoderSdkSession } from '../../src/adapters/qoder-sdk.js'
-import { readAutoJoin } from '../../src/adapters/session-client.js'
+import { createQoderSdkSession } from '../../src/adapters/qoder/sdk.js'
+import { readAutoJoin } from '../../src/adapters/shared/session-client.js'
 
 const printAssistantText = message => {
   if (message?.type === 'assistant') {

@@ -1,4 +1,4 @@
-import { createSessionClient, sessionTools } from '../session-client.js'
+import { createSessionClient, sessionTools } from '../shared/session-client.js'
 import { publishCopilotStatus } from './status.js'
 
 export async function attachCopilot({ joinSession, ...options }) {

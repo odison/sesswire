@@ -265,7 +265,7 @@ test('the fallback endpoint stays local and retries back off with jitter capped 
   await waitFor(() => seen.length, 'no observation')
   assert.deepEqual(seen, ['http://127.0.0.1:43129/v1/session/observe'])
   await a.close()
-  const { reconnectDelay } = await import('../../src/adapters/session-client.js')
+  const { reconnectDelay } = await import('../../src/adapters/shared/session-client.js')
   for (const [attempt, limit] of [1000, 2000, 4000, 8000, 16000, 30000, 30000].entries()) {
     assert.equal(reconnectDelay(attempt, false, 0), limit * 0.9)
     assert.equal(reconnectDelay(attempt, false, 1), limit)

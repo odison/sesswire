@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { localPaths } from '../../runtime/config.js'
 import { isMain } from '../../runtime/is-main.js'
-import { addressLine } from '../claude-code/hooks/address-line.js'
+import { addressLine } from '../shared/address-line.js'
 import { readCopilotStatus } from './status.js'
 
 const windows = process.platform === 'win32'

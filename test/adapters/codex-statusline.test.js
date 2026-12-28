@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { userInfo } from 'node:os'
 import test from 'node:test'
-import { checkCodexStatusline, createCodexStatusline } from '../../src/adapters/codex-statusline.js'
+import { checkCodexStatusline, createCodexStatusline } from '../../src/adapters/codex/statusline.js'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const session = { nativeId: id, nickname: '始皇', shortcode: '@UATWK', online: true, joined: true }

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
-import { createQoderSdkSession } from '../../src/adapters/qoder-sdk.js'
+import { createQoderSdkSession } from '../../src/adapters/qoder/sdk.js'
 
 const token = 'qoder-adapter-test-token-with-more-than-32-bytes'
 const envFor = ({ url, dir }) => ({ LOCALAPPDATA: dir, SESSWIRE_URL: url, SESSWIRE_TOKEN: token, SESSWIRE_NAMESPACE: 'qoder-test-profile' })

@@ -49,6 +49,16 @@ An adapter is the network interface for a product harness. It translates between
 
 The adapter must not implement name resolution, group expansion, retry policy, or sender identity based on model-provided text.
 
+#### Adapter layout and compatibility
+
+Each product owns a directory under `src/adapters/`. Product code imports common Node functionality through `shared/`. For example, `shared/session-client.js` manages local observation, heartbeats and delivery handoff. The product supplies the native identity and queue operation.
+
+Claude Code loads its hooks as a standalone plugin. The two portable helpers for address display and router settings live inside that plugin so it can load without Node or files outside its directory. The corresponding modules in `shared/` re-export those same functions for Node callers.
+
+Three paths at the adapter root have existing callers. Codex configurations launch `codex-mcp.js` over stdio. Installers check for `codex-statusline.js` during rollback. Applications can import `createQoderSdkSession` from `qoder-sdk.js`. Keep product logic in the product directories when updating these entry points.
+
+The [adapter boundary tests](../test/adapters/boundaries.test.js) check the entry points and imports loaded by the standalone hooks and Node adapters. Include the new entry in the test when adding an adapter. See the [adapter contract](adapter-contract.md) for runtime behavior.
+
 ### Observation plane
 
 The CLI and read-only web console expose sessions, names, messages, delivery records, and recovery evidence. They do not join a session or change the routing directory.
@@ -148,9 +158,12 @@ Adapters continue to talk to the local router. If no path is available, the rout
 | Routing operations | `src/core/router.js` |
 | Adapter dispatch boundary | `src/transport/dispatcher.js` |
 | Local HTTP transport | `src/transport/server.js` |
-| Codex MCP adapter | `src/adapters/codex-mcp.js` |
+| Shared Node session client | `src/adapters/shared/session-client.js` |
+| Codex MCP and status line | `src/adapters/codex/` |
 | Claude Code adapter | `src/adapters/claude-code/` |
-| Qoder SDK adapter | `src/adapters/qoder-sdk.js` |
+| Copilot CLI adapter | `src/adapters/copilot/` |
+| OpenCode adapter | `src/adapters/opencode/` |
+| Qoder SDK adapter | `src/adapters/qoder/sdk.js` |
 | Operator CLI and console | `src/cli/` and `src/console/` |
 
 For the neutral operation and state contract, see [protocol.md](protocol.md). For a new product integration, see [adapter-contract.md](adapter-contract.md).

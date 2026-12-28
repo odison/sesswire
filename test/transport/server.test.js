@@ -8,7 +8,7 @@ import test from 'node:test'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Store } from '../../src/core/store.js'
 import { Router } from '../../src/core/router.js'
-import { createSessionClient } from '../../src/adapters/session-client.js'
+import { createSessionClient } from '../../src/adapters/shared/session-client.js'
 import { runNetwork } from '../../src/cli/network.js'
 import { localPaths } from '../../src/runtime/config.js'
 

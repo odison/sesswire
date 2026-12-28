@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { localPaths, UUID } from '../../runtime/config.js'
-import { sessionTools } from '../session-client.js'
+import { sessionTools } from '../shared/session-client.js'
 import { listenForWindows } from './channel.js'
 import { publishEndpoint } from './discovery.js'
 

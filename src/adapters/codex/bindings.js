@@ -1,5 +1,5 @@
-import { createSessionClient, readAutoJoin, reconnectDelay } from './session-client.js'
-import { hasManagedDaemon } from './codex-queue.js'
+import { createSessionClient, readAutoJoin, reconnectDelay } from '../shared/session-client.js'
+import { hasManagedDaemon } from './queue.js'
 
 function usageCount(usage) {
   const total = usage?.total

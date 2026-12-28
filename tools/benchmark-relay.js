@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Store } from '../src/core/store.js'
-import { createQoderSdkSession } from '../src/adapters/qoder-sdk.js'
+import { createQoderSdkSession } from '../src/adapters/qoder/sdk.js'
 import { available, fixture, joinSession, pair, qoderHarness } from '../test/fixtures/network.js'
 
 const now = () => performance.now()

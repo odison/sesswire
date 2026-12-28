@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { createSessionClient, reconnectDelay } from '../session-client.js'
+import { createSessionClient, reconnectDelay } from '../shared/session-client.js'
 import { connectWindow } from './channel.js'
 import { readEndpoint } from './discovery.js'
 import { directory, inspectService, within } from './service.js'
