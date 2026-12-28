@@ -13,6 +13,8 @@ import { addPlugin, installed, isolated, known, runProduct, validatePlugin } fro
 
 const skippedOpenCode = 'Skipped OpenCode refresh. Existing files and registration were preserved. ' +
   'Check the plugin directory, settings and CLI, then run -Uninstall opencode and reinstall with -Products opencode.'
+const skippedDesktopServer = 'Skipped OpenCode Desktop server plugin refresh. Check the OpenCode CLI, settings and ' +
+  'original plugin files, then retry with -Products opencode-desktop to keep both integrations.'
 const skippedDesktop = 'Skipped OpenCode Desktop refresh. Check the original plugin directory and registration before retrying -Products opencode-desktop.'
 const openCode = product => product === 'opencode' || product === desktop
 const refreshable = ['codex', 'opencode', desktop, 'copilot']
@@ -412,11 +414,12 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
   for (const product of ['opencode', desktop]) {
     if (!products[product]) continue
     try { await checkOpenCodeRecovery(product, directories(root, env)[product], before, attempted, env, run) }
-    catch {
-      keep.add(product)
-      warn(product === desktop ? skippedDesktop : skippedOpenCode)
-    }
+    catch { keep.add(product) }
   }
+  if (keep.has('opencode')) {
+    warn(record.data.products[desktop] || before.products[desktop] ? skippedDesktopServer : skippedOpenCode)
+  }
+  if (keep.has(desktop)) warn(skippedDesktop)
   const restored = restoreRegistrations(registry, products, before, record, warn, keep)
   for (const file of attempted.toReversed()) {
     if (keep.has(file.product)) continue
@@ -513,10 +516,7 @@ export async function configure({ root, current, selection, record, prepare, rol
       if (file.original !== file.text) pending.push(file)
       continue
     } else if (product === desktop) {
-      if (!removing && serverSkipped) {
-        warn(skippedDesktop)
-        continue
-      }
+      if (!removing && serverSkipped) continue
       try {
         const directory = homes[desktop]
         files = await loadFiles(product, directory)
@@ -547,7 +547,7 @@ export async function configure({ root, current, selection, record, prepare, rol
       } catch (error) {
         if (!automatic) throw error
         serverSkipped = true
-        warn(skippedOpenCode)
+        warn(data.products[desktop] ? skippedDesktopServer : skippedOpenCode)
         continue
       }
     } else files = await loadFiles(product, directory)

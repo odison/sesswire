@@ -557,6 +557,21 @@ for (const reason of ['reinstalled window', 'redirected Rune data']) {
   })
 }
 
+test('interrupted CLI refresh recommends the Desktop installer when both plugins are registered', async t => {
+  const { root, apply, change, server, env, run, warnings } = await desktopFixture(t)
+  await apply(both)
+  const source = join(root, 'app/versions', second, 'src/adapters/opencode/tui.ts')
+  await writeFile(source, await readFile(source, 'utf8') + '\n// candidate\n')
+  let saved
+  await change(second, { prepare: value => { saved = value } })
+  await rm(server)
+  await recoverProducts(root, saved, { env, run, warn: msg => warnings.push(msg) })
+  assert.deepEqual((await integrations(root)).data.products, both)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /CLI.*-Products opencode-desktop/)
+  assert.doesNotMatch(warnings[0], /-Uninstall opencode|-Products opencode(?!-desktop)/)
+})
+
 test('a damaged CLI prevents automatic Desktop updates and an edited manifest keeps its entry on uninstall', async t => {
   const { root, apply, change, init, manifest, server, warnings } = await desktopFixture(t)
   await apply(both)
@@ -566,7 +581,9 @@ test('a damaged CLI prevents automatic Desktop updates and an edited manifest ke
   await rm(server)
   await change(second)
   assert.deepEqual(await readFile(init), content)
-  assert.match(warnings.join(' '), /Skipped OpenCode Desktop/)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /Skipped OpenCode Desktop.*CLI.*-Products opencode-desktop/)
+  assert.doesNotMatch(warnings[0], /-Uninstall opencode|-Products opencode(?!-desktop)/)
   const edited = await readFile(manifest, 'utf8') + '# custom\n'
   await writeFile(manifest, edited)
   await apply({}, [desktop])
