@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[3]
 ADAPTER = REPO / 'src/adapters/opencode'
 NODE = shutil.which('node.exe')
 CLI = shutil.which('opencode.exe')
+DESKTOP_PLUGIN = Path('rune/data/rune-opencode/plugins/sesswire-desktop')
 
 
 def isolated(root):
@@ -67,7 +68,7 @@ def checkout_plugins(config, desktop=False):
 
 
 @contextlib.contextmanager
-def installed(root, env, config):
+def installed(root, env, config, desktop=False):
     # Run the same installation core as install.ps1 without consulting the
     # Windows user's persisted settings or real login shortcuts.
     startup = root / 'Startup'
@@ -87,6 +88,9 @@ def installed(root, env, config):
         subprocess.run(command, cwd=REPO, env=setup, check=True, stdin=subprocess.DEVNULL)
 
     plugin = config / 'plugins/sesswire'
+    window_plugin = root / DESKTOP_PLUGIN
+    cli_files = {plugin / name for name in ('server.ts', 'tui.ts')}
+    desktop_files = {window_plugin / name for name in ('init.js', 'plugin.toml')}
     other = config / 'plugins/other/server.ts'
     other.parent.mkdir(parents=True)
     other.write_text("import { Plugin } from '@opencode/plugin'\n"
@@ -94,23 +98,48 @@ def installed(root, env, config):
     existing = {p: p.read_bytes() for p in [other, config / 'opencode.json']}
     record = data / 'integrations.json'
 
-    def register():
-        install('--products', 'opencode', '--port', env['SESSWIRE_PORT'])
-        assert json.loads(record.read_bytes())['products']['opencode']['autoJoin'] is False
-        assert all((plugin / name).is_file() for name in ('server.ts', 'tui.ts'))
+    def registered(with_desktop):
+        products = {'opencode': {'autoJoin': False}}
+        if with_desktop:
+            products['opencode-desktop'] = {'autoJoin': False}
+        registry = json.loads(record.read_bytes())
+        assert registry['products'] == products
+        expected = cli_files | desktop_files if with_desktop else cli_files
+        assert {Path(item['path']) for item in registry['changes']} == expected
+        assert all(path.is_file() for path in expected)
+        if with_desktop:
+            helper = data / 'app/current/src/adapters/opencode/desktop-helper.js'
+            entry = (window_plugin / 'init.js').read_text(encoding='utf8')
+            assert helper.is_file() and json.dumps(str(helper), ensure_ascii=False) in entry
+            assert set(window_plugin.iterdir()) == desktop_files
+        else:
+            assert not window_plugin.exists()
         assert all(p.read_bytes() == content for p, content in existing.items())
 
+    def register():
+        install('--products', 'opencode-desktop' if desktop else 'opencode', '--port', env['SESSWIRE_PORT'])
+        registered(desktop)
+
     def removed():
-        assert 'opencode' not in json.loads(record.read_bytes())['products']
-        assert not plugin.exists() and all(p.read_bytes() == content for p, content in existing.items())
+        registry = json.loads(record.read_bytes())
+        assert not registry['products'] and not registry['changes']
+        assert not plugin.exists() and not window_plugin.exists()
+        assert all(p.read_bytes() == content for p, content in existing.items())
 
     try:
         register()
-        first = record.read_bytes()
+        files = cli_files | desktop_files if desktop else cli_files
+        first = {p: p.read_bytes() for p in [record, *files]}
         register()
-        assert record.read_bytes() == first, 'repeat install changed registration'
+        assert all(p.read_bytes() == value for p, value in first.items()), 'repeat install changed registration'
         print('PASS installer and repeat install with existing OpenCode configuration', flush=True)
         yield
+        if desktop:
+            install('--uninstall', 'opencode-desktop')
+            registered(False)
+            assert all(p.read_bytes() == first[p] for p in cli_files)
+            print('PASS Desktop-only uninstall preserved both CLI entries', flush=True)
+            register()
         install('--uninstall', 'opencode')
         removed()
         assert (data / 'supervisor.pid').exists()
@@ -210,32 +239,46 @@ def window(work, env, url, sid):
             terminal.close(force=True)
 
 
-@contextlib.contextmanager
-def desktop_window(work, env, url, sid):
-    # Each headless Drive host owns its own plugin VMs, tabs and app database.
-    root = work.parent / uuid.uuid4().hex
-    plugins = root / 'plugins'
-    plugin = plugins / 'sesswire'
-    plugin.mkdir(parents=True)
+def generate_desktop(plugin, env):
     generate = """
         import { writeDesktopPlugin } from './src/adapters/opencode/desktop-plugin.js'
         await writeDesktopPlugin(process.argv[1])
     """
     subprocess.run([NODE, '--input-type=module', '-e', generate, '--', plugin], check=True, cwd=REPO,
                    env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+@contextlib.contextmanager
+def desktop_window(work, env, url, sid):
+    # Each headless Drive host owns its own plugin VMs, tabs and app database.
+    root = work.parent / uuid.uuid4().hex
+    plugins = root / 'plugins'
     # The test driver can only operate tabs in the disposable workspace. It
     # never performs an RPC, queues a prompt or calls the Sesswire adapter.
     driver = plugins / 'driver'
-    driver.mkdir()
+    driver.mkdir(parents=True)
     (driver / 'plugin.toml').write_text('id = "sw-tab-driver"\nname = "Test tabs"\nversion = "0.0.1"\n'
                                         'contract = "1.22"\nentry = "init.js"\ncapabilities = ["workspace-write"]\n')
     source = Path(__file__).with_name('tabs.js').read_text(encoding='utf8')
     (driver / 'init.js').write_text(source.replace('DRIVER_ID', json.dumps(root.name)), encoding='utf8')
-    (root / 'sw.json').write_text(json.dumps({'endpoints': {'ui': f'ws://127.0.0.1:{ports()[0]}'},
-                                              'display': {'scale': 1}}))
-    options = dict(env, OPENCODE_DRIVE='sw', DRIVE_REGISTRY_DIR=str(root), RUNE_DIRS_ROOT=str(root / 'rune'))
-    exe = Path(os.environ['LOCALAPPDATA']) / 'Programs/@opencode-aidesktop/opencode-desktop.exe'
-    command = [exe, '--server', url, '--directory', work, '--plugin-dir', plugins, '--plugin-index']
+    ready = work / (root.name + '.ready')
+    if 'RUNE_DIRS_ROOT' in env:
+        import discovery
+        # Copy only the installer output into each fresh profile. The driver
+        # is the only development plugin. Trust is never copied between runs.
+        destination = root / DESKTOP_PLUGIN
+        destination.mkdir(parents=True)
+        for name in ('init.js', 'plugin.toml'):
+            shutil.copyfile(work.parent / DESKTOP_PLUGIN / name, destination / name)
+        host = discovery.drive(root, work, env, url, plugins)
+    else:
+        generate_desktop(plugins / 'sesswire', env)
+        (root / 'sw.json').write_text(json.dumps({'endpoints': {'ui': f'ws://127.0.0.1:{ports()[0]}'},
+                                                  'display': {'scale': 1}}))
+        options = dict(env, OPENCODE_DRIVE='sw', DRIVE_REGISTRY_DIR=str(root), RUNE_DIRS_ROOT=str(root / 'rune'))
+        exe = Path(os.environ['LOCALAPPDATA']) / 'Programs/@opencode-aidesktop/opencode-desktop.exe'
+        command = [exe, '--server', url, '--directory', work, '--plugin-dir', plugins, '--plugin-index']
+        host = process(command, work, options, ready.exists)
 
     def tabs(action, target=None):
         key = uuid.uuid4().hex
@@ -247,8 +290,8 @@ def desktop_window(work, env, url, sid):
         wait(f'Desktop tab {action}', result.exists)
         return json.loads(result.read_bytes())
 
-    ready = work / (root.name + '.ready')
-    with process(command, work, options, ready.exists):
+    with host:
+        wait('Desktop test driver', ready.exists)
         print('OpenCode Desktop Drive', ready.read_text().strip(), flush=True)
         assert tabs('open', sid)['active'] == sid
         yield tabs
@@ -428,6 +471,9 @@ def run(root, installer, desktop=False):
     config.mkdir(parents=True, exist_ok=True)
     if not installer:
         checkout_plugins(config, desktop)
+    elif desktop:
+        import discovery
+        env['RUNE_DIRS_ROOT'] = str(root / 'rune')
     router, service, model_port = ports()
     env.update(SESSWIRE_URL=f'http://127.0.0.1:{router}', SESSWIRE_NAMESPACE='opencode-test',
                SESSWIRE_PORT=str(router))
@@ -442,11 +488,14 @@ def run(root, installer, desktop=False):
         return request(router, '/v1/observe', 'Bearer ' + console.read_text().strip(),
                        {'sessionLimit': 10, 'messageLimit': 20, 'messageId': None})
 
-    router_process = installed(root, env, config) if installer else process(
+    router_process = installed(root, env, config, desktop) if installer else process(
         [NODE, str(REPO / 'src/runtime/main.js')], work, env, view)
     with provider(model_port, config) as model, router_process, \
          process([CLI, 'serve', '--hostname', '127.0.0.1', '--port', str(service)], work, env,
                  lambda: request(service, '/openapi.json', auth)['paths']):
+        if installer and desktop:
+            with discovery.drive(root, work, env, url):
+                print('PASS ordinary installer discovery without development plugins or approval', flush=True)
         exercise(work, env, url, api, view, model, desktop)
 
 
@@ -454,9 +503,8 @@ if __name__ == '__main__':
     if not __debug__ or not CLI or not NODE or os.name != 'nt':
         raise SystemExit('Requires Windows, node.exe, opencode.exe and Python with assertions enabled')
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--installer', action='store_true', help='Install and remove the CLI plugin from a clean checkout')
-    mode.add_argument('--desktop', action='store_true', help='Use the native Desktop runtime in headless Drive mode')
+    parser.add_argument('--installer', action='store_true', help='Install and remove the plugins from a clean checkout')
+    parser.add_argument('--desktop', action='store_true', help='Use the native Desktop runtime in headless Drive mode')
     args = parser.parse_args()
     if args.installer and not shutil.which('git.exe'):
         raise SystemExit('Installer acceptance requires Git on PATH')
