@@ -62,6 +62,7 @@ async function fixture(t) {
       return JSON.parse(r.result)
     }
     host.append = (row, next = pass) => hooks.get('session.append')(context, row, next)
+    host.started = event => hooks.get('classic.SessionStart')(context, event, pass)
     host.end = (reason = 'clear') => hooks.get('session.end')(context, { sessionId: host.id, reason }, pass)
     return host
   }
@@ -193,10 +194,11 @@ for (const boundary of ['session/observe', 'adapter/claim', 'adapter/start', 'se
     const original = a.id
     a.after = path => { if (path === boundary) a.id = randomUUID() }
     const result = await a.call('receive')
-    assert.deepEqual(result, { deny: 'native-session-changed' })
+    const started = ['adapter/start', 'session/offline'].includes(boundary)
+    assert.deepEqual(result, { deny: started ? 'delivery-outcome-unknown' : 'native-session-changed' })
     assert.equal(store.getSessionByShortcode(A.shortcode).online, false)
     const resumed = await chat(original)
-    if (boundary === 'adapter/start' || boundary === 'session/offline') {
+    if (started) {
       assert.deepEqual(await resumed.ok('receive'), { message: null })
       assert.equal(delivery(id).state, 'unknown')
     } else {
@@ -298,3 +300,67 @@ for (const issue of ['uuid', 'wrong tool', 'child', 'call id', 'error', 'body', 
     assert.equal(delivery(id).attemptCount, 1)
   })
 }
+
+for (const reason of ['clear', 'resume']) {
+  test('after ' + reason + ' a stale host ID cannot open the old inbox', async t => {
+    const { a, delivery, id, requests } = await pair(t)
+    const count = requests.length
+    await a.end(reason)
+    assert.equal((await a.call('receive')).deny, 'native-session-changed')
+    assert.equal(requests.length, count)
+    a.id = randomUUID()
+    assert.equal((await a.ok('identity')).joined, false)
+    assert.equal(delivery(id).attemptCount, 0)
+  })
+}
+
+test('a self-resume requires a matching root event after end and a new ID read', async t => {
+  const { a, A } = await pair(t)
+  const resume = { session_id: a.id, source: 'resume' }
+  await a.started(resume)
+  await a.end('resume')
+  for (const bad of [{ agent_id: 'sub' }, { agent_type: 'worker' }, { source: 'clear' }, { session_id: randomUUID() }]) {
+    await a.started({ ...resume, ...bad })
+    assert.equal((await a.call('identity')).deny, 'native-session-changed')
+  }
+  const old = a.call('identity')
+  await a.started(resume)
+  assert.equal((await old).deny, 'native-session-changed')
+  assert.deepEqual(await a.ok('identity'), A)
+  await a.end('clear')
+  await a.started(resume)
+  assert.equal((await a.call('identity')).deny, 'native-session-changed')
+})
+
+test('a lost start response is unknown, never retried or exposed', async t => {
+  const { a, delivery, id } = await pair(t)
+  a.after = path => { if (path === 'adapter/start') throw Error('disconnected') }
+  assert.deepEqual(await a.call('receive'), { deny: 'delivery-outcome-unknown' })
+  assert.deepEqual(await a.ok('receive'), { message: null })
+  assert.equal(delivery(id).state, 'unknown')
+  assert.equal(delivery(id).attemptCount, 1)
+})
+
+test('a lost send followed by replay of the same host call does not send twice', async t => {
+  const { a, b, chat, B, store } = await pair(t)
+  const use = randomUUID(), args = { target: B.shortcode, body: 'once' }
+  const original = a.id
+  a.after = path => { if (path === 'message/send') a.id = randomUUID() }
+  assert.deepEqual(await a.call('send', args, use), { deny: 'message-outcome-unknown' })
+  const reopened = await chat(original)
+  const sent = await reopened.ok('send', args, use)
+  assert.deepEqual(await reopened.ok('send', args, use), sent)
+  const row = await read(b)
+  assert.equal(message(row).id, sent.messageId)
+  assert.deepEqual(await b.ok('receive'), { message: null })
+  assert.equal(store.observe({ sessionLimit: 10, messageLimit: 10 }).counts.messages, 2)
+})
+
+test('reusing an already stored receive call cannot consume the next message', async t => {
+  const { a, b, A, delivery } = await pair(t)
+  const second = await b.ok('send', { target: A.shortcode, body: 'next' })
+  const use = randomUUID()
+  await a.append(await read(a, use))
+  assert.equal((await a.call('receive', {}, use)).deny, 'invalid-tool-call')
+  assert.equal(delivery(second.messageId).attemptCount, 0)
+})

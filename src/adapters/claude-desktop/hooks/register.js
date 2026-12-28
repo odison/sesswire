@@ -48,6 +48,7 @@ const errors = new Set(['active-runtime-binding', 'stale-runtime-binding', 'sess
 
 async function post($, settings, path, payload) {
   const sending = path === 'message/send' || path === 'message/reply'
+  const unknown = sending ? 'message-outcome-unknown' : path === 'adapter/start' ? 'delivery-outcome-unknown' : 'router-unavailable'
   let response, data
   try {
     response = await $.http.fetch(settings.base + '/v1/' + path, {
@@ -60,16 +61,28 @@ async function post($, settings, path, payload) {
     if (path === 'session/observe' && data?.error === 'invalid-identity') throw new ToolError('router-upgrade-required')
     throw new ToolError(errors.has(data?.error) ? data.error : 'router-request-failed')
   }
-  check(response?.ok === true && data && typeof data === 'object', sending ? 'message-outcome-unknown' : 'router-unavailable')
+  check(response?.ok === true && data && typeof data === 'object', unknown)
   return data
+}
+
+async function digestHex(value) {
+  const bytes = new TextEncoder().encode(value)
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))
+  check(digest.length === 32, 'native-identity-unavailable')
+  return [...digest].map(n => n.toString(16).padStart(2, '0')).join('')
 }
 
 async function nativeKey(id) {
   check(printable(id, 512), 'native-identity-unavailable')
-  const bytes = new TextEncoder().encode('claude-desktop:' + id)
-  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))
-  check(digest.length === 32, 'native-identity-unavailable')
-  return [...digest].map(n => n.toString(16).padStart(2, '0')).join('')
+  return digestHex('claude-desktop:' + id)
+}
+
+// A repeat of a host call, even in a fresh plugin process, has the same router
+// idempotency key. Use a UUIDv8 to keep it separate from native random UUIDs.
+async function requestKey(nativeId, use) {
+  const hex = await digestHex('sesswire-desktop:send:' + nativeId + ':' + use)
+  const variant = (8 | (parseInt(hex[16], 16) & 3)).toString(16)
+  return [hex.slice(0, 8), hex.slice(8, 12), '8' + hex.slice(13, 16), variant + hex.slice(17, 20), hex.slice(20, 32)].join('-')
 }
 
 function sessionMatches(session, caller) {
@@ -98,7 +111,7 @@ async function receive(request, binding, address) {
   return { value, ref }
 }
 
-async function operate(name, args, session, caller, binding, request) {
+async function operate(name, args, use, session, caller, binding, request) {
   if (name === 'identity') return { value: membership(session) }
   if (name === 'join' || name === 'leave') {
     const { session: updated } = await request('session/' + name, caller)
@@ -109,38 +122,54 @@ async function operate(name, args, session, caller, binding, request) {
   check(session.joined === true, 'session-not-joined')
   if (name === 'receive') return receive(request, binding, session.address)
   const destination = name === 'send' ? { target: args.target } : { replyTo: args.messageId }
-  const sent = await request('message/' + name, { ...caller, requestId: globalThis.crypto.randomUUID(), ...destination, body: args.body })
+  const sent = await request('message/' + name, { ...caller, requestId: await requestKey(caller.nativeId, use), ...destination, body: args.body })
   check(sent.accepted === true && uuid(sent.messageId), 'message-outcome-unknown')
   return { value: { messageId: sent.messageId } }
 }
 
 async function call($, state, name, tool, event) {
   const { args, use } = argumentsFor(name, tool, event)
-  const epoch = state.epoch
-  check(!state.closed && !state.pending.has(use) && !state.active.has(use), 'invalid-tool-call')
+  const { epoch, permit } = state
+  check(!state.closed && !state.pending.has(use) && !state.active.has(use) && !state.consumed.has(use), 'invalid-tool-call')
   state.active.add(use)
   try {
     const id = await $.session.id()
+    check(epoch === state.epoch && !state.closed, 'native-session-changed')
+    // After clear/resume the host can still return the outgoing ID. A same-ID
+    // resume needs a fresh read begun after the corresponding root start.
+    if (state.switching) {
+      check(id !== state.switching.sessionId || (permit && permit === state.permit), 'native-session-changed')
+    }
     const nativeId = await nativeKey(id)
     const settings = await config($)
+    let uncertain
     const current = async () => {
-      check(await $.session.id() === id && epoch === state.epoch && !state.closed, 'native-session-changed')
+      let latest
+      try { latest = await $.session.id() } catch {}
+      check(latest === id && epoch === state.epoch && !state.closed, uncertain ?? 'native-session-changed')
     }
     const request = async (path, payload) => {
       await current()
+      if (path === 'adapter/start') {
+        uncertain = 'delivery-outcome-unknown'
+        if (state.consumed.size >= 256) state.consumed.delete(state.consumed.values().next().value)
+        state.consumed.add(use)
+      }
+      if (path === 'message/send' || path === 'message/reply') uncertain = 'message-outcome-unknown'
       const data = await post($, settings, path, payload)
       await current()
       return data
     }
     const caller = { product: 'claude-desktop', namespace: settings.namespace, nativeId, runtimeId: globalThis.crypto.randomUUID() }
     await current()
+    state.switching = state.permit = undefined
     const { session } = await post($, settings, 'session/observe', { ...caller, displayName: null, projectPath: null })
     check(sessionMatches(session, caller), 'router-session-mismatch')
     const binding = { ...caller, bindingId: session.bindingId, generation: session.generation }
     let output
     try {
       await current()
-      output = await operate(name, args, session, caller, binding, request)
+      output = await operate(name, args, use, session, caller, binding, request)
     } finally {
       // Even a late observe owns only its original lease. Expiry handles a lost close.
       try { await post($, settings, 'session/offline', binding) } catch {}
@@ -188,11 +217,18 @@ async function append($, state, row, next) {
 }
 
 export function register(on) {
-  const state = { epoch: 0, closed: true, active: new Set(), pending: new Map() }
+  const state = { epoch: 0, closed: true, active: new Set(), pending: new Map(), consumed: new Set() }
+  on('classic.SessionStart', ($, event, next) => {
+    if (state.switching?.reason === 'resume' && event.source === 'resume' && event.agent_id == null &&
+        event.agent_type == null && event.session_id === state.switching.sessionId) state.permit = {}
+    return next(event)
+  })
   on('session.end', ($, event, next) => {
     if (event.agentId == null) {
       state.epoch++
       state.closed = !['clear', 'resume'].includes(event.reason)
+      state.permit = undefined
+      state.switching = state.closed ? undefined : { sessionId: event.sessionId, reason: event.reason }
       state.pending.clear()
     }
     return next(event)
@@ -202,6 +238,7 @@ export function register(on) {
     if (event.agentId != null) return next(event)
     state.epoch++
     state.closed = false
+    state.switching = state.permit = undefined
     state.pending.clear()
     for (const [name, [description, properties = {}]] of Object.entries(tools)) {
       const { tool } = await $.tool.register({
