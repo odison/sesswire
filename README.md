@@ -38,17 +38,17 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 
 ## Supported agents
 
-| Product | Status | How it connects |
-| --- | --- | --- |
-| Codex CLI | Supported | MCP tools, native `queue`, and automatic join when the Sesswire status line is enabled |
-| Codex / ChatGPT app | Supported | MCP tools. Each new app session must call `sesswire_join` manually |
-| Claude Code | Supported | Local plugin and hooks. Claude controls when the message appears. |
-| Claude Desktop | Planned / in progress | Adapter work is underway |
-| GitHub Copilot CLI | Experimental | Local extension and MCP tools. With auto-join enabled it may join on startup, otherwise ask the model to call `sesswire_join` |
-| Qoder CLI | Experimental | Starts a separate SDK session, independent of any open desktop window. |
-| OpenCode CLI | Experimental | TUI and server plugins. New interactive sessions require an explicit join. |
-| OpenCode Desktop 2.5.1 | Planned / terminal required | The desktop app can start the OpenCode service, but the current Sesswire session binding comes from the CLI TUI. Start `opencode` in a terminal and join there. A desktop-only session is not a supported Sesswire endpoint. |
-| CodeBuddy | Probe only | MCP and hook experiments. No supported send/reply adapter yet. |
+| Product | Status | Sesswire display | Join mode | Notes |
+| --- | --- | --- | --- | --- |
+| Codex CLI | Supported | Native status line and MCP tool results | Automatic / manual | Eligible interactive threads join automatically when the status-line provider and auto-join are enabled. Otherwise call `sesswire_join`. `codex exec` does not auto-join. |
+| Codex / ChatGPT app | Supported | MCP tool results; the optional Codex Desktop overview card is unverified | Manual | Call `sesswire_join` in each new app session. |
+| Claude Code | Supported | Native status line and MCP tool results | Automatic / manual | Interactive sessions auto-join when enabled in the installer. To join explicitly, call `mcp__sesswire__join`. |
+| Claude Desktop | Planned / in progress | Not available | Not available | Probe-only work has not established a supported session identity or delivery adapter. |
+| GitHub Copilot CLI | Experimental | Wrapped native status line when compatible; tool results | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
+| Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
+| OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
+| OpenCode Desktop 2.5.1 | Planned / terminal required | CLI terminal only | Manual via CLI | Join in an interactive `opencode` terminal session. Desktop-only sessions cannot bind independently. |
+| CodeBuddy | Probe only | Not available | Not available | Native MCP and hook probes exist, but no supported send/reply adapter. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
 
