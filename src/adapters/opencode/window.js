@@ -5,13 +5,7 @@ import { readEndpoint } from './discovery.js'
 import { directory, inspectService, within } from './service.js'
 import { deliver } from './delivery.js'
 
-export function createWindow({ ui, data, client }, { env = process.env, queueTimeoutMs = 10000, ...options } = {}) {
-  const opened = new Set()
-  const entries = new Map()
-  const closing = new Map()
-  const shutdown = new AbortController()
-  let link, checking
-
+export function createWindow({ ui, data, client }, options) {
   function root(id) {
     const session = data.session.get(id)
     return session?.id === id && !session.parentID && data.session.root(id) === id
@@ -23,6 +17,22 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
   function visible(id) {
     return showing(id) || (ui.tabs.enabled() && ui.tabs.list().some(tab => tab.sessionID === id))
   }
+  return createBindings({ client, root, showing, visible, visit(opened) {
+    const route = ui.router.current()
+    if (route.type === 'session' && root(route.sessionID)) opened.add(route.sessionID)
+  } }, options)
+}
+
+// A Desktop window can have several workspaces, each with its own service plugin.
+export function createBindings({ client, root, showing, visible, visit, queueClient = () => client }, {
+  env = process.env, queueTimeoutMs = 10000, displayName = 'OpenCode CLI', projectPath = process.cwd(), ...options
+} = {}) {
+  const opened = new Set()
+  const entries = new Map()
+  const closing = new Map()
+  const shutdown = new AbortController()
+  let link, checking
+
   function current(entry, binding) {
     return !shutdown.signal.aborted && entry.link === link && link?.channel.connected && entries.get(entry.id) === entry &&
       entry.binding === binding && root(entry.id) && visible(entry.id)
@@ -124,17 +134,20 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
       if (nativeId !== id || !binding || !current(entry, binding)) return stale
       // Finish preflight before the shared client's queue-observation timeout.
       // Only a prompt that has actually started can have an unknown outcome.
-      const deadline = AbortSignal.any([signal, entry.stop.signal, AbortSignal.timeout(Math.floor(queueTimeoutMs * 0.9))])
+      const budget = Math.floor(queueTimeoutMs * 0.9)
+      const expires = Date.now() + budget
+      const deadline = AbortSignal.any([signal, entry.stop.signal, AbortSignal.timeout(budget)])
       register(entry)
       const ready = await within(deadline, () => entry.ready).catch(() => false)
       const verified = ready && await verify(entry.link, deadline)
       if (!current(entry, binding)) return stale
       if (!verified || deadline.aborted) return { outcome: 'failed', evidence: 'opencode-instance-unavailable' }
-      return deliver({ client, nativeId, text, signal, messageId, current: () => current(entry, binding) })
+      return deliver({ client: queueClient(entry.link.instance, expires), nativeId, text, signal, messageId,
+        current: () => current(entry, binding) })
     }
     try {
-      entry.client = createSessionClient({ ...options, env, queueTimeoutMs, product: 'opencode', displayName: 'OpenCode CLI',
-        projectPath: process.cwd(), watchDisconnect: true, onObserved: observed,
+      entry.client = createSessionClient({ ...options, env, queueTimeoutMs, product: 'opencode', displayName,
+        projectPath, watchDisconnect: true, onObserved: observed,
         onWarning: () => { problem = 'router-config-invalid' },
         retryDelay(attempt, conflict) {
           if (conflict) problem = 'active-runtime-binding'
@@ -166,8 +179,7 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
   }
   function update() {
     if (shutdown.signal.aborted) return
-    const route = ui.router.current()
-    if (route.type === 'session' && root(route.sessionID)) opened.add(route.sessionID)
+    visit(opened)
     for (const id of opened) {
       const entry = entries.get(id)
       // A tab alone can retain an existing owner, but cannot finish a
@@ -205,5 +217,5 @@ export function createWindow({ ui, data, client }, { env = process.env, queueTim
     await checking
     await Promise.all(closing.values())
   }
-  return { update, refresh, close }
+  return { update, refresh, close, idle: () => !entries.size && !closing.size }
 }

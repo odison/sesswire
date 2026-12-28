@@ -28,6 +28,8 @@ async function fixture(t) {
     assert.equal(env.SESSWIRE_TOKEN, undefined)
     assert.equal(env.SESSWIRE_URL, undefined)
     assert.equal(env.OPENCODE_CONFIG_DIR, join(env.LOCALAPPDATA, 'opencode'))
+    assert.equal(env.APPDATA, join(env.LOCALAPPDATA, 'roaming'))
+    assert.equal(env.RUNE_DIRS_ROOT, join(env.LOCALAPPDATA, 'rune'))
     assert.equal(env.OPENCODE_CONFIG, undefined)
     assert.equal(env.OPENCODE_CONFIG_CONTENT, undefined)
     if (args[0] === 'ci') await writeFile(join(cwd, 'dependencies'), 'ready')

@@ -112,6 +112,7 @@ node .\src\cli\index.js name set project 总负责人 1 unicast '@9M955'
 | Codex CLI | 已接入状态栏的交互窗口可自动加入。未接入状态栏、关闭自动加入或使用 `codex exec` 时需手动加入，见 [Codex 接入说明](../getting-started/install.md#codex-cli)。 |
 | Codex 桌面版 | 本次 Windows 测试中新会话需手动加入。先查 `sesswire_identity`，仅当 `joined` 和 `left` 都为 `false` 时调用 `sesswire_join`。 |
 | [OpenCode CLI](../getting-started/install.md#opencode) | 安装器将 `products.opencode.autoJoin` 设为 `false`。仅交互式主会话可调用 `sesswire_join` 主动加入。 |
+| [OpenCode Desktop 2.6.7](../getting-started/install.md#opencode-desktop) | `-Products opencode-desktop` 同时安装服务端和 CLI 入口。在桌面端批准窗口插件后，每个新的本地主会话仍需调用 `sesswire_join`。 |
 
 运行 `npm run qoder:session` 时，若已关闭自动加入，命令会提示并退出，不创建 SDK 会话，也不发送 READY。若在启动后发现会话已主动退出或路由器不支持自动加入，命令会说明原因、关闭会话并以非零退出码结束。
 

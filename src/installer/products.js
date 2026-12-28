@@ -8,15 +8,19 @@ import { loadCodexToml, prepareCodex, removeCodex, restoreCodex, validCodexToml,
 import { atomicWrite, readOptional } from './files.js'
 import { addKey, jsonString, removeKey, readJson } from './json.js'
 import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin } from './opencode.js'
+import { desktop, desktopDirectory, desktopEntries, prepareDesktop, supportsDesktop, verifyDesktop, verifyDesktopProfile } from './opencode-desktop.js'
 import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
 
 const skippedOpenCode = 'Skipped OpenCode refresh. Existing files and registration were preserved. ' +
   'Check the plugin directory, settings and CLI, then run -Uninstall opencode and reinstall with -Products opencode.'
+const skippedDesktop = 'Skipped OpenCode Desktop refresh. Check the original plugin directory and registration before retrying -Products opencode-desktop.'
+const openCode = product => product === 'opencode' || product === desktop
+const refreshable = ['codex', 'opencode', desktop, 'copilot']
 const launcher = 'sesswire-qoder.mjs'
 const qoderCommand = "import '../app/current/tools/sessions/qoder-sdk.js'\n"
 const names = {
   codex: ['config.toml'], claude: ['settings.json', known, installed],
-  copilot: ['settings.json'], qoder: [launcher], opencode: entries
+  copilot: ['settings.json'], qoder: [launcher], opencode: entries, [desktop]: desktopEntries
 }
 
 function directories(root, env) {
@@ -25,7 +29,8 @@ function directories(root, env) {
     claude: resolve(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')),
     copilot: resolve(env.COPILOT_HOME || join(homedir(), '.copilot')),
     qoder: join(root, 'bin'),
-    opencode: openCodeDirectory(env)
+    opencode: openCodeDirectory(env),
+    get [desktop]() { return desktopDirectory(env) }
   }
 }
 
@@ -94,7 +99,7 @@ export function reverseMigration(record, plan, warn = console.warn) {
 
 async function loadFiles(product, directory) {
   const files = {}
-  if (product === 'opencode') await checkPluginPath(directory)
+  if (openCode(product)) await checkPluginPath(directory, product === desktop)
   for (const name of names[product]) {
     const path = join(directory, name)
     const original = await readFile(path)
@@ -111,7 +116,7 @@ function undoFile(product, file, change, warn, statusOnly = false) {
     let result
     if (product === 'codex') result = removeCodex(file.text, edit)
     else if (product === 'copilot' && edit.commandDigest) result = undoCommand(file, edit)
-    else if (product === 'opencode') result = file.text === edit.after ? { text: '' } : { modified: true }
+    else if (openCode(product)) result = file.text === edit.after ? { text: '' } : { modified: true }
     else if (product === 'qoder') result = file.text === qoderCommand ? { text: '' } : { modified: true }
     else if (change.file === installed && edit.keys[0] === 'version' && Object.keys(readJson(file.text).plugins ?? {}).length) continue
     else result = removeKey(file.text, edit)
@@ -127,17 +132,17 @@ function undoFile(product, file, change, warn, statusOnly = false) {
 async function validate({ product, files, run, current, removing }) {
   if (product === 'codex') {
     await isolated(home => validateCodex({ text: files['config.toml'].text ?? '', home, run }))
-  } else if (product !== 'qoder' && product !== 'opencode') {
+  } else if (product !== 'qoder' && !openCode(product)) {
     await validatePlugin({ product, files, run, current, removing })
   }
 }
 
 async function replace(file, value, expected) {
-  if (file.product === 'opencode') await checkPluginPath(dirname(file.path))
+  if (openCode(file.product)) await checkPluginPath(dirname(file.path), file.product === desktop)
   if (await readFile(file.path) !== expected) throw new Error('Product configuration changed during installation. Please retry.')
   if (value === undefined) {
     await rm(file.path, { force: true })
-    if (file.product === 'opencode') await removeEmptyPlugin(dirname(file.path))
+    if (openCode(file.product)) await removeEmptyPlugin(dirname(file.path))
   } else if (file.name === commandFile) await writePrivateCommand(file.path, value)
   else await atomicWrite(file.path, value)
 }
@@ -340,17 +345,23 @@ function restoreRegistrations(registry, products, before, record, warn, keep) {
   const actual = digest(record.original)
   let restored = registry.original
   if (keep.size || (actual !== registry.before && actual !== registry.after)) {
+    // Resolve ownership for the whole transaction before touching dependencies.
+    for (const [product, expected] of Object.entries(products)) {
+      const registered = registration(record.data, product)
+      if (keep.has(product) || registered === expected || registered === registration(before, product)) continue
+      warn('Preserved a changed or reinstalled ' + product + ' integration.')
+      keep.add(product)
+    }
+    if (products.opencode && !before.products.opencode && record.data.products[desktop] &&
+        (!products[desktop] || keep.has(desktop))) {
+      keep.add('opencode')
+      warn('Preserved the OpenCode server required by the current Desktop installation.')
+    }
     // Merge only registrations that still match what this transaction wrote.
     const data = structuredClone(record.data)
-    for (const [product, expected] of Object.entries(products)) {
+    for (const product of Object.keys(products)) {
       if (keep.has(product)) continue
-      const registered = registration(data, product)
-      if (registered === registration(before, product)) continue
-      if (registered !== expected) {
-        warn('Preserved a changed or reinstalled ' + product + ' integration.')
-        keep.add(product)
-        continue
-      }
+      if (registration(data, product) === registration(before, product)) continue
       if (before.products[product] && data.products[product]) {
         // An upgrade may also have replaced the owned OpenCode entry points.
         data.products[product] = before.products[product]
@@ -372,11 +383,11 @@ function restoreRegistrations(registry, products, before, record, warn, keep) {
 
 // A partially written refresh may contain either revision of each entry. Check
 // both as a pair before reverting either one or its registration.
-async function checkOpenCodeRecovery(directory, before, attempted, env, run) {
-  await checkPluginPath(directory)
-  const written = attempted.filter(file => file.product === 'opencode')
-  if (!before.products.opencode || !written.some(file => !file.removed)) return
-  const files = await loadFiles('opencode', directory)
+async function checkOpenCodeRecovery(product, directory, before, attempted, env, run) {
+  await checkPluginPath(directory, product === desktop)
+  const written = attempted.filter(file => file.product === product)
+  if (!before.products[product] || !written.some(file => !file.removed)) return
+  const files = await loadFiles(product, directory)
   for (const entry of written) {
     const file = files[entry.name]
     if (digest(file.original) === entry.after) {
@@ -384,7 +395,8 @@ async function checkOpenCodeRecovery(directory, before, attempted, env, run) {
       file.text = entry.original
     }
   }
-  const changes = before.changes.filter(item => item.product === 'opencode')
+  const changes = before.changes.filter(item => item.product === product)
+  if (product === desktop) return verifyDesktop(files, changes, true)
   await openCodeEntries({ directory, files, changes, env, run })
 }
 
@@ -397,11 +409,12 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
   const { registry, products, attempted, registryAttempted } = backup
   const before = registry.original === undefined ? { products: {}, changes: [] } : JSON.parse(registry.original)
   const keep = new Set()
-  if (products.opencode) {
-    try { await checkOpenCodeRecovery(openCodeDirectory(env), before, attempted, env, run) }
+  for (const product of ['opencode', desktop]) {
+    if (!products[product]) continue
+    try { await checkOpenCodeRecovery(product, directories(root, env)[product], before, attempted, env, run) }
     catch {
-      keep.add('opencode')
-      warn(skippedOpenCode)
+      keep.add(product)
+      warn(product === desktop ? skippedDesktop : skippedOpenCode)
     }
   }
   const restored = restoreRegistrations(registry, products, before, record, warn, keep)
@@ -411,7 +424,7 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
     if (current === file.original) continue
     let text = file.original
     if (digest(current) !== file.after) {
-      if (!current || file.product === 'qoder' || file.product === 'opencode' || file.name === commandFile) {
+      if (!current || file.product === 'qoder' || openCode(file.product) || file.name === commandFile) {
         warn('Preserved a changed or missing ' + file.product + ' file.')
         continue
       }
@@ -432,25 +445,39 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
   if (registryAttempted && restored !== record.original) await replace(record, restored, record.original)
 }
 
+// Use a single pre-switch journal for both release-specific integrations.
+export async function withdrawIncompatible({ root, current, target, record, prepare, env }) {
+  const withdrawCopilot = !!record.data.products.copilot && !await hasCopilotWrapper(target)
+  const remove = record.data.products[desktop] && !await supportsDesktop(target) ? [desktop] : []
+  if (!withdrawCopilot && !remove.length) return
+  return configure({ root, current, record, prepare, env, selection: { install: {}, remove }, withdrawCopilot, rollbackWithdrawal: true })
+}
+
 // Validate all proposed files before the first replacement. Keep the rollback
 // function available until the router health check and release commit finish.
-export async function configure({ root, current, selection, record, prepare, rollback = false, withdrawCopilot = false, env = process.env, run = runProduct, warn = console.warn }) {
+export async function configure({ root, current, selection, record, prepare, rollback = false, withdrawCopilot = false, rollbackWithdrawal = false, env = process.env, run = runProduct, warn = console.warn }) {
   const { install, remove, experimental } = selection
   const data = structuredClone(record.data)
   const homes = directories(root, env)
   const pending = []
   const products = new Set([...remove, ...Object.keys(install)])
+  let serverSkipped = false
   // Rebuild owned entry points when a release changes, even with no new selections.
   if (withdrawCopilot) products.add('copilot')
   else if (rollback || (!remove.length && !selection.all)) {
-    for (const name of ['codex', 'opencode', 'copilot']) if (data.products[name]) products.add(name)
+    for (const name of refreshable) if (data.products[name]) products.add(name)
   }
   for (const product of products) {
     let removing = remove.includes(product)
+    if (product === 'opencode' && removing && data.products[desktop] && !remove.includes(desktop)) {
+      // The user may have installed Desktop after a migration added only the CLI.
+      warn('Preserved the OpenCode server required by the current Desktop installation.')
+      removing = false
+    }
     if (removing && !data.products[product]) continue
     if (product === 'codex') loadCodexToml(current)
-    if (!removing && data.products[product] && !['codex', 'opencode', 'copilot'].includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
-    const directory = homes[product]
+    if (!removing && data.products[product] && !refreshable.includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
+    const directory = product === desktop ? undefined : homes[product]
     const changes = data.changes.filter(item => item.product === product)
     if (product === 'copilot') {
       if (data.products.copilot && install.copilot) data.products.copilot.autoJoin = install.copilot.autoJoin
@@ -485,6 +512,25 @@ export async function configure({ root, current, selection, record, prepare, rol
       }
       if (file.original !== file.text) pending.push(file)
       continue
+    } else if (product === desktop) {
+      if (!removing && serverSkipped) {
+        warn(skippedDesktop)
+        continue
+      }
+      try {
+        const directory = homes[desktop]
+        files = await loadFiles(product, directory)
+        if (rollbackWithdrawal) verifyDesktop(files, changes, true)
+        else if (removing) verifyDesktopProfile(files, changes)
+        if (!removing) {
+          if (!data.products.opencode) throw new Error('OpenCode Desktop requires the OpenCode server plugin.')
+          await prepareDesktop({ directory, current, files, changes, env, owned: !!data.products[product] })
+        }
+      } catch (error) {
+        if (removing || install[desktop]) throw error
+        warn(skippedDesktop)
+        continue
+      }
     } else if (product === 'opencode') {
       const automatic = rollback || (!removing && !install.opencode)
       // Stage and validate both entries before touching the shared install plan.
@@ -500,13 +546,19 @@ export async function configure({ root, current, selection, record, prepare, rol
         }
       } catch (error) {
         if (!automatic) throw error
+        serverSkipped = true
         warn(skippedOpenCode)
         continue
       }
     } else files = await loadFiles(product, directory)
     if (removing) {
-      for (const change of changes) {
-        undoFile(product, files[change.file], change, warn)
+      const manifest = product === desktop && files['plugin.toml']
+      const custom = manifest && manifest.original !== undefined &&
+        manifest.original !== changes.find(change => change.file === manifest.name)?.edits[0]?.after
+      if (custom) {
+        warn('Preserved the OpenCode Desktop plugin and its entry because its manifest was edited.')
+      } else {
+        for (const change of changes) undoFile(product, files[change.file], change, warn)
       }
       delete data.products[product]
       data.changes = data.changes.filter(item => item.product !== product)
@@ -516,8 +568,8 @@ export async function configure({ root, current, selection, record, prepare, rol
         if (file.original !== undefined) throw new Error('Qoder launcher conflict')
         file.text = qoderCommand
         file.edits.push({ key: launcher, before: null, after: qoderCommand })
-      } else if (product !== 'opencode') await addPlugin({ product, files, directory, current, run, experimental })
-      data.products[product] = product === 'opencode' ? { autoJoin: false } : install[product]
+      } else if (!openCode(product)) await addPlugin({ product, files, directory, current, run, experimental })
+      data.products[product] = openCode(product) ? { autoJoin: false } : install[product]
       const installationId = selection.installationId ?? randomUUID()
       for (const [name, file] of Object.entries(files)) {
         const previous = changes.find(item => item.file === name)
@@ -526,6 +578,7 @@ export async function configure({ root, current, selection, record, prepare, rol
       }
     }
     const changed = Object.values(files).filter(file => file.original !== file.text)
+    if (product === desktop && removing) changed.reverse() // Withdraw the manifest before its entry.
     if (changed.length) await validate({ product, files, current, run, removing })
     pending.push(...changed)
   }

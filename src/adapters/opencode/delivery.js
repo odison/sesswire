@@ -31,8 +31,11 @@ export async function deliver({ client, nativeId, text, signal, messageId, curre
     }
     return { outcome: 'accepted', evidence: 'opencode-queue-acknowledged' }
   } catch (error) {
-    if (!submitted) return { outcome: 'failed', evidence: 'opencode-queue-not-started' }
+    if (!submitted || error === notSubmitted) return { outcome: 'failed', evidence: 'opencode-queue-not-started' }
     if (rejections.has(error?._tag)) return { outcome: 'failed', evidence: 'opencode-queue-rejected' }
     return { outcome: 'unknown', evidence: 'opencode-queue-result-unknown' }
   }
 }
+
+// Only the local Desktop bridge can establish that it never called RequestAsync.
+export const notSubmitted = Symbol('opencode-not-submitted')

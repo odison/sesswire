@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { configure, integrations, migrationChanges, reverseMigration } from './products.js'
+import { configure, integrations, migrationChanges, reverseMigration, withdrawIncompatible } from './products.js'
 import { loadCodexToml } from './codex.js'
-import { hasCopilotWrapper } from './copilot.js'
 import { selectProducts, selectWindowsStartup } from './selection.js'
 import { parseArgs } from 'node:util'
 import { localPaths } from '../runtime/config.js'
@@ -84,7 +83,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     let selection, startup
     try {
       const ask = terminal?.question.bind(terminal)
-      selection = await selectProducts(values, { ask, existing: record.data.products })
+      selection = await selectProducts(values, { ask, existing: record.data.products, platform })
       if (windows) startup = await selectWindowsStartup(values, ask)
     } finally { terminal?.close() }
     if (values.rollback && state.migration) selection = reverseMigration(record, state.migration)
@@ -110,10 +109,8 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     if (!id) throw new Error('No previous release available')
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
     const beforeRollback = async prepare => {
-      if (!record.data.products.copilot || await hasCopilotWrapper(join(paths.versions, id))) return
-      const undo = await configure({ root, current: paths.current, selection: { install: {}, remove: [] },
-        record, prepare, withdrawCopilot: true })
-      record = await integrations(root)
+      const undo = await withdrawIncompatible({ root, current: paths.current, target: join(paths.versions, id), record, prepare })
+      if (undo) record = await integrations(root)
       return undo
     }
     const next = await upgrade({ root, paths, state, id, values, port, namespace, service, apply, previous, beforeRollback,

@@ -46,7 +46,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | GitHub Copilot CLI | 实验性 | 状态栏兼容时追加 Sesswire 行；另可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
-| OpenCode Desktop 2.5.1 | 计划中 / 需终端协同 | 仅在 CLI 终端显示工具结果 | 手动（需 CLI） | 先在交互式 `opencode` 终端会话中加入；桌面会话不能单独建立绑定。 |
+| OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 选择 [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop)，在桌面端批准窗口插件。无需保持终端会话。 |
 | CodeBuddy | 探针阶段 | 暂无 | 暂不可用 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器。 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -117,6 +117,7 @@ Windows 示例：
 ```powershell
 .\install.ps1 -Products copilot -AcceptExperimental
 .\install.ps1 -Products opencode
+.\install.ps1 -Products opencode-desktop
 .\install.ps1 -Products qoder
 ```
 
@@ -127,7 +128,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每个新主会话都要显式加入。OpenCode Desktop 目前必须配合已加入的终端 CLI 会话，不能独立接入 Sesswire。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
+Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装 Windows 桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
 ### 2. 会话接入
 
@@ -143,9 +144,11 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每�
 
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
 - **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
-- **OpenCode CLI** 的每个新主交互会话都要显式加入。
-- **OpenCode Desktop 2.5.1** 不能独立建立受支持的 Sesswire 绑定。请先在项目目录打开终端，运行 `opencode`，再在这个主会话中使用下面的提示词。保持已加入的 CLI 会话运行。仅打开桌面客户端不能提供受支持的 Sesswire 收信窗口。
+- **OpenCode CLI** 的每个新交互式主会话都要手动加入。如果只安装了 `opencode`，收信时需要保持终端会话打开。
+- **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
+
+如果 OpenCode 桌面端能看到 `sesswire_join`，调用时却报 `opencode-no-open-window`，请先[检查桌面插件](docs/getting-started/install.md#opencode-no-open-window)。单独升级 OpenCode 不会给已有的 Sesswire 安装补上桌面插件。
 
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
 
@@ -302,7 +305,7 @@ git status --short --branch
 1. **两端启用局域网。** 各自打开[本机控制台](http://127.0.0.1:43129/console/)，点「网络管理」。按页面提示找到本机 `admin.token`，仅在这台电脑上粘贴文件内容并点「解锁管理」。选择本机私有 IPv4，点「启用局域网」。在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。API 和控制台仍在 `127.0.0.1`。
 2. **B 发邀请，A 发请求。** B 在「添加邻居」点「生成邀请」和「复制邀请」。通过可信渠道把整段文本传给 A。A 在网络管理页粘贴，点「发送配对请求」。B 在 2 分钟内只接收一个请求。邀请里有 B 的地址和身份信息，不含令牌或会话数据。
 3. **两端核对并确认。** 收到请求后另有 2 分钟供双方确认。各自把「待配对」中的对方节点 ID 和完整公钥指纹，与另一台电脑的「本机节点」逐项比对。全部一致后，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自勾选核对框并点「确认配对」，再分别点「检查连接」。
-4. **B 共享一个会话。** 配对后默认不共享。启动两端的产品并[加入会话](#3-让会话加入-sesswire)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
+4. **B 共享一个会话。** 配对后默认不共享。启动两端的产品并[加入会话](#2-会话接入)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
 5. **从 A 发起往返。** 把 `@VX7C4` 换成 B 的实际短码，让 Codex 调用一次 `sesswire_send`，目标为 `dev:@VX7C4`，正文为“PING LAN-01。请调用一次 `mcp__sesswire__reply`，`replyTo` 填你收到的消息 ID，回复 PONG LAN-01。”
 6. **核对结果。** 原 Codex 会话应收到 `PONG LAN-01`，A 的[本机控制台](#web-控制台与命令行)应显示它关联到 A 的 PING。`remote-node-accepted` 只说明 B 的路由器已保存消息。
 

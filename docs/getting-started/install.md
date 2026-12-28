@@ -237,18 +237,37 @@ node .\tools\probes\native\copilot-idle.mjs
 
 运行 `opencode` 打开本机交互窗口。在新建的主会话中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”确认 `joined` 为 `true` 后保持窗口打开，继续第 4 步。子会话和一次性 `opencode run` 无法独立加入。关闭窗口会保留加入状态，主动退出请调用 `sesswire_leave`。
 
-#### OpenCode Desktop 2.5.1 的限制与接入步骤
+<a id="opencode-desktop"></a>
 
-当前适配器只把 OpenCode 的交互式 CLI TUI 作为受支持的 Sesswire 会话入口。OpenCode Desktop 2.5.1 可以启动 OpenCode 服务和服务端插件，但 Sesswire 的会话绑定由 CLI 的 `tui.ts` 建立。仅打开桌面客户端时不能独立建立受支持的绑定，也不能作为可靠的收信窗口。单独运行 `opencode service start` 只会启动服务，不能替代下面的交互式 CLI 步骤。
+#### OpenCode Desktop 2.6.7（Windows 实验性）
 
-如果要在使用桌面客户端的同时接入 Sesswire，请按下面的顺序操作：
+先确认 `opencode --version` 可以运行。测试使用 Windows 稳定版 Desktop 和 CLI 2.6.7。保存工作并退出 OpenCode 后，在干净的仓库根目录运行以下命令。已有旧版 Sesswire 服务或数据库时，先按本文的升级流程操作。
 
-1. 在项目目录打开 PowerShell 或 Terminal，运行 `opencode`。
-2. 在新建的主会话中让模型调用 `sesswire_identity`，仅当 `joined` 和 `left` 都为 `false` 时再调用 `sesswire_join`。
-3. 确认返回 `joined: true` 和短码后，保持这个终端里的 CLI 会话运行。
-4. 再打开 OpenCode Desktop 处理项目。Sesswire 的身份绑定和收信仍归终端里的 CLI 会话，桌面端新建的会话不要作为 Sesswire 接入端。
+```powershell
+.\install.ps1 -Products opencode-desktop
+```
 
-关闭终端里的 CLI 会话后，该会话会离线，桌面客户端不会接替它继续收信。`opencode run`、子会话和只打开桌面客户端都不能单独完成受支持的 Sesswire 接入。桌面客户端独立建立 Sesswire 会话绑定仍未支持。
+这条命令同时安装或核对上面的 CLI 和服务端入口，已有 CLI 用户可以直接加装。交互安装时，先选择 OpenCode。安装器若在默认位置检测到 Windows 桌面程序，会再询问是否安装窗口插件。只选择 `opencode` 的新安装会保留原来的两文件方案。
+
+1. 重新打开 OpenCode Desktop。稳定版窗口插件位于 `%APPDATA%\rune-opencode.stable\plugins\sesswire-desktop`，包含 `init.js` 和 `plugin.toml`。若专门设置了 `RUNE_DIRS_ROOT`，目录改为其下的 `data\rune-opencode\plugins\sesswire-desktop`，安装、运行和卸载时要保持一致。
+2. 在 OpenCode 的授权提示中核对来源。`process` 用于启动本窗口的本地 Node.js 辅助进程，`server-write` 用于核对服务实例并把消息加入目标会话的原生队列。确认后选择启用。安装器不会代为授权。升级更改插件文件后，OpenCode 可能再次询问。
+3. 打开一个本地主会话，让模型调用 `sesswire_join` 并报告短码和 `joined`。确认加入后按第 4 节验证往返。无需同时开着交互式 CLI。单独启动后台服务不会让会话上线。
+
+收信时保持本机 OpenCode 后台服务运行。切到另一个标签后，已访问且仍打开的本地主会话可以在后台回复。关闭标签或窗口后该会话离线，重新打开时沿用原短码并接收待投消息。远端会话、子会话和仅从上次恢复但尚未访问的后台标签不会独立加入。
+
+<a id="opencode-no-open-window"></a>
+
+**桌面端调用 `sesswire_join` 报 `opencode-no-open-window`，或只有打开终端才能收信**
+
+服务端插件可以列出工具，但调用时还要找到当前会话绑定的窗口。只安装过 `opencode` 的用户即使升级了 OpenCode 客户端，也仍然只有 CLI 和服务端入口。
+
+1. 核对上面第 1 步的桌面插件目录中是否同时有 `init.js` 和 `plugin.toml`。如果从未安装过桌面插件，按上面的命令加装。旧版安装器无法识别 `opencode-desktop` 时，先[升级 Sesswire](#update)。已经安装过却缺少文件时，请先核对配置目录和安装记录，避免覆盖自定义文件。
+2. 重新打开桌面端，确认已启用 Sesswire。在本机服务上新建或切换到一个主会话，保持该标签页打开。子会话和远端会话无法独立加入。
+3. 关闭交互式 CLI，保留本机后台服务。让桌面端模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
+
+Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。macOS Desktop 仍待验证。
+
+回退到不识别窗口插件的旧版时，安装器会在切换版本前撤销未改动的窗口插件。若插件有改动，回退会停止。请先备份并检查自定义文件，按第 7 节单独卸载桌面接入后再重试。重新升级后需再次选择 `opencode-desktop`。
 
 使用时注意以下三点。
 
@@ -383,10 +402,13 @@ git status --short --branch
 | 目的 | PowerShell 命令 |
 | --- | --- |
 | 仅撤销 Codex 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall codex` |
-| 仅撤销 OpenCode 接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall opencode` |
+| 仅撤销 OpenCode Desktop，保留 CLI 和服务端入口 | `.\install.ps1 -Uninstall opencode-desktop` |
+| 撤销 OpenCode 的桌面、CLI 和服务端接入，保留其他产品和路由器 | `.\install.ps1 -Uninstall opencode` |
 | 撤销全部接入并停止路由器 | `.\install.ps1 -Uninstall all` |
 
 卸载时逐项核对当前配置。仍与安装器写入值一致的条目会还原，用户后来改过的条目会保留并提示。手动配置的 MCP 或插件请自行核对。全部卸载还会检查当前用户的 `Sesswire.lnk`。只有描述、PowerShell 程序、工作目录和完整参数均与本次安装的 `bin\start.ps1` 或旧版 `app\current\scripts\start.ps1` 匹配时才会删除。旧仓库版或手动修改过的快捷方式会保留并提示，请在 Windows 启动文件夹中自行核对。
+
+如果自行编辑过 OpenCode Desktop 的 `plugin.toml`，卸载会保留该清单和它引用的入口，同时撤销安装登记。请自行核对保留下来的插件是否仍在加载。
 
 卸载命令保留程序和数据，没有删除它们的参数。若只想清除程序，先完成全部卸载并确认相关进程已退出，再手动删除 `%LOCALAPPDATA%\Sesswire\app`，并核对 `%LOCALAPPDATA%\Sesswire\bin`，移除安装器留下的启停脚本、`resolve-install.ps1` 和 `src` 子目录。请保留自行修改的文件。若要连同数据库、节点身份、短码、消息、备份和凭据一起清除，先另存需要的内容，再手动删除整个 `%LOCALAPPDATA%\Sesswire`。这会永久丢失未备份的数据。各产品的 CLI 仍保留。
 

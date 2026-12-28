@@ -1,13 +1,21 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, resolve } from 'node:path'
 
-const products = ['codex', 'claude', 'copilot', 'qoder', 'opencode']
+const desktop = 'opencode-desktop'
+const products = ['codex', 'claude', 'copilot', 'qoder', 'opencode', desktop]
 const notices = {
   qoder: 'Starting a Qoder SDK session may use one model call.',
-  opencode: 'OpenCode requires an explicit sesswire_join in each new interactive session.'
+  opencode: 'OpenCode requires an explicit sesswire_join in each new interactive session.',
+  [desktop]: 'OpenCode Desktop (experimental) also installs the CLI plugin. Review process and server-write in Desktop, then call sesswire_join in each new main session.'
 }
 
 export function productCommand(product) {
+  if (product === desktop) {
+    if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return
+    const file = resolve(process.env.LOCALAPPDATA, 'Programs/@opencode-aidesktop/opencode-desktop.exe')
+    if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file
+    return
+  }
   const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
   const command = product === 'qoder' ? 'qodercli' : product
@@ -53,7 +61,7 @@ export async function selectWindowsStartup(values, ask) {
 }
 
 // Keep explicit OpenCode selections even on repeat installs so conflicts remain fatal.
-export async function selectProducts(values, { ask, detected, existing = {} } = {}) {
+export async function selectProducts(values, { ask, detected, existing = {}, platform = process.platform } = {}) {
   const result = { install: {}, remove: [], all: false, experimental: false }
   const explicit = values.products !== undefined || values['no-auto-join'] !== undefined
   const accept = !!values['accept-experimental']
@@ -64,6 +72,9 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
     if (values.rollback) return result
     result.all = values.uninstall.trim().toLowerCase() === 'all'
     result.remove = result.all ? Object.keys(existing) : list(values.uninstall, 'uninstall')
+    if (result.remove.includes('opencode') && existing[desktop]) {
+      result.remove = [desktop, ...result.remove.filter(name => name !== desktop)]
+    }
     return result
   }
 
@@ -74,8 +85,12 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
   if (disabled.some(name => !selected.includes(name))) throw new Error('--no-auto-join must be a subset of --products.')
   if (accept && !selected.includes('copilot')) throw new Error('--accept-experimental requires Copilot.')
   for (const name of selected) {
+    if (name === desktop) {
+      if (platform !== 'win32') throw new Error('OpenCode Desktop installation currently requires Windows.')
+      if (interactive && !result.install.opencode) continue
+    }
     const prior = existing[name]
-    const manualOnly = name === 'opencode'
+    const manualOnly = name === 'opencode' || name === desktop
     let autoJoin = manualOnly ? false : (prior?.autoJoin ?? true)
     if (interactive) {
       const notice = notices[name] ? notices[name] + ' ' : ''
@@ -88,6 +103,7 @@ export async function selectProducts(values, { ask, detected, existing = {} } = 
     if (name === 'copilot' && !prior) {
       result.experimental = accept || (interactive && await confirm(ask, 'Enable Copilot experimental features if needed?'))
     }
+    if (name === desktop) result.install.opencode = { autoJoin: false }
     if (manualOnly || autoJoin !== prior?.autoJoin) result.install[name] = { autoJoin }
   }
   return result

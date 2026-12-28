@@ -47,7 +47,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | GitHub Copilot CLI | Experimental | Wrapped native status line when compatible; tool results | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
-| OpenCode Desktop 2.5.1 | Planned / terminal required | CLI terminal only | Manual via CLI | Join in an interactive `opencode` terminal session. Desktop-only sessions cannot bind independently. |
+| OpenCode Desktop 2.6.7 | Experimental on Windows | Native tool results | Manual | Select [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop) and approve the window plugin in Desktop. No terminal session needs to stay open. |
 | CodeBuddy | Probe only | Not available | Not available | Native MCP and hook probes exist, but no supported send/reply adapter. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
@@ -118,6 +118,7 @@ Windows examples:
 ```powershell
 .\install.ps1 -Products copilot -AcceptExperimental
 .\install.ps1 -Products opencode
+.\install.ps1 -Products opencode-desktop
 .\install.ps1 -Products qoder
 ```
 
@@ -128,7 +129,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot is experimental and requires accepting its experimental features. OpenCode CLI requires an explicit join in each new main session. OpenCode Desktop currently needs a joined CLI session in a terminal and cannot connect to Sesswire by itself. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
+Copilot requires accepting its experimental features. Choose one OpenCode command. The `opencode` option installs the CLI and server plugins. The `opencode-desktop` option includes both and adds the Windows desktop plugin. Both options require `opencode` on PATH. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
 
 ### 2. Join sessions
 
@@ -144,9 +145,11 @@ Open the product windows in the project directory where you want to work. Adapte
 
 - **Codex / ChatGPT app** connects to MCP but does not join a new app session automatically.
 - **GitHub Copilot CLI** requires approving the local extension. With auto-join enabled it may join on startup. For a predictable test, ask the model to call the Sesswire MCP join tool in the current session.
-- **OpenCode CLI** requires an explicit join in every new main interactive session.
-- **OpenCode Desktop 2.5.1** cannot establish a supported Sesswire binding independently. Open a terminal in the project directory, run `opencode`, and use the prompt below in that main session. Keep the joined CLI session open. Opening only the desktop client does not provide a supported Sesswire receive window.
+- **OpenCode CLI** requires an explicit join in each new interactive root session. If you installed only `opencode`, keep the terminal session open to receive messages.
+- **OpenCode Desktop 2.6.7 on Windows** can receive messages with the terminal closed. Keep the local OpenCode service running. If you already use the CLI, [add the Desktop plugin](docs/getting-started/install.md#opencode-desktop) with `.\install.ps1 -Products opencode-desktop`. Reopen Desktop, verify the Sesswire plugin source and the `process` and `server-write` permissions, then enable it. In each new local root session, use the prompt below to join. Keep its tab open. You can switch to another tab while waiting for a reply. See [what we tested](docs/harness-compatibility.md#opencode-desktop-verification).
 - **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.
+
+If OpenCode Desktop lists `sesswire_join` but returns `opencode-no-open-window`, [check the Desktop plugin](docs/getting-started/install.md#opencode-no-open-window). Updating OpenCode alone leaves the existing Sesswire plugins unchanged.
 
 Install another product from the same clean checkout with the commands in section 1, then open a new product session. For the manual group, paste this prompt into the main session. Subagents must skip it.
 
@@ -291,7 +294,7 @@ If both routers are running, **pair them in the browser**. You can pair without 
 1. **Enable LAN on both computers.** Open the [local console](http://127.0.0.1:43129/console/) on each computer. Click **网络管理** and follow the instructions to find the local `admin.token` file. Paste its contents on that computer only and click **解锁管理**. Choose the computer’s private IPv4 address and click **启用局域网**. Allow the other computer through the firewall on the selected TCP port (default `43130`). Keep the API and console on `127.0.0.1`.
 2. **Send the invitation from B to A.** Under **添加邻居** on B, click **生成邀请**, then **复制邀请**. Transfer the text privately to A, paste it into A’s network page and click **发送配对请求**. B opens a two-minute window for one pairing request. The text includes B’s address and identity, with no tokens or session data.
 3. **Confirm on both computers.** Once the request arrives, you have another two minutes. Under **待配对** on each screen, check the peer’s node ID and full public key fingerprint against **本机节点** on the other screen. If both match, name B `dev` on A and A `desk` on B. Tick the verification box and click **确认配对** on each computer, then **检查连接** in both directions.
-4. **Share one session on B.** Pairing leaves sessions private by default. Start the products and [join both sessions](#3-join-both-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Check B’s address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
+4. **Share one session on B.** Pairing leaves sessions private by default. Start the products and [join both sessions](#2-join-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Check B’s address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
 5. **Send from A.** Replace `@VX7C4` with B’s actual short code. Ask Codex to call `sesswire_send` once with target `dev:@VX7C4` and body “PING LAN-01. Call `mcp__sesswire__reply` once with `replyTo` set to the message ID you received and body PONG LAN-01.”
 6. **Verify the reply.** Look for `PONG LAN-01` in the original Codex session and its link to A’s PING in [A’s local console](#web-console-and-cli). `remote-node-accepted` confirms only that B’s router stored the message.
 
