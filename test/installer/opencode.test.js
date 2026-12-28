@@ -4,12 +4,11 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { configure, integrations, migrationChanges, recoverProducts, reverseMigration } from '../../src/installer/products.js'
+import { configure, integrations, migrationChanges, recoverProducts, reverseMigration, withdrawIncompatible } from '../../src/installer/products.js'
 import { activate, withInstallation } from '../../src/installer/releases.js'
 import { snapshot } from '../../src/installer/database.js'
 import { recoverDatabase } from '../../src/installer/upgrade.js'
 import { selectProducts } from '../../src/installer/selection.js'
-import * as products from '../../src/installer/products.js'
 
 const manual = { opencode: { autoJoin: false } }
 const other = { qoder: { autoJoin: false } }
@@ -357,6 +356,7 @@ const both = { ...manual, [desktop]: { autoJoin: false } }
 async function desktopFixture(t, rooted = false) {
   const f = await fixture(t)
   f.env.APPDATA = join(f.root, 'roaming')
+  f.env.USERPROFILE = join(f.root, 'user')
   if (rooted) f.env.RUNE_DIRS_ROOT = join(f.root, 'sandbox')
   const profile = rooted ? join(f.env.RUNE_DIRS_ROOT, 'data/rune-opencode') : join(f.env.APPDATA, 'rune-opencode.stable')
   const directory = join(profile, 'plugins/sesswire-desktop')
@@ -500,7 +500,7 @@ test('rollback withdraws Desktop before switching to a release with a helper but
   const record = await integrations(root)
   const target = join(root, 'app/versions', second)
   const plans = []
-  const withdraw = () => products.withdrawIncompatible({ root, current, target, env, record, prepare: plan => plans.push(plan) })
+  const withdraw = () => withdrawIncompatible({ root, current, target, env, record, prepare: plan => plans.push(plan) })
   await withdraw()
   assert.equal(plans.length, 1)
   await missing(manifest)
@@ -517,4 +517,74 @@ test('rollback withdraws Desktop before switching to a release with a helper but
   await writeFile(join(target, 'src/installer/opencode-desktop.js'), '// supported')
   await withdraw()
   assert.equal(plans.length, 1)
+})
+
+test('a later Desktop opt-in keeps the CLI dependency during migration rollback and recovery', async t => {
+  const { root, env, apply, init, server } = await desktopFixture(t)
+  const selection = { install: manual, remove: [] }
+  const plan = migrationChanges(await integrations(root), selection)
+  let saved
+  await apply({}, [], { selection, prepare: value => { saved = value } })
+  await apply(both)
+  const registered = await integrations(root)
+  await apply({}, [], { rollback: true, selection: reverseMigration(registered, plan) })
+  assert.equal((await integrations(root)).original, registered.original)
+  await recoverProducts(root, saved, { env })
+  assert.equal((await integrations(root)).original, registered.original)
+  assert.match(await readFile(server, 'utf8'), /Plugin.define/)
+  assert.match(await readFile(init, 'utf8'), /defineWindow/)
+})
+
+for (const reason of ['reinstalled window', 'redirected Rune data']) {
+  test('recovering a joint first install preserves the server for a ' + reason, async t => {
+    const { root, env, apply, init, manifest, server } = await desktopFixture(t, true)
+    let saved
+    await apply(both, [], { prepare: value => { saved = value } })
+    if (reason === 'reinstalled window') {
+      await apply({}, [desktop])
+      await apply(both)
+    } else {
+      const data = join(env.RUNE_DIRS_ROOT, 'data')
+      const elsewhere = join(root, 'elsewhere')
+      await rename(data, elsewhere)
+      await symlink(elsewhere, data, 'junction')
+      await assert.rejects(apply({}, [desktop]), /link|conflict/i)
+    }
+    const registered = await integrations(root)
+    await recoverProducts(root, saved, { env, warn: () => {} })
+    assert.equal((await integrations(root)).original, registered.original)
+    for (const file of [init, manifest, server]) assert.ok((await readFile(file)).length)
+  })
+}
+
+test('a damaged CLI prevents automatic Desktop updates and an edited manifest keeps its entry on uninstall', async t => {
+  const { root, apply, change, init, manifest, server, warnings } = await desktopFixture(t)
+  await apply(both)
+  const source = join(root, 'app/versions', second, 'src/adapters/opencode/desktop-window.cjs')
+  await writeFile(source, await readFile(source, 'utf8') + '\n// new window\n')
+  const content = await readFile(init)
+  await rm(server)
+  await change(second)
+  assert.deepEqual(await readFile(init), content)
+  assert.match(warnings.join(' '), /Skipped OpenCode Desktop/)
+  const edited = await readFile(manifest, 'utf8') + '# custom\n'
+  await writeFile(manifest, edited)
+  await apply({}, [desktop])
+  assert.equal(await readFile(manifest, 'utf8'), edited)
+  assert.deepEqual(await readFile(init), content)
+  assert.match(warnings.join(' '), /preserved.*manifest/i)
+})
+
+test('Desktop also detects a duplicate ID in the legacy data and CLI configuration folders', async t => {
+  const { apply, env, init, server } = await desktopFixture(t)
+  for (const folder of [join(env.APPDATA, 'rune-opencode'), join(env.USERPROFILE, '.config/opencode'), join(env.USERPROFILE, 'custom')]) {
+    if (folder.endsWith('custom')) env.OPENCODE_CONFIG_DIR = folder
+    const plugin = join(folder, 'plugins/renamed')
+    await mkdir(plugin, { recursive: true })
+    await writeFile(join(plugin, 'plugin.toml'), 'id = "sesswire-desktop"\n')
+    await assert.rejects(apply(both), /Desktop.*conflict/i)
+    await missing(server)
+    await missing(init)
+    await rm(plugin, { recursive: true })
+  }
 })

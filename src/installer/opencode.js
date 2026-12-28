@@ -26,7 +26,11 @@ async function stat(path) {
 // uninstall or interrupted write into another profile.
 export async function checkPluginPath(directory, desktop = false) {
   const paths = [dirname(directory), directory]
-  if (desktop) paths.unshift(dirname(dirname(directory)))
+  if (desktop) {
+    const profile = dirname(dirname(directory))
+    // A rooted Drive profile has an additional data/ segment beneath the supplied root.
+    paths.unshift(dirname(profile), profile)
+  }
   for (const path of paths) {
     const entry = await stat(path)
     if (entry && !entry.isDirectory()) conflict('expected a directory, not a file or link, at ' + path)

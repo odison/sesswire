@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { desktopPluginFiles } from '../adapters/opencode/desktop-plugin.js'
 
 export const desktop = 'opencode-desktop'
@@ -39,14 +39,24 @@ function conflict(detail) {
 // Load the parser only after preparing the release. A fresh checkout has no dependencies.
 async function checkRegistrations(directory, env, current, owned) {
   const require = createRequire(import.meta.url)
-  for (const parent of [dirname(directory), join(profile(env, 'config'), 'plugins-override')]) {
+  const config = profile(env, 'config')
+  for (const path of [dirname(config), config]) {
+    const entry = await stat(path)
+    if (entry && !entry.isDirectory()) conflict('expected a configuration directory without links')
+  }
+  // Mirror Desktop 2.6.7 scan_roots. Its CLI fallback ignores XDG_CONFIG_HOME.
+  const roots = new Set([dirname(directory), join(config, 'plugins-override'),
+    join(dirname(profile(env, 'data')), 'rune-opencode', 'plugins')])
+  if (env.OPENCODE_CONFIG_DIR) roots.add(resolve(env.OPENCODE_CONFIG_DIR, 'plugins'))
+  else if (env.USERPROFILE) roots.add(join(env.USERPROFILE, '.config/opencode/plugins'))
+  for (const parent of roots) {
     const folder = await stat(parent)
     if (!folder) continue
     if (!folder.isDirectory()) conflict('expected a directory without links')
     for (const entry of await readdir(parent, { withFileTypes: true })) {
       const path = join(parent, entry.name)
       if (path === directory && owned) continue
-      if (entry.name.toLowerCase() === id) conflict('existing directory')
+      if (parent === dirname(directory) && entry.name.toLowerCase() === id) conflict('existing directory')
       if (!entry.isDirectory()) continue
       const manifest = join(path, 'plugin.toml')
       if (!(await stat(manifest))?.isFile()) continue
@@ -59,11 +69,17 @@ async function checkRegistrations(directory, env, current, owned) {
   }
 }
 
+export function verifyDesktopProfile(files, changes) {
+  if (changes.length !== desktopEntries.length || new Set(changes.map(change => change.file)).size !== desktopEntries.length) {
+    conflict('incomplete registration')
+  }
+  if (changes.some(change => change.path !== files[change.file].path)) conflict('profile changed')
+}
+
 export function verifyDesktop(files, changes, owned) {
-  if (owned && changes.length !== desktopEntries.length) conflict('incomplete registration')
+  if (owned) verifyDesktopProfile(files, changes)
   for (const file of Object.values(files)) {
     const prior = changes.find(item => item.file === file.name)
-    if (prior && prior.path !== file.path) conflict('profile changed')
     if (owned && (!prior || file.original === undefined || prior.edits.length !== 1 || file.original !== prior.edits[0].after)) {
       conflict('installed ' + file.name + ' changed or missing')
     }

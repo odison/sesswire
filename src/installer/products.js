@@ -8,7 +8,7 @@ import { loadCodexToml, prepareCodex, removeCodex, restoreCodex, validCodexToml,
 import { atomicWrite, readOptional } from './files.js'
 import { addKey, jsonString, removeKey, readJson } from './json.js'
 import { checkPluginPath, entries, hasOpenCodeAdapter, openCodeDirectory, openCodeEntries, removeEmptyPlugin } from './opencode.js'
-import { desktop, desktopDirectory, desktopEntries, prepareDesktop, supportsDesktop, verifyDesktop } from './opencode-desktop.js'
+import { desktop, desktopDirectory, desktopEntries, prepareDesktop, supportsDesktop, verifyDesktop, verifyDesktopProfile } from './opencode-desktop.js'
 import { addPlugin, installed, isolated, known, runProduct, validatePlugin } from './plugins.js'
 
 const skippedOpenCode = 'Skipped OpenCode refresh. Existing files and registration were preserved. ' +
@@ -345,17 +345,23 @@ function restoreRegistrations(registry, products, before, record, warn, keep) {
   const actual = digest(record.original)
   let restored = registry.original
   if (keep.size || (actual !== registry.before && actual !== registry.after)) {
+    // Resolve ownership for the whole transaction before touching dependencies.
+    for (const [product, expected] of Object.entries(products)) {
+      const registered = registration(record.data, product)
+      if (keep.has(product) || registered === expected || registered === registration(before, product)) continue
+      warn('Preserved a changed or reinstalled ' + product + ' integration.')
+      keep.add(product)
+    }
+    if (products.opencode && !before.products.opencode && record.data.products[desktop] &&
+        (!products[desktop] || keep.has(desktop))) {
+      keep.add('opencode')
+      warn('Preserved the OpenCode server required by the current Desktop installation.')
+    }
     // Merge only registrations that still match what this transaction wrote.
     const data = structuredClone(record.data)
-    for (const [product, expected] of Object.entries(products)) {
+    for (const product of Object.keys(products)) {
       if (keep.has(product)) continue
-      const registered = registration(data, product)
-      if (registered === registration(before, product)) continue
-      if (registered !== expected) {
-        warn('Preserved a changed or reinstalled ' + product + ' integration.')
-        keep.add(product)
-        continue
-      }
+      if (registration(data, product) === registration(before, product)) continue
       if (before.products[product] && data.products[product]) {
         // An upgrade may also have replaced the owned OpenCode entry points.
         data.products[product] = before.products[product]
@@ -455,6 +461,7 @@ export async function configure({ root, current, selection, record, prepare, rol
   const homes = directories(root, env)
   const pending = []
   const products = new Set([...remove, ...Object.keys(install)])
+  let serverSkipped = false
   // Rebuild owned entry points when a release changes, even with no new selections.
   if (withdrawCopilot) products.add('copilot')
   else if (rollback || (!remove.length && !selection.all)) {
@@ -462,6 +469,11 @@ export async function configure({ root, current, selection, record, prepare, rol
   }
   for (const product of products) {
     let removing = remove.includes(product)
+    if (product === 'opencode' && removing && data.products[desktop] && !remove.includes(desktop)) {
+      // The user may have installed Desktop after a migration added only the CLI.
+      warn('Preserved the OpenCode server required by the current Desktop installation.')
+      removing = false
+    }
     if (removing && !data.products[product]) continue
     if (product === 'codex') loadCodexToml(current)
     if (!removing && data.products[product] && !refreshable.includes(product)) { data.products[product].autoJoin = install[product].autoJoin; continue }
@@ -501,10 +513,15 @@ export async function configure({ root, current, selection, record, prepare, rol
       if (file.original !== file.text) pending.push(file)
       continue
     } else if (product === desktop) {
+      if (!removing && serverSkipped) {
+        warn(skippedDesktop)
+        continue
+      }
       try {
         const directory = homes[desktop]
         files = await loadFiles(product, directory)
         if (rollbackWithdrawal) verifyDesktop(files, changes, true)
+        else if (removing) verifyDesktopProfile(files, changes)
         if (!removing) {
           if (!data.products.opencode) throw new Error('OpenCode Desktop requires the OpenCode server plugin.')
           await prepareDesktop({ directory, current, files, changes, env, owned: !!data.products[product] })
@@ -529,13 +546,19 @@ export async function configure({ root, current, selection, record, prepare, rol
         }
       } catch (error) {
         if (!automatic) throw error
+        serverSkipped = true
         warn(skippedOpenCode)
         continue
       }
     } else files = await loadFiles(product, directory)
     if (removing) {
-      for (const change of changes) {
-        undoFile(product, files[change.file], change, warn)
+      const manifest = product === desktop && files['plugin.toml']
+      const custom = manifest && manifest.original !== undefined &&
+        manifest.original !== changes.find(change => change.file === manifest.name)?.edits[0]?.after
+      if (custom) {
+        warn('Preserved the OpenCode Desktop plugin and its entry because its manifest was edited.')
+      } else {
+        for (const change of changes) undoFile(product, files[change.file], change, warn)
       }
       delete data.products[product]
       data.changes = data.changes.filter(item => item.product !== product)
