@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
 import { createRouterServer } from '../../src/transport/server.js'
 
-const plugin = new URL('../../src/adapters/claude-desktop/hooks/register.js', import.meta.url)
+const root = new URL('../../src/adapters/claude-desktop/', import.meta.url)
+const readJson = path => JSON.parse(readFileSync(new URL(path, root), 'utf8'))
+const plugin = new URL('hooks/register.js', root)
+
+test('the plugin manifest and module declaration load the same Chat entry tested below', () => {
+  assert.equal(readJson('.claude-plugin/plugin.json').name, 'sesswire-desktop')
+  assert.deepEqual(readJson('hooks/hooks.json'), { modules: ['./register.js'] })
+})
 const full = name => 'mcp__sesswire-desktop__sesswire_' + name
 const pass = async event => event
 
@@ -22,7 +29,6 @@ async function fixture(t) {
   const requests = []
   const delivery = id => store.observe({ sessionLimit: 10, messageLimit: 10, messageId: id }).selectedMessage.deliveries[0]
   async function chat(id = randomUUID(), start = { isInteractive: false }) {
-    assert.ok(existsSync(plugin), 'the standalone Chat plugin must exist')
     const { register } = await import(plugin)
     const hooks = new Map(), tools = new Map()
     const host = { id, tools, settings: { ...settings } }
