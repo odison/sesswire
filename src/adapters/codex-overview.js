@@ -60,6 +60,7 @@ main { display: grid; gap: 8px; border: 1px solid #8885; border-radius: 10px; pa
 const identity = document.getElementById('identity')
 const state = document.getElementById('state')
 const labels = { online: '在线', offline: '已断开', left: '已退出', 'not-joined': '未加入', unknown: '状态未知' }
+const initializeId = 1
 function render(value) {
   const data = value && typeof value === 'object' ? value : {}
   const identityText = [data.nickname, data.shortcode].filter(item => typeof item === 'string' && item).join(' ')
@@ -67,9 +68,21 @@ function render(value) {
   state.textContent = labels[data.connectionState] || labels.unknown
 }
 function receive(event) {
+  if (event.source !== window.parent) return
   const message = event && event.data
-  if (message && message.method === 'ui/notifications/tool-result') render(message.params && message.params.structuredContent)
+  if (!message || message.jsonrpc !== '2.0') return
+  if (message.id === initializeId && !message.method) {
+    if (message.error) return
+    window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*')
+    if (window.openai && Object.prototype.hasOwnProperty.call(window.openai, 'toolOutput')) render(window.openai.toolOutput)
+    return
+  }
+  if (message.method === 'ui/notifications/tool-result') render(message.params && message.params.structuredContent)
 }
 window.addEventListener('message', receive)
-if (window.openai && Object.prototype.hasOwnProperty.call(window.openai, 'toolOutput')) render(window.openai.toolOutput)
+window.parent.postMessage({
+  jsonrpc: '2.0', id: initializeId, method: 'ui/initialize', params: {
+    appInfo: { name: 'Sesswire', version: '0.1.0' }, appCapabilities: {}, protocolVersion: '2026-01-26'
+  }
+}, '*')
 </script>`

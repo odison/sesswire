@@ -5,12 +5,14 @@ import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFile
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
 import { createCodexMcp, windowsCommandLineLength } from '../../src/adapters/codex-mcp.js'
+import { codexOverviewHtml } from '../../src/adapters/codex-overview.js'
 
 const token = 'codex-adapter-test-token-with-more-than-32-bytes'
 const threadA = '11111111-1111-4111-8111-111111111111'
@@ -873,6 +875,41 @@ test('Codex advertises a desktop overview UI and keeps a readable tool fallback'
   assert.equal(response.structuredContent.online, true)
   assert.equal(response.structuredContent.connectionState, 'not-joined')
   assert.match(response.content[0].text, /Sesswire.*未加入|Sesswire.*not joined/i)
+})
+
+test('Codex desktop overview completes MCP Apps initialization before rendering tool results', () => {
+  const script = codexOverviewHtml.match(/<script>([\s\S]*)<\/script>/)?.[1]
+  assert.ok(script, 'overview script is missing')
+  const posted = []
+  const handlers = new Map()
+  const elements = { identity: { textContent: '等待会话信息' }, state: { textContent: '连接状态未知' } }
+  const parent = { postMessage: (message, targetOrigin) => posted.push({ message, targetOrigin }) }
+  const window = {
+    parent,
+    addEventListener: (name, handler) => handlers.set(name, handler)
+  }
+  runInNewContext(script, { window, document: { getElementById: id => elements[id] } })
+
+  assert.equal(posted[0].message.method, 'ui/initialize')
+  assert.equal(posted[0].message.params.protocolVersion, '2026-01-26')
+  assert.equal(elements.identity.textContent, '等待会话信息')
+
+  handlers.get('message')({
+    source: parent,
+    data: { jsonrpc: '2.0', id: posted[0].message.id, result: { protocolVersion: '2026-01-26' } }
+  })
+  assert.equal(posted[1].message.method, 'ui/notifications/initialized')
+
+  handlers.get('message')({
+    source: parent,
+    data: {
+      jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: {
+        structuredContent: { nickname: '调试 <script>', shortcode: '@ABCDE', connectionState: 'online' }
+      }
+    }
+  })
+  assert.equal(elements.identity.textContent, '调试 <script> @ABCDE')
+  assert.equal(elements.state.textContent, '在线')
 })
 
 test('Codex desktop overview reports joined identity without exposing unrelated fields', async t => {
