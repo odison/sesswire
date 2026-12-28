@@ -44,8 +44,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | Claude Code | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 安装时开启自动加入后，交互会话启动时加入；也可调用 `mcp__sesswire__join`。 |
 | Claude Desktop | 计划中 / 开发中 | 暂无 | 暂不可用 | 目前仍在探针阶段，尚未确认稳定的会话身份和收信适配方式。 |
 | GitHub Copilot CLI | 实验性 | 终端可用时追加状态栏行；终端会话可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
-| VS Code Copilot CLI 会话 | 实验性 | 可查看 Sesswire 工具结果；尚未验证常驻状态展示 | 自动 / 手动 | 已验证 VS Code 中的 Copilot CLI 会话入口。调用 `sesswire_identity` 查看状态。 |
-| VS Code Copilot harness | 计划中 / 待验证 | 尚未验证 | 尚未验证 | 尚未用 Sesswire 验证内置 harness 会话路径。 |
+| VS Code 中的 GitHub Copilot | 实验性 | 可查看 Sesswire 工具结果；尚未验证常驻状态展示 | 自动 / 手动 | 已在 VS Code Copilot 聊天中验证，环境含 Copilot CLI 1.0.129。调用 `sesswire_identity` 查看状态。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
 | OpenCode Desktop 2.5.1 | 计划中 / 需终端协同 | 仅在 CLI 终端显示工具结果 | 手动（需 CLI） | 先在交互式 `opencode` 终端会话中加入；桌面会话不能单独建立绑定。 |
@@ -144,7 +143,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每�
 **让模型手动加入**
 
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
-- **GitHub Copilot CLI** 需要先批准本地扩展。VS Code 新会话默认使用内置 Copilot harness，也提供独立的 Copilot CLI 会话入口。本次验证的是后者，Sesswire 工具由 CLI 插件加载；这不能证明所有内置 Copilot harness 会话都使用同样的插件接入。`/mcp` 列表展示 MCP server，因此看不到 Sesswire 属正常。自动加入开启时，可在首条消息前加入；调用 `sesswire_identity` 查看短码和状态。包装状态栏用于 Copilot CLI 终端。VS Code 的 Copilot CLI 聊天目前没有已验证的 Sesswire 常驻状态展示，需要时调用 `sesswire_identity` 查看当前状态。详见[安装指南中的 VS Code 说明](docs/getting-started/install.md#copilot-vscode)。
+- **GitHub Copilot CLI** 需要先批准本地扩展。VS Code Copilot 聊天已验证能加载 Sesswire 工具并手动加入。`/mcp` 列表展示 MCP server，因此看不到 Sesswire 属正常。自动加入按安装设置执行。调用 `sesswire_identity` 查看短码和状态。包装状态栏用于 Copilot CLI 终端。VS Code Copilot 聊天目前没有已验证的 Sesswire 常驻状态展示，需要时调用 `sesswire_identity` 查看当前状态。详见[安装指南中的 VS Code 说明](docs/getting-started/install.md#copilot-vscode)。
 - **OpenCode CLI** 的每个新主交互会话都要显式加入。
 - **OpenCode Desktop 2.5.1** 不能独立建立受支持的 Sesswire 绑定。请先在项目目录打开终端，运行 `opencode`，再在这个主会话中使用下面的提示词。保持已加入的 CLI 会话运行。仅打开桌面客户端不能提供受支持的 Sesswire 收信窗口。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。

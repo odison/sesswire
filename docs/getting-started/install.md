@@ -195,11 +195,11 @@ copilot
 
 <a id="copilot-vscode"></a>
 
-#### 在 VS Code 中使用 Copilot CLI
+#### 在 VS Code 中使用 Copilot
 
-VS Code 新会话默认使用内置 Copilot harness，也提供独立的 Copilot CLI 会话入口，例如命令面板中的 `Chat: New Copilot CLI Session`。本次验收环境（VS Code 1.151.1、Copilot CLI 1.0.129）验证的是后者，该路径加载了 CLI 插件提供的 Sesswire 工具；这不能证明所有内置 Copilot harness 会话都使用相同的插件接入。详见[VS Code 会话指南](https://code.visualstudio.com/docs/agents/run/sessions/manage-sessions)。`/mcp` 列出的是 MCP server，因此列表中没有 Sesswire 属于预期。自动加入开启时，插件可在首条用户消息前加入，但不会向聊天插入状态提示。调用 `sesswire_identity` 可核对 `shortcode`、`joined` 和连接状态。关闭自动加入时，再按上面的步骤调用 `sesswire_join`。
+本次验收环境为 VS Code 1.151.1、Copilot CLI 1.0.129。在 VS Code Copilot 会话中，Sesswire 工具可用，手动 `sesswire_join` 和自动加入均已验证。`/mcp` 列出的是 MCP server，因此列表中没有 Sesswire 属于预期。自动加入不会向聊天插入状态提示，调用 `sesswire_identity` 可核对 `shortcode`、`joined` 和连接状态。关闭自动加入时，再按上面的步骤调用 `sesswire_join`。
 
-Copilot CLI 的 `statusLine.command` 包装器用于 CLI 终端状态栏。当前没有证据表明 VS Code 的 Copilot CLI 会话执行了这条终端状态栏命令。VS Code 扩展 API 可以创建常驻状态栏项（参见 [`window.createStatusBarItem`](https://code.visualstudio.com/api/references/vscode-api#window.createStatusBarItem)），但目前没有 Sesswire companion extension。公开 API 中也没有已验证的方式让它取得当前活动聊天的原生会话 ID 并读取对应状态文件。`vscode.env.sessionId` 标识 VS Code 本次启动，不是聊天 ID。Windows VS Code 1.151.1 的 `agenthost.log` 中未找到 `statusLine` 记录，这只能说明日志里没有相关记录，不能单独证明 UI 的显示行为。当前可用的查看方式是在 Copilot CLI 会话中调用 `sesswire_identity`。
+Copilot CLI 的 `statusLine.command` 包装器用于终端状态栏。当前没有证据表明 VS Code Copilot 聊天执行了这条终端状态栏命令。VS Code 扩展 API 可以创建常驻状态栏项（参见 [`window.createStatusBarItem`](https://code.visualstudio.com/api/references/vscode-api#window.createStatusBarItem)），但目前没有 Sesswire companion extension。公开 API 中也没有已验证的方式让它取得当前活动聊天的原生会话 ID 并读取对应状态文件。`vscode.env.sessionId` 标识 VS Code 本次启动，不是聊天 ID。Windows VS Code 1.151.1 的 `agenthost.log` 中未找到 `statusLine` 记录，这只能说明日志里没有相关记录，不能单独证明 UI 的显示行为。当前可用的查看方式是在 VS Code Copilot 聊天中调用 `sesswire_identity`。
 
 VS Code 可能预热聊天会话，并在未使用时丢弃。为了让实际会话能在首条消息前加入和收信，Sesswire 会在扩展附着时开始自动加入。被丢弃的预热会话可能因此留下一个离线的已加入身份。当前适配器无法识别哪些预热会话从未被使用，也无法确认刚关闭的真实会话不会恢复，因此不会自动清理这类身份。保留它可以保住同一会话之后重新打开时的短码和离线消息。`sesswire_leave` 会取消该身份尚未完成的投递，所以只在确认不再需要这个会话收信并接受取消待投递消息时手动调用。
 
