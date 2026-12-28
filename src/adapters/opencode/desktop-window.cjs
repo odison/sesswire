@@ -6,6 +6,9 @@ module.exports = defineWindow(ctx => {
   const visited = new Map()
   const roots = new Map()
   let ready = false, disposed = false, epoch = 0, tail = ''
+  // A different local server can expose the same directory and tab IDs.
+  // Check this counter after the outer await, where the proof is consumed.
+  let serverEpoch = 0
 
   function send(frame) {
     if (disposed || !ready) return
@@ -63,7 +66,9 @@ module.exports = defineWindow(ctx => {
       if (type === 'inspect') {
         sync()
         if (![...roots.values()].some(root => root.directory === directory)) return send(reply)
-        reply.result = await inspect(directory, frame.probe)
+        const revision = serverEpoch
+        const result = await inspect(directory, frame.probe)
+        if (revision === serverEpoch) reply.result = result
       } else if (type === 'prompt') {
         const { sessionID, id, text } = frame
         // A service can be replaced while the pipe is in flight. Retry only
@@ -71,14 +76,17 @@ module.exports = defineWindow(ctx => {
         reply.skipped = true
         if (!/^msg_[a-f0-9]{26}$/.test(id) || typeof text !== 'string') return send(reply)
         let proof
-        while (current(frame) && !proof) {
+        while (!proof && current(frame)) {
           // The host clamps native request timeouts to at least one second.
           const seconds = Math.floor((frame.expires - Date.now()) / 1000)
           if (seconds < 1) break
+          const revision = serverEpoch
           try { proof = await inspect(directory, key, Math.min(2, seconds)) } catch {}
+          if (!current(frame)) return send(reply)
+          if (revision !== serverEpoch) proof = undefined
           if (!proof) await task.wait(0.1)
         }
-        if (!proof || proof.instance !== frame.instance || !current(frame)) return send(reply)
+        if (!proof || proof.instance !== frame.instance) return send(reply)
         delete reply.skipped
         const response = await Server.RequestAsync('POST', '/api/session/' + sessionID + '/prompt',
           { id, text, delivery: 'queue' }, { server: 'local', directory, timeout: 8 })
@@ -120,6 +128,6 @@ module.exports = defineWindow(ctx => {
   Sessions.RoutedChanged.Connect(sync)
   Sessions.Changed.Connect(sync)
   Tabs.Changed.Connect(sync)
-  Servers.Changed.Connect(sync)
+  Servers.Changed.Connect(() => { serverEpoch++; sync() })
   sync()
 })

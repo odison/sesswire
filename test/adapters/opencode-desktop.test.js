@@ -131,7 +131,7 @@ async function fixture(t) {
   runInNewContext(code, { module, require, Date: { now: () => Date.now() + host.elapsed },
     task: { spawn: fn => fn(), wait: async seconds => { host.elapsed += seconds * 1000 } } })
   module.exports({ services: { Process, Server, Servers, Sessions, Tabs }, Disposing })
-  return { a, b, c, sub, remote, show, ready, get, call, delivery, children, prompts, frames, token, host, Server, Servers, Disposing }
+  return { a, b, c, sub, remote, show, ready, get, call, delivery, children, prompts, frames, token, host, Server, Servers, services, Disposing }
 }
 
 test('Desktop visits only local roots, scopes tools by workspace and keeps background tabs', async t => {
@@ -202,6 +202,64 @@ test('Desktop verifies the local service again if it changes between the helper 
   assert.equal(prompts.length, 0)
   assert.equal(delivery(messageId, a).state, 'failed')
 })
+
+test('Desktop discards an initial inspection that spans a server change', async t => {
+  const { a, c, show, frames, Server, Servers, services } = await fixture(t)
+  const inspect = Server.RpcAsync
+  Server.RpcAsync = async (...args) => {
+    const response = await inspect(...args)
+    services.set(a.directory, services.get(c.directory))
+    Servers.Changed.fire()
+    Server.RpcAsync = inspect
+    return response
+  }
+  show(a)
+  const first = await until(() => frames.find(frame => frame.startsWith('{"type":"result"')))
+  assert.equal(JSON.parse(first).result, undefined)
+})
+
+for (const change of ['replacement', 'replacement after response', 'same instance', 'continuous']) {
+  test('Desktop server change during final inspection: ' + change, async t => {
+    const { a, b, c, show, ready, call, delivery, prompts, host, Server, Servers, services } = await fixture(t)
+    show(a); await ready(a)
+    const target = (await call(a, 'join')).shortcode
+    show(b, [a, b]); await ready(b); await call(b, 'join')
+    const inspect = Server.RpcAsync
+    let checks = 0
+    const changed = () => {
+      if (change.startsWith('replacement')) services.set(a.directory, services.get(c.directory))
+      Servers.Changed.fire()
+    }
+    host.intercept = chunk => {
+      if (chunk.includes('switch-during-inspect')) {
+        Server.RpcAsync = async (...args) => {
+          const response = await inspect(...args)
+          // The old service has answered. Change the endpoint before handing
+          // that result to the VM, with the same local directory and tabs.
+          if (++checks === 1 && change === 'replacement after response') {
+            // Between inspect() extracting its result and handle() resuming.
+            return { status: 200, json: { get output() { queueMicrotask(changed); return response.json.output } } }
+          }
+          if (checks === 1 || change === 'continuous') changed()
+          return response
+        }
+      }
+      return false
+    }
+    const { messageId } = await call(b, 'send', { target, body: 'switch-during-inspect' })
+    const result = await until(() => {
+      const row = delivery(messageId, a)
+      return row.detail?.startsWith('opencode-queue-') && row
+    })
+    const accepted = change === 'same instance'
+    assert.equal(prompts.length, accepted ? 1 : 0)
+    assert.equal(result.state, accepted ? 'accepted' : 'failed')
+    assert.equal(result.detail, accepted ? 'opencode-queue-acknowledged' : 'opencode-queue-not-started')
+    assert.equal(result.attemptCount, 1)
+    assert.ok(checks >= 2)
+    if (change === 'continuous') assert.ok(host.elapsed > 0 && host.elapsed < 10000)
+  })
+}
 
 test('Desktop resumes only visited local tabs still open after the server comes back', async t => {
   const { a, b, c, ready, show, get, Servers } = await fixture(t)
