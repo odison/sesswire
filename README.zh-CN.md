@@ -142,7 +142,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每�
 **让模型手动加入**
 
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
-- **GitHub Copilot CLI** 需要先批准本地扩展。VS Code 新会话默认使用内置 Copilot harness，也提供独立的 Copilot CLI 会话入口。本次验证的是后者，Sesswire 工具由 CLI 插件加载；这不能证明所有内置 Copilot harness 会话都使用同样的插件接入。`/mcp` 列表展示 MCP server，因此看不到 Sesswire 属正常。自动加入开启时，可在首条消息前加入；调用 `sesswire_identity` 查看短码和状态。包装状态栏用于 Copilot CLI 终端。VS Code 的 Copilot CLI 会话中调用 `sesswire_identity` 查看当前状态。详见[安装指南中的 VS Code 说明](docs/getting-started/install.md#copilot-vscode)。
+- **GitHub Copilot CLI** 需要先批准本地扩展。VS Code 新会话默认使用内置 Copilot harness，也提供独立的 Copilot CLI 会话入口。本次验证的是后者，Sesswire 工具由 CLI 插件加载；这不能证明所有内置 Copilot harness 会话都使用同样的插件接入。`/mcp` 列表展示 MCP server，因此看不到 Sesswire 属正常。自动加入开启时，可在首条消息前加入；调用 `sesswire_identity` 查看短码和状态。包装状态栏用于 Copilot CLI 终端。VS Code 的 Copilot CLI 聊天目前没有已验证的 Sesswire 常驻状态展示，需要时调用 `sesswire_identity` 查看当前状态。详见[安装指南中的 VS Code 说明](docs/getting-started/install.md#copilot-vscode)。
 - **OpenCode CLI** 的每个新主交互会话都要显式加入。
 - **OpenCode Desktop 2.5.1** 不能独立建立受支持的 Sesswire 绑定。请先在项目目录打开终端，运行 `opencode`，再在这个主会话中使用下面的提示词。保持已加入的 CLI 会话运行。仅打开桌面客户端不能提供受支持的 Sesswire 收信窗口。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
