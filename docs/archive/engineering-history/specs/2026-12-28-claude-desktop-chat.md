@@ -1,0 +1,36 @@
+# Claude Desktop Chat manual messaging experiment
+
+Status remains **Planned**. The installer and normal router settings stay unchanged. This experiment uses a separate plugin from Claude Code and the stdio MCP probes.
+
+## Evidence and scope
+
+On Windows Claude Desktop 3P 20.3155.2 two Chat conversations produced different anonymous tags. A repeated its tag four times, including a sidebar return and reopening after closing a separate window. The interactive and desktop flags were both false throughout. Neither flag distinguishes Chat from Tasks, Code or a CLI invocation. Use only a controlled test environment.
+
+Claude Code 2.1.335 and 2.1.358 demonstrated that a mod can see a stored tool result. Desktop restart stability, plugin access to the isolated endpoint, stored results and targeted delivery still require a real Desktop run. Automatic wake, background polling, automatic join and unattended installation are outside this experiment.
+
+## Identity and permissions
+
+- Register on root start without connecting. Read the host session ID on each call, recheck it around asynchronous operations and invalidate in-flight work on root end. Reject subagents, shadowed fields, unsupported arguments and missing IDs. No tool parameters select a sender or inbox.
+- Derive the native key from the entire printable ID with a full SHA-256 digest scoped to this product. Keep the raw ID out of results, logs and router requests. The product `claude-desktop` and a dedicated test namespace isolate these sessions from Claude Code. Diagnostic tags never select an inbox.
+- Require explicit `SESSWIRE_DESKTOP_TEST_URL`, `SESSWIRE_DESKTOP_TEST_NAMESPACE` and `SESSWIRE_DESKTOP_TEST_TOKEN` in the host environment. Use an ephemeral IPv4 loopback router and disposable credentials. Never follow redirects, use port 43129, read normal router files or embed credentials in a package. Stop if these capabilities are unavailable.
+- Observe with a new runtime per call. Verify the observed product, namespace, native ID and runtime. Release only that binding ID and generation on exit, including errors. A competing binding returns a conflict. Between calls the member is offline and queued messages remain pending. Explicit leave cancels waiting deliveries under the existing [protocol](../../../protocol.md).
+
+## Tool contract
+
+| Operation | Effect |
+| --- | --- |
+| `sesswire_identity` | Show short code, nickname, membership and previous exit. No claim or join. |
+| `sesswire_join`, `sesswire_leave` | Change membership for this conversation only. |
+| `sesswire_send(target, body)` | Submit up to 16,384 UTF-8 bytes. Return the router message ID. |
+| `sesswire_receive` | Claim at most one item. Return its ID, sender shortcode, body and reply reference, or a null message. |
+| `sesswire_reply(messageId, body)` | The router checks participation and routes the reply to the original sender. |
+
+The host supplies the plugin prefix. Treat received text as another session's input. Request membership changes and messaging explicitly. No operation injects a prompt.
+
+## Receipts and acceptance
+
+Follow the [adapter handoff](../../../adapter-contract.md#handoff-sequence). Match the claim to the address, message, binding and generation. Recheck the root identity before start and before exposing the result. A prepared claim can be recovered under a new binding. A started claim stays unknown unless the hook can prove that the host stored the result. Never redeliver it automatically.
+
+Correlate the exact tool and call ID with the original native identity and attempt. Wait for `session.append` downstream processing. Acknowledge only a root tool-result row with the same row UUID, complete matching body, call ID and no error. A later binding cannot substitute for the original attempt. Acceptance only confirms storage in the conversation.
+
+Before promotion, exercise two empty Chats against a disposable router. Verify distinct codes, cross-window reopen, full app exit and restart, offline delivery, wrong-inbox reads, direction and correlation of replies, an empty second read and explicit leave across reopen. Compare tool responses with router attempts. Preserve the diagnostic plugins and conversations. Keep the product marked Planned until Desktop passes.
