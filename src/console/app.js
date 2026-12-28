@@ -36,6 +36,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let cursors = [null]
   let remoteTab = false
   let localPending = false
+  let messagesPending = false
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
   const local = blankSessionFilter()
   const remote = blankSessionFilter()
@@ -187,10 +188,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const results = remoteTab ? shared.filter(item => sharedMatches(item, remote)) : snapshot.sessions
     const count = remoteTab ? results.length : snapshot.matched.sessions
     const total = remoteTab ? shared.length : snapshot.counts.sessions
-    if (filters.offset && filters.offset >= count) {
-      filters.offset = 0
-      if (!remoteTab) { requestRefresh(); return }
-    }
+    if (remoteTab && filters.offset >= count) filters.offset = 0
     const { offset } = filters
     const end = Math.min(offset + limits.sessionLimit, count)
     ui['session-window'].textContent = count ? (offset + 1) + '–' + end + ' / ' + count : '0 条'
@@ -247,7 +245,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   }
 
   function renderMessages() {
-    if (!snapshot || !bounds) return
+    if (!snapshot || !bounds || messagesPending) return
     const { messages, matched, counts } = snapshot
     ui['message-window'].textContent = '第 ' + cursors.length + ' 页 · ' + messages.length + ' 条'
     ui['message-filter-count'].textContent = '匹配 ' + matched.messages + ' / 共 ' + counts.messages
@@ -383,6 +381,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function renderSnapshot(data) {
     snapshot = data
     localPending = false
+    messagesPending = false
     updateParticipants(data)
     ui.observation.hidden = false
     ui['node-id'].textContent = data.node.id
@@ -438,9 +437,14 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function clearMessagePage() {
     selectedMessageId = null
     detailSignature = null
-    messageRenderSignature = null
     ui['message-detail'].hidden = true
     ui['detail-content'].replaceChildren()
+    clearMessageList()
+  }
+
+  function clearMessageList() {
+    messagesPending = true
+    messageRenderSignature = null
     ui['message-filter-count'].textContent = bounds ? '正在查询…' : ''
     ui['message-window'].textContent = ''
     ui['message-list'].replaceChildren()
@@ -477,8 +481,20 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     try {
       const data = await requestObserve(filters, controller.signal)
       if (controller !== activeRequest) return
-      if (cursors.length > 1 && !data.messages.length) {
+      // A poll can empty either last page. Retire its controls before fetching
+      // page one, even if that request is slow or has to be retried.
+      const resetMessages = cursors.length > 1 && !data.messages.length
+      const resetSessions = local.offset > 0 && local.offset >= data.matched.sessions
+      if (resetMessages) {
         cursors = [null]
+        clearMessageList()
+      }
+      if (resetSessions) {
+        local.offset = 0
+        localPending = true
+        if (!remoteTab) showSessions()
+      }
+      if (resetMessages || resetSessions) {
         requestRefresh()
         return
       }
@@ -539,7 +555,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   }
 
   function pageMessages(direction) {
-    if (direction === 'older') cursors.push(snapshot.messages.at(-1).id)
+    if (direction === 'older') {
+      if (ui['load-older-messages'].hidden) return
+      cursors.push(snapshot.messages.at(-1).id)
+    } else if (cursors.length <= 1) return
     else if (direction === 'newer') cursors.pop()
     else cursors = [null]
     clearMessagePage()
@@ -562,7 +581,9 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   }
 
   function pageSessions(step) {
-    changeSessions((remoteTab ? remote : local).offset + step * limits.sessionLimit)
+    const offset = (remoteTab ? remote : local).offset + step * limits.sessionLimit
+    if (offset < 0 || ui[step < 0 ? 'sessions-prev' : 'sessions-next'].hidden) return
+    changeSessions(offset)
     document.querySelector('.session-panel').scrollIntoView({ block: 'start' })
   }
 
