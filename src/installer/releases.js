@@ -96,7 +96,7 @@ async function npm(cwd, args, env, app) {
 function buildEnvironment(local) {
   const env = { ...process.env, LOCALAPPDATA: local, CODEX_HOME: join(local, 'codex'),
     COPILOT_HOME: join(local, 'copilot'), CLAUDE_CONFIG_DIR: join(local, 'claude'),
-    OPENCODE_CONFIG_DIR: join(local, 'opencode') }
+    OPENCODE_CONFIG_DIR: join(local, 'opencode'), APPDATA: join(local, 'roaming'), RUNE_DIRS_ROOT: join(local, 'rune') }
   for (const key of Object.keys(env)) if (/^SESSWIRE_|^NODE_TEST_CONTEXT$|^OPENCODE_CONFIG(?:_CONTENT)?$/i.test(key)) delete env[key]
   return env
 }

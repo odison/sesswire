@@ -78,6 +78,28 @@ test('OpenCode command line selections retain manual joining across installs and
   assert.deepEqual(await selectProducts({ uninstall: 'all' }, { existing: manual }), { ...none, remove: ['opencode'], all: true })
 })
 
+test('OpenCode Desktop is a separate Windows opt-in with the shared manual CLI registration', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const manual = { opencode: { autoJoin: false } }
+  const both = { ...manual, 'opencode-desktop': { autoJoin: false } }
+  const options = { platform: 'win32', detected: Object.keys(both) }
+  for (const products of ['opencode-desktop', 'opencode-desktop,opencode']) {
+    assert.deepEqual(await selectProducts({ products }, { ...options, existing: manual }), { ...none, install: both })
+  }
+  assert.match(warn.mock.calls[0].arguments[0], /OpenCode Desktop.*process.*server-write.*sesswire_join/)
+  const answers = ['y', '', 'y', 'yes']
+  const ask = t.mock.fn(() => answers.shift())
+  assert.deepEqual(await selectProducts({}, { ...options, ask }), { ...none, install: manual })
+  assert.match(ask.mock.calls[1].arguments[0], /OpenCode Desktop.*y\/N/)
+  assert.deepEqual(await selectProducts({}, { ...options, ask }), { ...none, install: both })
+  assert.equal(ask.mock.callCount(), 4)
+  assert.deepEqual(await selectProducts({ uninstall: 'opencode-desktop' }, { existing: both }),
+    { ...none, remove: ['opencode-desktop'] })
+  assert.deepEqual(await selectProducts({ uninstall: 'opencode' }, { existing: both }),
+    { ...none, remove: ['opencode-desktop', 'opencode'] })
+  await assert.rejects(selectProducts({ products: 'opencode-desktop' }, { platform: 'darwin' }), /Windows/)
+})
+
 test('interactive choices default to no new integrations and automatic joining where available', async () => {
   const questions = []
   const answers = [' ', 'bad', 'YES', '', 'y', 'N', '', 'Y', 'no']

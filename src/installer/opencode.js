@@ -24,8 +24,10 @@ async function stat(path) {
 
 // A junction replacing either plugin directory must not redirect a later
 // uninstall or interrupted write into another profile.
-export async function checkPluginPath(directory) {
-  for (const path of [dirname(directory), directory]) {
+export async function checkPluginPath(directory, desktop = false) {
+  const paths = [dirname(directory), directory]
+  if (desktop) paths.unshift(dirname(dirname(directory)))
+  for (const path of paths) {
     const entry = await stat(path)
     if (entry && !entry.isDirectory()) conflict('expected a directory, not a file or link, at ' + path)
   }
