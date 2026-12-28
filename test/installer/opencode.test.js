@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { configure, integrations, migrationChanges, recoverProducts, reverseMigration, withdrawIncompatible } from '../../src/installer/products.js'
 import { activate, withInstallation } from '../../src/installer/releases.js'
 import { snapshot } from '../../src/installer/database.js'
-import { recoverDatabase } from '../../src/installer/upgrade.js'
+import { applyProducts, recoverDatabase } from '../../src/installer/upgrade.js'
 import { selectProducts } from '../../src/installer/selection.js'
 
 const manual = { opencode: { autoJoin: false } }
@@ -467,6 +467,81 @@ test('Desktop upgrades and rolls back through current, preserving edited pairs d
   assert.equal(await readFile(init, 'utf8'), before + '\n// new window\n')
   assert.equal(await readFile(manifest, 'utf8'), 'changed')
   assert.match(warnings.join(' '), /Skipped OpenCode Desktop/)
+})
+
+for (const priorCli of [false, true]) for (const edited of [false, true]) {
+  test('Desktop failed first install with ' + (priorCli ? 'existing' : 'new') + ' CLI and ' +
+    (edited ? 'edited' : 'unchanged') + ' manifest', async t => {
+    const { root, apply, init, manifest, directory, server, tui, env, config } = await desktopFixture(t, true)
+    // applyProducts reopens the journal with the installer's process environment.
+    const original = process.env
+    process.env = { ...original, OPENCODE_CONFIG_DIR: config, RUNE_DIRS_ROOT: env.RUNE_DIRS_ROOT }
+    t.after(() => { process.env = original })
+    const warnings = t.mock.method(console, 'warn', () => {})
+    if (priorCli) await apply(manual)
+    const before = await integrations(root)
+    const cli = () => Promise.all([server, tui].map(file => readFile(file)))
+    const existing = priorCli && await cli()
+    let entry, custom
+    await assert.rejects(withInstallation(root, paths => applyProducts(root, paths,
+      prepare => apply({ ...both, ...other }, [], { prepare }), async () => {
+        entry = await readFile(init)
+        custom = await readFile(manifest, 'utf8') + '# private-value\n'
+        if (edited) await writeFile(manifest, custom)
+        throw new Error('finish failed')
+      })), /finish failed/)
+    await missing(join(root, 'app/restore.json'))
+    await missing(join(root, 'bin/sesswire-qoder.mjs'))
+    assert.equal((await integrations(root)).original, before.original)
+    if (priorCli) assert.deepEqual(await cli(), existing)
+    else { await missing(server); await missing(tui) }
+    if (edited) {
+      assert.equal(await readFile(manifest, 'utf8'), custom)
+      assert.deepEqual(await readFile(init), entry)
+      const log = warnings.mock.calls.map(call => call.arguments[0]).join(' ')
+      assert.match(log, /Preserved.*plugin.toml.*init.js/i)
+      assert.doesNotMatch(log, /private-value/)
+      await assert.rejects(apply(both), /Desktop.*conflict/i)
+      await rename(directory, join(root, 'custom-plugin'))
+    } else {
+      await missing(init)
+      await missing(manifest)
+    }
+    await apply(both)
+    assert.deepEqual((await integrations(root)).data.products, both)
+  })
+}
+
+test('Desktop recovery preserves a custom manifest and entry before the first registration was written', async t => {
+  const { root, apply, env, manifest, init, server, tui } = await desktopFixture(t)
+  let saved
+  await apply(both, [], { prepare: plan => { saved = plan } })
+  const entry = await readFile(init)
+  const custom = await readFile(manifest, 'utf8') + '# edited\n'
+  await writeFile(manifest, custom)
+  await rm((await integrations(root)).path)
+  await writeFile(join(root, 'backups', saved.backup, 'writing'), '3')
+  for (let i = 0; i < 2; i++) {
+    await recoverProducts(root, saved, { env, warn: () => {} })
+    assert.equal((await integrations(root)).original, undefined)
+    assert.equal(await readFile(manifest, 'utf8'), custom)
+    assert.deepEqual(await readFile(init), entry)
+    await missing(server)
+    await missing(tui)
+  }
+})
+
+test('Desktop immediate undo leaves the entry for a concurrent manifest it did not write', async t => {
+  const { root, apply, directory, manifest, init, server } = await desktopFixture(t)
+  const custom = 'entry = "init.js"\n'
+  await assert.rejects(apply(both, [], { prepare: async () => {
+    await mkdir(directory, { recursive: true })
+    await writeFile(manifest, custom)
+  } }), /changed during installation/)
+  assert.equal(await readFile(manifest, 'utf8'), custom)
+  assert.match(await readFile(init, 'utf8'), /defineWindow/)
+  await missing(server)
+  assert.equal((await integrations(root)).original, undefined)
 })
 
 test('Desktop interrupted installation rolls back only attempted files and never follows a redirected profile', async t => {

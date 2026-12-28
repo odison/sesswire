@@ -139,10 +139,19 @@ async function validate({ product, files, run, current, removing }) {
   }
 }
 
-async function replace(file, value, expected) {
+async function replace(file, value, expected, warn = console.warn) {
   if (openCode(file.product)) await checkPluginPath(dirname(file.path), file.product === desktop)
   if (await readFile(file.path) !== expected) throw new Error('Product configuration changed during installation. Please retry.')
   if (value === undefined) {
+    // A first install writes init.js before plugin.toml. Undo runs in reverse,
+    // so any remaining manifest belongs to an editor. Keep its entry without
+    // registering Desktop or its new CLI dependency in the previous release.
+    if (file.product === desktop && file.name === 'init.js' && file.original === undefined &&
+        await readFile(join(dirname(file.path), 'plugin.toml')) !== undefined) {
+      warn('Preserved the custom OpenCode Desktop plugin.toml and init.js. ' +
+        'Back up and move the plugin folder outside the plugin directory before retrying -Products opencode-desktop.')
+      return
+    }
     await rm(file.path, { force: true })
     if (openCode(file.product)) await removeEmptyPlugin(dirname(file.path))
   } else if (file.name === commandFile) await writePrivateCommand(file.path, value)
@@ -443,7 +452,7 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
         text = edited.text
       }
     }
-    if (text !== current) await replace(file, text, current)
+    if (text !== current) await replace(file, text, current, warn)
   }
   if (registryAttempted && restored !== record.original) await replace(record, restored, record.original)
 }
@@ -587,7 +596,7 @@ export async function configure({ root, current, selection, record, prepare, rol
   }
   const done = []
   const undo = async () => {
-    for (const file of done.toReversed()) await replace(file, file.original, file.text)
+    for (const file of done.toReversed()) await replace(file, file.original, file.text, warn)
   }
   if (pending.length) {
     const saved = await saveProducts(root, pending, record.data, data)
