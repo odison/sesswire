@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { initializeSchema } from '../../src/core/schema.js'
+import { messagePage, registerObservationSearch } from '../../src/core/observation.js'
 import { Store } from '../../src/core/store.js'
 import { Router } from '../../src/core/router.js'
 
@@ -240,6 +242,53 @@ test('snapshot validates bounds before issuing queries', t => {
   for (const messageLimit of [0, 101, 1.5]) assert.throws(() => store.observe({ sessionLimit: 1, messageLimit, messageId: null }), /observation/i)
   assert.throws(() => store.observe({ sessionLimit: 1, messageLimit: 1, messageId: 'bad' }), /observation/i)
   assert.throws(() => store.observe({ sessionLimit: 1, messageLimit: 1, filters: { from: 'bad' } }), /observation/i)
+})
+
+function historyDb(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  initializeSchema(db)
+  registerObservationSearch(db)
+  const sender = randomUUID(), recipient = randomUUID()
+  const add = db.prepare("INSERT INTO sessions(address,product,namespace,native_id,shortcode,seen_at) VALUES(?,?,'test',?,?,?)")
+  const now = new Date().toISOString()
+  add.run(sender, 'codex', 'a', '@AAAAA', now)
+  add.run(recipient, 'copilot', 'b', '@BBBBB', now)
+  const id = randomUUID()
+  db.prepare("INSERT INTO messages(id,sender_address,original_target,body,fingerprint,created_at) VALUES(?,?,'team','hello','f',?)").run(id, sender, now)
+  db.prepare("INSERT INTO deliveries(message_id,recipient_address,state) VALUES(?,?,'accepted')").run(id, recipient)
+  return { db, recipient }
+}
+
+// Explain the actual count and page queries. Wall-clock limits are sensitive to CI load.
+function historyPlans(db, filters) {
+  const plans = []
+  const traced = { prepare(sql) {
+    if (sql.includes('FROM messages m')) {
+      plans.push(db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => row.detail).join('\n'))
+    }
+    return db.prepare(sql)
+  } }
+  const { rows, matched } = messagePage(traced, filters, [], null, 50, 1)
+  assert.equal(matched, 1)
+  assert.equal(rows.length, 1)
+  assert.equal(plans.length, 2)
+  return plans
+}
+
+test('delivery state filters seek by message on fresh and existing v9 databases before ANALYZE', t => {
+  const { db, recipient } = historyDb(t)
+  for (const existing of [false, true]) {
+    if (existing) {
+      db.exec('DROP INDEX deliveries_message_state_idx')
+      initializeSchema(db)
+    }
+    for (const filters of [{ state: 'accepted' }, { state: 'accepted', participant: recipient }]) {
+      for (const plan of historyPlans(db, filters)) {
+        assert.match(plan, /SEARCH d .*\(message_id=\? AND state=\?/)
+      }
+    }
+  }
 })
 
 test('date pages can seek across senders on new and pre-filter databases', t => {

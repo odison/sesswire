@@ -265,6 +265,9 @@ export function initializeSchema(db, requestedNodeId) {
   // The sender-first index cannot seek a date across senders. SQLite includes
   // rowid as the tie-breaker, so this also covers the history cursor order.
   db.exec('CREATE INDEX IF NOT EXISTS messages_created_idx ON messages(created_at)')
+  // A history filter checks one message at a time. The pending-queue index
+  // starts with state and can scan every delivery in that state for each row.
+  db.exec('CREATE INDEX IF NOT EXISTS deliveries_message_state_idx ON deliveries(message_id,state,recipient_address)')
   return nodeId
 }
 
