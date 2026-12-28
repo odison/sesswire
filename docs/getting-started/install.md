@@ -268,6 +268,8 @@ node .\tools\probes\native\copilot-idle.mjs
 
 收信时保持本机 OpenCode 后台服务运行。切到另一个标签后，已访问且仍打开的本地主会话可以在后台回复。关闭标签或窗口后该会话离线，重新打开时沿用原短码并接收待投消息。远端会话、子会话和仅从上次恢复但尚未访问的后台标签不会独立加入。
 
+首次安装桌面插件失败时，安装器会撤销本次新增的登记和 CLI 入口，原有 CLI 保留。若你在安装期间编辑了 `plugin.toml`，恢复时会保留清单和它引用的 `init.js`。请退出 OpenCode，备份并将该 `sesswire-desktop` 文件夹移到插件目录之外，再重新安装。安装器不会覆盖自定义插件。
+
 <a id="opencode-no-open-window"></a>
 
 **桌面端调用 `sesswire_join` 报 `opencode-no-open-window`，或只有打开终端才能收信**
