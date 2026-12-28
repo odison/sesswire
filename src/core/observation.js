@@ -117,6 +117,7 @@ export function messagePage(db, filters, remoteSessions, cursor, limit, total) {
   }
   const where = () => conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
   const matched = conditions.length ? db.prepare(prefix + 'SELECT COUNT(*) AS count FROM messages m' + where()).get(...params).count : total
+  if (!matched) return { rows: [], matched }
   // These history tables are append-only. rowid breaks ties in insertion order.
   if (cursor) {
     conditions.push('(m.created_at,m.rowid)<(?,?)')

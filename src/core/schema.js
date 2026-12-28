@@ -261,6 +261,14 @@ export function writeTransaction(db, fn) {
 }
 
 export function initializeSchema(db, requestedNodeId) {
+  const nodeId = ensureTables(db, requestedNodeId)
+  // The sender-first index cannot seek a date across senders. SQLite includes
+  // rowid as the tie-breaker, so this also covers the history cursor order.
+  db.exec('CREATE INDEX IF NOT EXISTS messages_created_idx ON messages(created_at)')
+  return nodeId
+}
+
+function ensureTables(db, requestedNodeId) {
   const configured = requestedNodeId === undefined ? undefined : normalizeNodeId(requestedNodeId)
   const version = readVersion(db)
   if (version >= 5) {

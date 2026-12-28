@@ -242,6 +242,25 @@ test('snapshot validates bounds before issuing queries', t => {
   assert.throws(() => store.observe({ sessionLimit: 1, messageLimit: 1, filters: { from: 'bad' } }), /observation/i)
 })
 
+test('date pages can seek across senders on new and pre-filter databases', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sesswire-history-'))
+  const path = join(dir, 'router.db')
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  for (const fresh of [true, false]) {
+    const store = new Store(path)
+    store.close()
+    const db = new DatabaseSync(path)
+    try {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT m.*, s.shortcode FROM messages m
+        JOIN endpoints s ON s.endpoint_key=m.sender_address WHERE m.created_at>=? AND m.created_at<?
+        ORDER BY m.created_at DESC,m.rowid DESC LIMIT 51`).all('2026-12-01', '2026-12-02')
+      assert.ok(plan.some(row => row.detail.includes('messages_created_idx')))
+      assert.ok(!plan.some(row => row.detail.includes('TEMP B-TREE')))
+      if (fresh) db.exec('DROP INDEX messages_created_idx')
+    } finally { db.close() }
+  }
+})
+
 test('snapshot breaks equal-time ties by persisted insertion order', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'sesswire-observation-'))
   const path = join(dir, 'router.db')
