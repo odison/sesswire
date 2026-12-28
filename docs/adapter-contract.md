@@ -146,6 +146,8 @@ Before the first turn, the adapter can bind only when its direct parent runs `co
 
 On Windows, Codex 0.177.4 launched the MCP server directly with `--no-daemon` or the tested command-line provider overrides. Both windows processed deliveries after the first turn. Parent detection and delivery before the first turn have not been verified on macOS.
 
+Codex Desktop also receives the read-only `sesswire_overview` tool. Its descriptor points to `ui://sesswire/codex-overview`, an optional MCP Apps HTML resource that renders the nickname, shortcode and connection state without credentials or local paths. Hosts that do not render MCP Apps still receive the same information as ordinary tool text. This is a tool-result card, not a guaranteed permanently pinned sidebar or status bar.
+
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
 ### Codex status line compatibility

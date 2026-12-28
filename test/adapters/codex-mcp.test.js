@@ -771,6 +771,7 @@ test('incomplete successful HTTP responses cannot authorize queue or discard the
 })
 
 const statusUri = 'ui://sesswire/codex-statusline'
+const overviewUri = 'ui://sesswire/codex-overview'
 function statusRead(id = threadA, usage = { context: {} }) {
   return { jsonrpc: '2.0', id: 10, method: 'resources/read', params: { uri: statusUri, _meta: {
     'com.openai/codex-statusline-state': { thread: { id, usage } }
@@ -843,6 +844,49 @@ test('Codex only accepts display IDs from the advertised resource and never bloc
   } finally { probe.resolve(true); router.resolve() }
   await waitFor(() => current()?.joined, 'did not automatically join')
   assert.deepEqual(requests.filter(x => x.path.endsWith('/join')).map(x => x.automatic), [true])
+})
+
+test('Codex advertises a desktop overview UI and keeps a readable tool fallback', async t => {
+  const { adapter } = await displayFixture(t)
+  const list = (await adapter.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools
+  const tool = list.find(value => value.name === 'sesswire_overview')
+  assert.ok(tool, 'missing desktop overview tool')
+  assert.deepEqual(tool._meta.ui, { resourceUri: overviewUri })
+  assert.deepEqual(tool.inputSchema.required, [])
+  assert.equal(tool.inputSchema.additionalProperties, false)
+
+  const resources = (await adapter.handle({ jsonrpc: '2.0', id: 2, method: 'resources/list' })).result.resources
+  assert.deepEqual(resources.find(value => value.uri === overviewUri), {
+    uri: overviewUri, name: 'Sesswire overview', mimeType: 'text/html;profile=mcp-app'
+  })
+  const resource = (await adapter.handle({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: overviewUri } })).result
+  assert.equal(resource.contents[0].mimeType, 'text/html;profile=mcp-app')
+  assert.match(resource.contents[0].text, /ui\/notifications\/tool-result/)
+  assert.doesNotMatch(resource.contents[0].text, /router\.token|SESSWIRE_TOKEN|127\.0\.0\.1/)
+
+  const response = (await adapter.handle(toolRequest(4, 'sesswire_overview'))).result
+  assert.equal(response.isError, undefined)
+  assert.equal(typeof response.structuredContent.shortcode, 'string')
+  assert.equal(response.structuredContent.nickname, null)
+  assert.equal(response.structuredContent.joined, false)
+  assert.equal(response.structuredContent.left, false)
+  assert.equal(response.structuredContent.online, true)
+  assert.equal(response.structuredContent.connectionState, 'not-joined')
+  assert.match(response.content[0].text, /Sesswire.*未加入|Sesswire.*not joined/i)
+})
+
+test('Codex desktop overview reports joined identity without exposing unrelated fields', async t => {
+  const { adapter } = await displayFixture(t)
+  const join = (await adapter.handle(toolRequest(1, 'sesswire_join'))).result
+  assert.equal(join.isError, undefined, join.content?.[0]?.text)
+  const overview = (await adapter.handle(toolRequest(2, 'sesswire_overview'))).result
+  assert.equal(overview.isError, undefined, overview.content?.[0]?.text)
+  assert.equal(overview.structuredContent.joined, true)
+  assert.equal(typeof overview.structuredContent.shortcode, 'string')
+  assert.equal(overview.structuredContent.connectionState, 'online')
+  assert.deepEqual(Object.keys(overview.structuredContent).sort(),
+    ['connectionState', 'joined', 'left', 'nickname', 'online', 'shortcode'])
+  assert.doesNotMatch(JSON.stringify(overview), /token|router|nativeId|runtimeId|path/i)
 })
 
 test('a resumed thread with usage answers before slow configuration and credential reads', async t => {

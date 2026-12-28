@@ -5,6 +5,7 @@ import { sessionTools } from './session-client.js'
 import { createCodexBindings } from './codex-bindings.js'
 import { watchQueueRejection } from './codex-queue.js'
 import { checkCodexStatusline, createCodexStatusline } from './codex-statusline.js'
+import { codexOverviewHtml, codexOverviewResource, codexOverviewTool, overviewData, overviewText } from './codex-overview.js'
 
 const statusResource = { uri: 'ui://sesswire/codex-statusline', name: 'Sesswire status', mimeType: 'application/json' }
 const statusTool = {
@@ -95,13 +96,26 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
     }
     if (request.method === 'initialize') return {
       jsonrpc: '2.0', id: request.id,
-      result: { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'sesswire-codex', version: '0.1.0' } }
+      result: {
+        protocolVersion: request.params?.protocolVersion || '2024-11-05',
+        capabilities: {
+          tools: {}, resources: {},
+          extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } }
+        },
+        serverInfo: { name: 'sesswire-codex', version: '0.1.0' }
+      }
     }
     if (request.method === 'ping') return { jsonrpc: '2.0', id: request.id, result: {} }
-    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [...sessionTools, statusTool] } }
-    if (request.method === 'resources/list') return { jsonrpc: '2.0', id: request.id, result: { resources: [statusResource] } }
+    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [...sessionTools, statusTool, codexOverviewTool] } }
+    if (request.method === 'resources/list') return { jsonrpc: '2.0', id: request.id, result: { resources: [statusResource, codexOverviewResource] } }
     if (request.method === 'resources/templates/list') return { jsonrpc: '2.0', id: request.id, result: { resourceTemplates: [] } }
     if (request.method === 'resources/read') {
+      if (request.params?.uri === codexOverviewResource.uri) {
+        return {
+          jsonrpc: '2.0', id: request.id,
+          result: { contents: [{ uri: codexOverviewResource.uri, mimeType: codexOverviewResource.mimeType, text: codexOverviewHtml }] }
+        }
+      }
       if (request.params?.uri !== statusResource.uri) return { jsonrpc: '2.0', id: request.id, error: { code: -32002, message: 'Resource not found' } }
       const state = request.params._meta?.['com.openai/codex-statusline-state']
       const thread = state?.thread
@@ -118,7 +132,18 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
     try {
       const id = nativeThreadId(request)
       const isChild = [request._meta, request.params?._meta].some(meta => meta?.['x-codex-turn-metadata']?.thread_source === 'subagent')
-      const result = await bindings.call(id, isChild, request.params?.name, request.params?.arguments)
+      const name = request.params?.name
+      if (name === codexOverviewTool.name) {
+        const args = request.params?.arguments ?? {}
+        if (!isObject(args) || Object.keys(args).length) throw new Error('Invalid tool arguments')
+        const identity = await bindings.call(id, isChild, 'sesswire_identity', {})
+        const structuredContent = overviewData(identity)
+        return {
+          jsonrpc: '2.0', id: request.id,
+          result: { content: [{ type: 'text', text: overviewText(identity) }], structuredContent }
+        }
+      }
+      const result = await bindings.call(id, isChild, name, request.params?.arguments)
       return { jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } }
     } catch (error) {
       return { jsonrpc: '2.0', id: request.id, result: { isError: true, content: [{ type: 'text', text: error?.message || 'Sesswire request failed' }] } }
