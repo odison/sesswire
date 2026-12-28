@@ -148,6 +148,8 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 - **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
+如果 OpenCode 桌面端能看到 `sesswire_join`，调用时却报 `opencode-no-open-window`，请先[检查桌面插件](docs/getting-started/install.md#opencode-no-open-window)。单独升级 OpenCode 不会给已有的 Sesswire 安装补上桌面插件。
+
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
 
 **Codex、Copilot 或 OpenCode**

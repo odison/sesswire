@@ -149,6 +149,8 @@ Open the product windows in the project directory where you want to work. Adapte
 - **OpenCode Desktop 2.6.7 on Windows** can receive messages with the terminal closed. Keep the local OpenCode service running. If you already use the CLI, [add the Desktop plugin](docs/getting-started/install.md#opencode-desktop) with `.\install.ps1 -Products opencode-desktop`. Reopen Desktop, verify the Sesswire plugin source and the `process` and `server-write` permissions, then enable it. In each new local root session, use the prompt below to join. Keep its tab open. You can switch to another tab while waiting for a reply. See [what we tested](docs/harness-compatibility.md#opencode-desktop-verification).
 - **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.
 
+If OpenCode Desktop lists `sesswire_join` but returns `opencode-no-open-window`, [check the Desktop plugin](docs/getting-started/install.md#opencode-no-open-window). Updating OpenCode alone leaves the existing Sesswire plugins unchanged.
+
 Install another product from the same clean checkout with the commands in section 1, then open a new product session. For the manual group, paste this prompt into the main session. Subagents must skip it.
 
 ```text

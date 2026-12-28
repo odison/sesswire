@@ -255,7 +255,15 @@ node .\tools\probes\native\copilot-idle.mjs
 
 收信时保持本机 OpenCode 后台服务运行。切到另一个标签后，已访问且仍打开的本地主会话可以在后台回复。关闭标签或窗口后该会话离线，重新打开时沿用原短码并接收待投消息。远端会话、子会话和仅从上次恢复但尚未访问的后台标签不会独立加入。
 
-如果只有打开终端才能收信，先核对是否只安装了 `opencode`。按上面的步骤加装并启用桌面插件，再关闭交互式 CLI，在桌面端打开新的本地主会话。让模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
+<a id="opencode-no-open-window"></a>
+
+**桌面端调用 `sesswire_join` 报 `opencode-no-open-window`，或只有打开终端才能收信**
+
+服务端插件可以列出工具，但调用时还要找到当前会话绑定的窗口。只安装过 `opencode` 的用户即使升级了 OpenCode 客户端，也仍然只有 CLI 和服务端入口。
+
+1. 核对上面第 1 步的桌面插件目录中是否同时有 `init.js` 和 `plugin.toml`。如果从未安装过桌面插件，按上面的命令加装。旧版安装器无法识别 `opencode-desktop` 时，先[升级 Sesswire](#update)。已经安装过却缺少文件时，请先核对配置目录和安装记录，避免覆盖自定义文件。
+2. 重新打开桌面端，确认已启用 Sesswire。在本机服务上新建或切换到一个主会话，保持该标签页打开。子会话和远端会话无法独立加入。
+3. 关闭交互式 CLI，保留本机后台服务。让桌面端模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
 
 Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。macOS Desktop 仍待验证。
 
