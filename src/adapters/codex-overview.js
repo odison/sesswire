@@ -8,19 +8,32 @@ export const codexOverviewResource = {
 
 export const codexOverviewTool = {
   name: 'sesswire_overview',
-  description: 'Show this Codex session’s Sesswire identity and connection state in a compact desktop view.',
+  description: 'Show this thread’s cached Sesswire identity and connection state without connecting or receiving messages. An unobserved thread reports unknown.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   _meta: { ui: { resourceUri: overviewUri } }
 }
 
-export function overviewData(value = {}) {
-  const joined = value.joined === true
-  const left = typeof value.left === 'boolean' ? value.left : null
-  const online = value.online === true
-  const connectionState = left === true ? 'left' : joined && online ? 'online' : joined ? 'offline' : joined === false ? 'not-joined' : 'unknown'
+const labels = {
+  online: '在线', offline: '已断开', conflict: '其他窗口占用', waiting: '等待会话活动',
+  left: '已退出', 'not-joined': '未加入', unknown: '状态未知'
+}
+
+const booleanOrNull = value => typeof value === 'boolean' ? value : null
+
+export function overviewData({ session, conflict, disconnected, waiting }) {
+  const joined = booleanOrNull(session?.joined)
+  const left = booleanOrNull(session?.left)
+  const online = conflict || disconnected ? false : booleanOrNull(session?.online)
+  let connectionState = 'unknown'
+  if (conflict) connectionState = 'conflict'
+  else if (disconnected) connectionState = 'offline'
+  else if (left) connectionState = 'left'
+  else if (waiting) connectionState = 'waiting'
+  else if (joined === false) connectionState = 'not-joined'
+  else if (joined && online !== null) connectionState = online ? 'online' : 'offline'
   return {
-    shortcode: typeof value.shortcode === 'string' ? value.shortcode : null,
-    nickname: typeof value.nickname === 'string' ? value.nickname : null,
+    shortcode: typeof session?.shortcode === 'string' ? session.shortcode : null,
+    nickname: typeof session?.nickname === 'string' ? session.nickname : null,
     joined,
     left,
     online,
@@ -28,14 +41,9 @@ export function overviewData(value = {}) {
   }
 }
 
-export function overviewText(value) {
-  const data = overviewData(value)
+export function overviewText(data) {
   const identity = [data.nickname, data.shortcode].filter(Boolean).join(' ')
-  const label = data.connectionState === 'online' ? '在线'
-    : data.connectionState === 'offline' ? '已断开'
-      : data.connectionState === 'left' ? '已退出'
-        : data.connectionState === 'not-joined' ? '未加入' : '状态未知'
-  return 'Sesswire ' + (identity || '当前会话') + ' · ' + label
+  return 'Sesswire ' + (identity || '当前会话') + ' · ' + labels[data.connectionState]
 }
 
 export const codexOverviewHtml = `<!doctype html>
@@ -59,7 +67,7 @@ main { display: grid; gap: 8px; border: 1px solid #8885; border-radius: 10px; pa
 <script>
 const identity = document.getElementById('identity')
 const state = document.getElementById('state')
-const labels = { online: '在线', offline: '已断开', left: '已退出', 'not-joined': '未加入', unknown: '状态未知' }
+const labels = ${JSON.stringify(labels)}
 const initializeId = 1
 function render(value) {
   const data = value && typeof value === 'object' ? value : {}

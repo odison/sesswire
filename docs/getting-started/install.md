@@ -122,9 +122,9 @@ Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口�
 
 在本次 Windows 测试中，**Codex 桌面版**的新会话需要手动加入。Codex 适配器只在读取 Sesswire 状态栏资源时尝试自动加入。仅连接 MCP 或调用 `sesswire_identity` 不会自动加入新会话。
 
-Codex MCP 服务新增只读 `sesswire_overview` 工具，返回昵称、短码和连接状态。支持 MCP Apps 的宿主会把结果渲染成 Sesswire 信息卡片，不支持时仍会在工具结果区显示纯文本。该入口不是固定侧栏或常驻状态栏。
+调用 `sesswire_overview` 可查看当前会话缓存的昵称、短码和连接状态。查看概览不会连接路由器、加入会话或领取消息。没有缓存时显示“状态未知”。如需主动查询并恢复已加入会话的收信，请调用 `sesswire_identity`。
 
-当前尚未确认 Codex Desktop 是否会渲染这张 MCP Apps 卡片。完成真实桌面验收前，请把工具结果区中的纯文本视为已确认的展示方式。
+工具每次返回一条文字快照。改名后可能要等下次心跳再查才能看到新昵称。Codex Desktop 能否同时显示 MCP Apps 卡片仍待实测，概览不会常驻或自动刷新。
 
 未接入状态栏、关闭自动加入或使用 `codex exec` 时也需手动加入。如需关闭自动加入，运行 `.\install.ps1 -Products codex -NoAutoJoin codex`。已有成员可用 `sesswire_identity` 恢复收信。以下提示会保留主动退出的选择。要重新加入，请明确要求调用 `sesswire_join`。
 

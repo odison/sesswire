@@ -85,7 +85,7 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 ## Tool surface
 
-All five adapters expose nine tools. Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
+All five adapters share nine session tools. Codex also advertises two display tools described under [Codex display and delivery](#codex-display-and-delivery). Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
 
 | Operation | Codex CLI / Copilot CLI / Qoder SDK / OpenCode CLI | Claude Code |
 | --- | --- | --- |
@@ -146,9 +146,9 @@ Before the first turn, the adapter can bind only when its direct parent runs `co
 
 On Windows, Codex 0.177.4 launched the MCP server directly with `--no-daemon` or the tested command-line provider overrides. Both windows processed deliveries after the first turn. Parent detection and delivery before the first turn have not been verified on macOS.
 
-The Codex MCP adapter exposes a read-only `sesswire_overview` tool. Its descriptor points to `ui://sesswire/codex-overview`, an optional MCP Apps HTML resource that renders the nickname, shortcode and connection state without credentials or local paths. Hosts that do not render MCP Apps still receive the same information as ordinary tool text. This is a tool-result card, not a guaranteed permanently pinned sidebar or status bar.
+The read-only `sesswire_overview` tool looks up the calling thread's cached snapshot. It makes no router requests, starts no binding, and cannot resume paused claims or extend a display lease. The adapter still remembers native subagent metadata to prevent automatic joining. If the thread has no cached observation, its membership and online flags are `null` and its state is `unknown`. Calling `sesswire_identity` explicitly can reconnect an existing member and resume delivery.
 
-Rendering this MCP Apps resource in Codex Desktop has not been verified. Until a real desktop host passes that check, rely on the ordinary tool result as the confirmed display.
+The text result and optional `ui://sesswire/codex-overview` MCP Apps card use the same fixed status labels. A retry or competing binding overrides a previously online snapshot. Nickname changes can take until the next heartbeat to appear. Each call returns a snapshot. Rendering the card in Codex Desktop remains unverified.
 
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 

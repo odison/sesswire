@@ -114,6 +114,22 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
     return thread.client?.snapshot(id)
   }
 
+  // Looking at the overview is not evidence that a rollout exists. Do not
+  // start a client, resume claims, or extend the display's idle timeout.
+  function overview(id, isChild) {
+    if (closed) throw new Error('Sesswire adapter is closed')
+    if (isChild) state(id).child = true
+    const thread = threads.get(id)
+    const view = display?.thread === thread ? display : undefined
+    const snapshot = thread?.client?.snapshot?.(id)
+    return {
+      session: snapshot?.session?.nativeId === id ? snapshot.session : null,
+      conflict: snapshot?.conflict,
+      disconnected: snapshot?.retrying || view?.failed || (thread?.client && !thread.client.snapshot),
+      waiting: thread?.paused || view?.waiting
+    }
+  }
+
   async function call(id, isChild, name, args) {
     if (closed) throw new Error('Sesswire adapter is closed')
     const thread = state(id)
@@ -145,5 +161,5 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
     return closePromise
   }
 
-  return { read, call, onRejection, close }
+  return { read, overview, call, onRejection, close }
 }

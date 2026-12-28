@@ -136,11 +136,10 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
       if (name === codexOverviewTool.name) {
         const args = request.params?.arguments ?? {}
         if (!isObject(args) || Object.keys(args).length) throw new Error('Invalid tool arguments')
-        const identity = await bindings.call(id, isChild, 'sesswire_identity', {})
-        const structuredContent = overviewData(identity)
+        const structuredContent = overviewData(bindings.overview(id, isChild))
         return {
           jsonrpc: '2.0', id: request.id,
-          result: { content: [{ type: 'text', text: overviewText(identity) }], structuredContent }
+          result: { content: [{ type: 'text', text: overviewText(structuredContent) }], structuredContent }
         }
       }
       const result = await bindings.call(id, isChild, name, request.params?.arguments)

@@ -866,7 +866,8 @@ test('Codex advertises a desktop overview UI and keeps a readable tool fallback'
   assert.match(resource.contents[0].text, /ui\/notifications\/tool-result/)
   assert.doesNotMatch(resource.contents[0].text, /router\.token|SESSWIRE_TOKEN|127\.0\.0\.1/)
 
-  const response = (await adapter.handle(toolRequest(4, 'sesswire_overview'))).result
+  await adapter.handle(toolRequest(4, 'sesswire_identity'))
+  const response = (await adapter.handle(toolRequest(5, 'sesswire_overview'))).result
   assert.equal(response.isError, undefined)
   assert.equal(typeof response.structuredContent.shortcode, 'string')
   assert.equal(response.structuredContent.nickname, null)
@@ -877,7 +878,53 @@ test('Codex advertises a desktop overview UI and keeps a readable tool fallback'
   assert.match(response.content[0].text, /Sesswire.*未加入|Sesswire.*not joined/i)
 })
 
-test('Codex desktop overview completes MCP Apps initialization before rendering tool results', () => {
+test('a cold overview does not reconnect a joined thread or claim its pending mail', async t => {
+  const { adapter, current, open, requests, send, calls } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const delivery = send('keep pending')
+  const next = open()
+  const before = requests.length
+  const result = (await next.handle(toolRequest(2, 'sesswire_overview'))).result
+  await tick()
+  assert.deepEqual(requests.slice(before).map(r => r.path), [])
+  assert.equal(current().online, false)
+  assert.equal(delivery().state, 'pending')
+  assert.equal(delivery().attemptCount, 0)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(result.structuredContent, {
+    nickname: null, shortcode: null, joined: null, left: null, online: null, connectionState: 'unknown'
+  })
+  assert.match(result.content[0].text, /状态未知/)
+})
+
+test('overview never forwards arbitrary error text from an unobserved router', async t => {
+  const { adapter, requests } = await displayFixture(t, {
+    fetchImpl: async () => Response.json({ error: 'private router details' }, { status: 400 })
+  })
+  const result = (await adapter.handle(toolRequest(1, 'sesswire_overview'))).result
+  assert.doesNotMatch(JSON.stringify(result), /private router details/)
+  assert.equal(requests.length, 0)
+})
+
+test('overview reads only its own cached thread and remembers subagent metadata without binding', async t => {
+  const { adapter, requests, current } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_identity'))
+  const before = requests.length
+  const req = toolRequest(2, 'sesswire_overview', {}, threadB, 'params')
+  req.params._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
+  const child = (await adapter.handle(req)).result
+  assert.equal(child.structuredContent.shortcode, null)
+  assert.equal(current(threadB), null)
+  const own = (await adapter.handle(toolRequest(3, 'sesswire_overview'))).result
+  assert.equal(own.structuredContent.shortcode, current().shortcode)
+  assert.equal(requests.length, before)
+  await readStatus(adapter, threadB)
+  await waitFor(() => requests.some(r => r.nativeId === threadB && r.path.endsWith('/watch')), 'no child observation')
+  assert.equal(current(threadB).joined, false)
+})
+
+function overviewCard() {
   const script = codexOverviewHtml.match(/<script>([\s\S]*)<\/script>/)?.[1]
   assert.ok(script, 'overview script is missing')
   const posted = []
@@ -900,17 +947,38 @@ test('Codex desktop overview completes MCP Apps initialization before rendering 
   })
   assert.equal(posted[1].message.method, 'ui/notifications/initialized')
 
-  handlers.get('message')({
-    source: parent,
-    data: {
-      jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: {
-        structuredContent: { nickname: '调试 <script>', shortcode: '@ABCDE', connectionState: 'online' }
-      }
-    }
-  })
+  return params => {
+    handlers.get('message')({ source: parent, data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params } })
+    return elements
+  }
+}
+
+test('Codex desktop overview completes MCP Apps initialization before rendering tool results', () => {
+  const elements = overviewCard()({ structuredContent: { nickname: '调试 <script>', shortcode: '@ABCDE', connectionState: 'online' } })
   assert.equal(elements.identity.textContent, '调试 <script> @ABCDE')
   assert.equal(elements.state.textContent, '在线')
 })
+
+for (const [status, error, state, label] of [
+  [409, 'active-runtime-binding', 'conflict', '其他窗口占用'],
+  [400, 'private router details', 'offline', '已断开']
+]) {
+  test('overview exposes only a safe connection label after a router ' + status, async t => {
+    const { adapter, requests } = await displayFixture(t, {
+      retryDelay: () => 60000,
+      fetchImpl: async () => Response.json({ error }, { status })
+    })
+    await adapter.handle(toolRequest(1, 'sesswire_identity'))
+    const result = (await adapter.handle(toolRequest(2, 'sesswire_overview'))).result
+    assert.doesNotMatch(JSON.stringify(result), /private router details/)
+    assert.equal(result.structuredContent?.connectionState, state)
+    assert.equal(result.structuredContent.online, false)
+    assert.equal(result.structuredContent.joined, null)
+    assert.equal(result.content[0].text, 'Sesswire 当前会话 · ' + label)
+    assert.equal(overviewCard()(result).state.textContent, label)
+    assert.equal(requests.length, 1)
+  })
+}
 
 test('Codex desktop overview reports joined identity without exposing unrelated fields', async t => {
   const { adapter } = await displayFixture(t)
@@ -1099,7 +1167,7 @@ test('a pending router retry keeps the previous binding offline until observatio
   const resume = deferred()
   let attempts = 0
   let completed = 0
-  const { adapter } = await displayFixture(t, {
+  const { adapter, current } = await displayFixture(t, {
     retryDelay: () => 10, onObserved: () => completed++,
     async fetchImpl(url, init) {
       if (url.endsWith('/observe')) {
@@ -1116,9 +1184,16 @@ test('a pending router retry keeps the previous binding offline until observatio
     await adapter.handle(toolRequest(1, 'sesswire_identity'))
     await waitFor(() => attempts === 3, 'retry did not start')
     assert.match(JSON.stringify(await readStatus(adapter)), /已断开/)
+    const result = (await adapter.handle(toolRequest(2, 'sesswire_overview'))).result
+    assert.equal(result.structuredContent?.online, false)
+    assert.equal(result.structuredContent.shortcode, current().shortcode)
+    assert.equal(result.structuredContent.joined, true)
+    assert.equal(overviewCard()(result).state.textContent, '已断开')
   } finally { resume.resolve() }
   await waitFor(() => completed === 2, 'retry did not finish')
   assert.doesNotMatch(JSON.stringify(await readStatus(adapter)), /已断开/)
+  const restored = (await adapter.handle(toolRequest(3, 'sesswire_overview'))).result
+  assert.equal(restored.structuredContent.online, true)
 })
 
 test('a foreground resume with no known subagent call may join, then leave survives another process', async t => {
@@ -1277,6 +1352,8 @@ test('exact no-rollout rejection pauses further claims until activity on that th
   await waitFor(() => first().state === 'failed', 'no definite failure')
   assert.equal(first().detail, 'codex-thread-not-ready')
   await readStatus(adapter)
+  const paused = (await adapter.handle(toolRequest(2, 'sesswire_overview'))).result
+  assert.equal(paused.structuredContent.connectionState, 'waiting')
   await adapter.handle(toolRequest(1, 'sesswire_identity', {}, threadB))
   await new Promise(resolve => setTimeout(resolve, 80))
   assert.equal(next().state, 'pending')
