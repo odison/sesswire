@@ -20,12 +20,24 @@ test('standalone hooks stay local and Node products only share code through shar
     ['shared/address-line.js', 'claude-code/hooks/address-line.js'],
     ['shared/router-settings.js', 'claude-code/hooks/router-settings.js']
   ])
+  const extension = 'copilot/extensions/sesswire/extension.mjs'
+  const hostImports = new Map([
+    ['@github/copilot-sdk/extension', [extension, 'export function joinSession() {}']],
+    ['@opencode/plugin', ['opencode/server.ts', 'export const Plugin = { define: value => value }']],
+    ['@opencode/plugin/tui', ['opencode/tui.ts', 'export const Plugin = { define: value => value }']],
+    ['solid-js', ['opencode/tui.ts', 'export function createEffect() {}']]
+  ])
   // Inspect the actual load graph, including re-exports, before the modules are cached.
   const guard = registerHooks({ resolve(specifier, context, next) {
-    const resolved = next(specifier, context)
     const parent = context.parentURL
-    if (!parent?.startsWith(root.href)) return resolved
+    if (!parent?.startsWith(root.href)) return next(specifier, context)
     const from = parent.slice(root.href.length)
+    if (hostImports.has(specifier)) {
+      const [entry, source] = hostImports.get(specifier)
+      assert.equal(from, entry, from + ' imports ' + specifier)
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) }
+    }
+    const resolved = next(specifier, context)
     if (parent.startsWith(plugin.href)) {
       assert.ok(resolved.url.startsWith(plugin.href), from + ' imports ' + specifier)
     } else if (from.includes('/') && resolved.url.startsWith(root.href)) {
@@ -42,8 +54,24 @@ test('standalone hooks stay local and Node products only share code through shar
     assert.ok(entry.href.startsWith(plugin.href))
     assert.equal(typeof (await import(entry)).register, 'function')
   }
-  for (const path of ['codex-mcp.js', 'qoder-sdk.js', 'copilot/adapter.js', 'copilot/statusline.js', 'opencode/window.js']) {
+  for (const path of ['codex-mcp.js', 'qoder-sdk.js', 'copilot/statusline.js', 'opencode/desktop-plugin.js']) {
     await load(path)
+  }
+  for (const path of ['opencode/server.ts', 'opencode/tui.ts']) {
+    const { default: entry } = await load(path)
+    assert.equal(entry.id, 'sesswire')
+    assert.equal(typeof entry.setup, 'function')
+  }
+  // Link all static dependencies without starting either stdio process.
+  for (const path of [extension, 'opencode/desktop-helper.js']) {
+    const entry = new URL(path, root)
+    const stop = registerHooks({ load(url, context, next) {
+      const module = next(url, context)
+      if (url !== entry.href) return module
+      return { ...module, source: 'throw new Error("entry linked")\n' + Buffer.from(module.source) }
+    } })
+    try { await assert.rejects(import(entry), { message: 'entry linked' }) }
+    finally { stop.deregister() }
   }
 })
 
