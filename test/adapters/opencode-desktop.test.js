@@ -172,7 +172,9 @@ test('Desktop targets the original local tab and never retries a lost queue rece
   const submit = Server.RequestAsync
   Server.RequestAsync = async (...args) => { await submit(...args); throw new Error('private native error') }
   const lost = await call(b, 'send', { target, body: 'lost' })
-  await until(() => delivery(lost.messageId, a).state === 'unknown')
+  // The router also uses unknown while the handoff is still in flight.
+  await until(() => delivery(lost.messageId, a).detail === 'opencode-queue-result-unknown')
+  assert.equal(delivery(lost.messageId, a).state, 'unknown')
   assert.equal(delivery(lost.messageId, a).attemptCount, 1)
   assert.equal(prompts.length, 2)
 })
@@ -190,7 +192,7 @@ test('Desktop verifies the local service again if it changes between the helper 
     return false
   }
   const { messageId } = await call(b, 'send', { target, body: 'change-service' })
-  await until(() => delivery(messageId, a).state !== 'pending')
+  await until(() => delivery(messageId, a).detail === 'opencode-queue-not-started')
   assert.equal(prompts.length, 0)
   assert.equal(delivery(messageId, a).state, 'failed')
 })
@@ -244,7 +246,8 @@ test('Desktop distinguishes definite native rejections from ambiguous responses 
     [500, 'ConflictError', 'unknown'], [400, 'private-tag', 'unknown']]) {
     Server.RequestAsync = async () => ({ status, json: { _tag: tag, message: 'private-error' } })
     const { messageId } = await call(b, 'send', { target, body: 'case ' + status })
-    await until(() => delivery(messageId, a).state !== 'pending')
+    const evidence = state === 'failed' ? 'opencode-queue-rejected' : 'opencode-queue-result-unknown'
+    await until(() => delivery(messageId, a).detail === evidence)
     assert.equal(delivery(messageId, a).state, state)
     assert.equal(delivery(messageId, a).attemptCount, 1)
   }

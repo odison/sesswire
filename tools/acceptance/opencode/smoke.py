@@ -319,6 +319,8 @@ def exercise(work, env, url, api, view, model, desktop=False):
                 assert (record['body'], record['senderShortcode'], record['replyTo']) == (body, source, parent)
                 delivery, = record['deliveries']
                 assert delivery['recipientShortcode'] == target
+                if delivery['state'] == 'unknown' and delivery['detail'] in ('handoff-prepared', 'native-dispatch-started'):
+                    return False
                 assert delivery['state'] in ('pending', 'accepted'), delivery['state']
                 return delivery['state'] == 'accepted' and delivery['attemptCount'] == 1
             until('native queue acknowledgement', accepted)
