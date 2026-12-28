@@ -1,4 +1,4 @@
-"""Disposable Windows acceptance run for the native OpenCode CLI adapter."""
+"""Disposable Windows acceptance run for OpenCode CLI or Desktop."""
 
 import argparse
 import base64
@@ -17,8 +17,6 @@ import threading
 import time
 import uuid
 from pathlib import Path
-
-from winpty import PtyProcess
 
 sys.dont_write_bytecode = True
 from model import provider
@@ -56,10 +54,10 @@ def isolated(root):
     return work, env, paths['config']
 
 
-def checkout_plugins(config):
+def checkout_plugins(config, desktop=False):
     plugin = config / 'plugins' / 'sesswire'
     plugin.mkdir(parents=True)
-    for name in ('tui.ts', 'server.ts'):
+    for name in (('server.ts',) if desktop else ('tui.ts', 'server.ts')):
         # Keep virtual host imports in the plugin directory. Resolve the real
         # checkout modules directly, even with spaces in its path.
         source = (ADAPTER / name).read_text(encoding='utf8')
@@ -185,6 +183,8 @@ def process(command, work, env, ready):
 
 @contextlib.contextmanager
 def window(work, env, url, sid):
+    from winpty import PtyProcess
+
     terminal = PtyProcess.spawn([CLI, '--server', url, '--session', sid], cwd=str(work),
                                 env=env, dimensions=(42, 160))
 
@@ -210,7 +210,53 @@ def window(work, env, url, sid):
             terminal.close(force=True)
 
 
-def exercise(work, env, url, api, view, model):
+@contextlib.contextmanager
+def desktop_window(work, env, url, sid):
+    # Each headless Drive host owns its own plugin VMs, tabs and app database.
+    root = work.parent / uuid.uuid4().hex
+    plugins = root / 'plugins'
+    plugin = plugins / 'sesswire'
+    plugin.mkdir(parents=True)
+    generate = """
+        import { writeDesktopPlugin } from './src/adapters/opencode/desktop-plugin.js'
+        await writeDesktopPlugin(process.argv[1])
+    """
+    subprocess.run([NODE, '--input-type=module', '-e', generate, '--', plugin], check=True, cwd=REPO,
+                   env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    # The test driver can only operate tabs in the disposable workspace. It
+    # never performs an RPC, queues a prompt or calls the Sesswire adapter.
+    driver = plugins / 'driver'
+    driver.mkdir()
+    (driver / 'plugin.toml').write_text('id = "sw-tab-driver"\nname = "Test tabs"\nversion = "0.0.1"\n'
+                                        'contract = "1.22"\nentry = "init.js"\ncapabilities = ["workspace-write"]\n')
+    source = Path(__file__).with_name('tabs.js').read_text(encoding='utf8')
+    (driver / 'init.js').write_text(source.replace('DRIVER_ID', json.dumps(root.name)), encoding='utf8')
+    (root / 'sw.json').write_text(json.dumps({'endpoints': {'ui': f'ws://127.0.0.1:{ports()[0]}'},
+                                              'display': {'scale': 1}}))
+    options = dict(env, OPENCODE_DRIVE='sw', DRIVE_REGISTRY_DIR=str(root), RUNE_DIRS_ROOT=str(root / 'rune'))
+    exe = Path(os.environ['LOCALAPPDATA']) / 'Programs/@opencode-aidesktop/opencode-desktop.exe'
+    command = [exe, '--server', url, '--directory', work, '--plugin-dir', plugins, '--plugin-index']
+
+    def tabs(action, target=None):
+        key = uuid.uuid4().hex
+        path = work / (root.name + '.json')
+        temp = path.with_suffix('.tmp')
+        temp.write_text(json.dumps({'key': key, 'action': action, 'target': target}))
+        temp.replace(path)
+        result = work / (key + '.json')
+        wait(f'Desktop tab {action}', result.exists)
+        return json.loads(result.read_bytes())
+
+    ready = work / (root.name + '.ready')
+    with process(command, work, options, ready.exists):
+        print('OpenCode Desktop Drive', ready.read_text().strip(), flush=True)
+        assert tabs('open', sid)['active'] == sid
+        yield tabs
+
+
+def exercise(work, env, url, api, view, model, desktop=False):
+    open_window = desktop_window if desktop else window
+
     def until(label, check):
         def guarded():
             if model.failure:
@@ -232,13 +278,15 @@ def exercise(work, env, url, api, view, model):
     def observed(count):
         rows = view()['sessions']
         assert all(row['product'] == 'opencode' for row in rows) and len(rows) <= count
+        if desktop:
+            assert all(row['displayName'] == 'OpenCode Desktop' and Path(row['projectPath']) == work for row in rows)
         return len(rows) == count and all(row['online'] for row in rows)
 
     def session(code):
         return next(row for row in view()['sessions'] if row['shortcode'] == code)
 
     def join(sid, count):
-        until('new TUI did not attach', lambda: observed(count))
+        until('new window did not attach', lambda: observed(count))
         identity = call(sid, 'identity')
         assert identity['online'] and not identity['joined'], 'unexpected automatic join'
         joined = call(sid, 'join')
@@ -283,7 +331,7 @@ def exercise(work, env, url, api, view, model):
         print('PASS', sender, '->', receiver, 'PING', ping_id, 'linked PONG', pong_id, flush=True)
 
     assert not view()['sessions'], 'service alone attached a session'
-    # A one-shot run has a real native session ID and tools but no TUI binding.
+    # A one-shot run has a real native session ID and tools but no window binding.
     command = [CLI, 'run', '--server', url, '--model', 'local/mock', '--title', 'Sesswire one-shot',
                '--format', 'json', 'SW-CALL oneshot sesswire_join {}']
     output = subprocess.check_output(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
@@ -297,9 +345,9 @@ def exercise(work, env, url, api, view, model):
     print('PASS one-shot join refused without creating a router identity', flush=True)
 
     a, b = create('A'), create('B')
-    with window(work, env, url, a):
+    with open_window(work, env, url, a) as tabs:
         first = join(a, 1)
-        with window(work, env, url, b):
+        with open_window(work, env, url, b):
             second = join(b, 2)
             assert first != second
             original = session(second)['address']
@@ -345,24 +393,39 @@ def exercise(work, env, url, api, view, model):
         assert marker not in json.dumps(api(f'/api/session/{b}/message'))
         print('PASS receiver offline, service alive, zero attempts', mid, flush=True)
 
-        with window(work, env, url, b):
+        if desktop:
+            # Resume B as the focused tab of A's still-running Desktop host.
+            assert tabs('open', b)['active'] == b
+        with contextlib.nullcontext() if desktop else window(work, env, url, b):
             until('reopened window did not resume', lambda: observed(2))
             assert session(second)['address'] == original and session(second)['joined']
             exchange(marker, mid, first, second)
             identity = call(b, 'identity')
             assert identity['shortcode'] == second and identity['joined']
+            if desktop:
+                exchange(*send(b, first), second, first)
+                state = tabs('check')
+                assert state['active'] == b and set(state['sessions']) == {a, b}
+                assert tabs('close', a)['sessions'] == [b]
+                until('closed background tab stayed online', lambda: not session(first)['online'])
+                assert session(second)['online'] and session(first)['joined']
+                assert call(a, 'identity')['error']['message'] == 'opencode-no-open-window'
+                assert tabs('open', a)['active'] == a
+                until('reopened tab did not resume', lambda: observed(2))
+                assert call(a, 'identity')['shortcode'] == first
+                print('PASS Desktop background delivery, tab close and reopen', flush=True)
             assert not call(b, 'leave')['joined'] and not session(second)['joined']
             assert not call(a, 'leave')['joined'] and not session(first)['joined']
             print('PASS resumed original shortcode and explicit leave', second, flush=True)
-    until('remaining TUI stayed online', lambda: not any(s['online'] for s in view()['sessions']))
-    assert len(view()['messages']) == 6 and len(model.received) == 6
+    until('remaining window stayed online', lambda: not any(s['online'] for s in view()['sessions']))
+    assert len(view()['messages']) == len(model.received) == (8 if desktop else 6)
 
 
-def run(root, installer):
+def run(root, installer, desktop=False):
     work, env, config = isolated(root)
     config.mkdir(parents=True, exist_ok=True)
     if not installer:
-        checkout_plugins(config)
+        checkout_plugins(config, desktop)
     router, service, model_port = ports()
     env.update(SESSWIRE_URL=f'http://127.0.0.1:{router}', SESSWIRE_NAMESPACE='opencode-test',
                SESSWIRE_PORT=str(router))
@@ -382,16 +445,18 @@ def run(root, installer):
     with provider(model_port, config) as model, router_process, \
          process([CLI, 'serve', '--hostname', '127.0.0.1', '--port', str(service)], work, env,
                  lambda: request(service, '/openapi.json', auth)['paths']):
-        exercise(work, env, url, api, view, model)
+        exercise(work, env, url, api, view, model, desktop)
 
 
 if __name__ == '__main__':
     if not __debug__ or not CLI or not NODE or os.name != 'nt':
         raise SystemExit('Requires Windows, node.exe, opencode.exe and Python with assertions enabled')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--installer', action='store_true', help='Install and remove the plugin from a clean checkout')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--installer', action='store_true', help='Install and remove the CLI plugin from a clean checkout')
+    mode.add_argument('--desktop', action='store_true', help='Use the native Desktop runtime in headless Drive mode')
     args = parser.parse_args()
     if args.installer and not shutil.which('git.exe'):
         raise SystemExit('Installer acceptance requires Git on PATH')
     with tempfile.TemporaryDirectory(prefix='sesswire-opencode-') as directory:
-        run(Path(directory).resolve(), args.installer)
+        run(Path(directory).resolve(), args.installer, args.desktop)

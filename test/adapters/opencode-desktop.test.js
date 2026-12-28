@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { attachServer } from '../../src/adapters/opencode/service.js'
+import { Router } from '../../src/core/router.js'
+import { Store } from '../../src/core/store.js'
+import { createRouterServer } from '../../src/transport/server.js'
+
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { runInNewContext } from 'node:vm'
+import { writeDesktopPlugin } from '../../src/adapters/opencode/desktop-plugin.js'
+
+function signal() {
+  const listeners = []
+  return { Connect: fn => listeners.push(fn), fire(...args) { for (const fn of listeners) fn(...args) } }
+}
+async function until(check) {
+  const end = Date.now() + 7000
+  while (Date.now() < end) {
+    const value = await check()
+    if (value) return value
+    await delay(15)
+  }
+  assert.fail('timed out waiting for ' + check)
+}
+
+async function fixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'sw desktop '))
+  const store = new Store(':memory:')
+  const token = randomUUID()
+  const router = new Router(store)
+  const service = createRouterServer({ router, store, token })
+  const { port } = await service.listen(0)
+  const env = { LOCALAPPDATA: home, SESSWIRE_URL: 'http://127.0.0.1:' + port, SESSWIRE_NAMESPACE: 'test', SESSWIRE_TOKEN: token }
+  const servers = [], children = [], prompts = [], frames = []
+  const Disposing = signal()
+  t.after(async () => {
+    Disposing.fire('quit')
+    for (const child of children) {
+      if (child.exitCode === null && !child.signalCode) { child.kill(); await once(child, 'exit') }
+    }
+    for (const close of servers) await close()
+    await service.close()
+    store.close()
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const get = s => store.getSessionByNative('opencode', 'test', s.id)
+  async function plugin() {
+    const tools = new Map()
+    let rpc
+    const dispose = await attachServer({
+      rpc: { register(def, api) { rpc = api } },
+      tool: { transform(fn) { fn({ add: entry => tools.set(entry.name, entry) }) } }
+    }, env)
+    servers.push(dispose)
+    const call = async (id, name, args = {}) => JSON.parse((await tools.get('sesswire_' + name).execute(args, { sessionID: id })).content)
+    return { tools, rpc, call, dispose }
+  }
+  const backend = await plugin()
+  const session = (id, dir = 'one') => ({ id, serverId: 'local', directory: join(home, dir) })
+  const a = session('ses_A'), b = session('ses_B'), c = session('ses_C', 'two')
+  const sub = { ...session('ses_Sub'), parentId: a.id }
+  const remote = { ...a, serverId: 'ssh' }
+  const locals = [a, b, c, sub]
+  const services = new Map([[a.directory, backend], [c.directory, await plugin()]])
+  const call = (s, name, args) => services.get(s.directory).call(s.id, name, args)
+  const ready = s => until(() => call(s, 'identity').catch(() => null))
+  const delivery = (mid, s) => store.getDelivery(mid, get(s).address).delivery
+  let current, tabs = []
+  const Sessions = { Routed: () => current, Get: (id, server) => locals.find(s => s.id === id && s.serverId === server),
+    RoutedChanged: signal(), Changed: signal() }
+  const Tabs = { List: () => tabs, Changed: signal() }
+  function show(active, open = [active]) {
+    current = active
+    tabs = open.map(s => ({ kind: 'session', sessionId: s.id, server: s.serverId, directory: s.directory, active: s === active }))
+    Sessions.RoutedChanged.fire(active)
+    Tabs.Changed.fire()
+  }
+  const Servers = { Endpoint: () => ({ sameMachine: true }), Changed: signal() }
+  const Server = {
+    async RpcAsync(rpc, method, input, options) {
+      assert.deepEqual([rpc, method, options.server], ['sesswire', 'inspect', 'local'])
+      return { status: 200, json: { output: await services.get(options.directory).rpc.inspect(input) } }
+    },
+    async RequestAsync(method, path, request, options) {
+      prompts.push({ method, path, request, options })
+      const sessionID = path.split('/')[3]
+      return { status: 200, json: { data: { ...request, type: 'user', sessionID, payload: { text: request.text } } } }
+    }
+  }
+  // Run the generated plugin against a real helper with fragmented stdout.
+  const host = { intercept: () => false }
+  const Process = { Spawn(spec) {
+    assert.equal(spec.program, process.execPath)
+    assert.ok(isAbsolute(spec.args[0]) && spec.args.length === 1 && spec.keepStdin && !spec.detached)
+    const child = spawn(spec.program, spec.args, { cwd: home, env: { ...process.env, ...env }, windowsHide: true })
+    children.push(child)
+    const Output = signal(), Exited = signal()
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      frames.push(chunk)
+      const send = () => { Output.fire('stdout', chunk.slice(0, 3)); Output.fire('stdout', chunk.slice(3)) }
+      if (!host.intercept(chunk, send)) send()
+    })
+    child.on('exit', () => Exited.fire())
+    child.stdin.on('error', () => {})
+    child.stderr.on('data', chunk => frames.push(String(chunk)))
+    return { Output, Exited, Kill: () => child.kill(), Write(data, close) {
+      frames.push(data)
+      if (close) child.stdin.end(data)
+      else child.stdin.write(data)
+      return true
+    } }
+  } }
+  const directory = join(home, 'plugin')
+  await writeDesktopPlugin(directory)
+  const code = await readFile(join(directory, 'init.js'), 'utf8')
+  const manifest = await readFile(join(directory, 'plugin.toml'), 'utf8')
+  assert.match(manifest, /"process"/)
+  assert.match(manifest, /"server-write"/)
+  const module = {}
+  runInNewContext(code, { module, require: () => ({ defineWindow: fn => fn }), task: { spawn: fn => fn() } })
+  module.exports({ services: { Process, Server, Servers, Sessions, Tabs }, Disposing })
+  return { a, b, c, sub, remote, show, ready, get, call, delivery, children, prompts, frames, token, host, Server, Servers, Disposing }
+}
+
+test('Desktop visits only local roots, scopes tools by workspace and keeps background tabs', async t => {
+  const { a, b, c, sub, remote, show, ready, get, call, children, frames, token, Disposing } = await fixture(t)
+  show(sub, [a, sub, b])
+  show(remote, [remote, b])
+  show(c, [c, b])
+  assert.equal((await ready(c)).joined, false)
+  assert.equal(children.length, 1)
+  assert.ok(!get(sub) && !get(a) && !get(b))
+  await assert.rejects(call(sub, 'join'), /no-open-window/)
+  show(a, [a, b, c])
+  const identity = await ready(a)
+  assert.equal(identity.joined, false)
+  assert.equal(get(a).displayName, 'OpenCode Desktop')
+  assert.equal(get(a).projectPath, a.directory)
+  assert.ok(!get(b))
+  await assert.rejects(call({ ...a, directory: c.directory }, 'identity'), /no-open-window/)
+  show(sub, [sub, c])
+  assert.equal((await call(a, 'join')).shortcode, identity.shortcode)
+  show(remote, [remote, c])
+  await until(() => !get(a).online)
+  assert.ok(get(c).online)
+  show(a, [a, c])
+  assert.equal((await ready(a)).shortcode, identity.shortcode)
+  assert.equal(get(a).joined, true)
+  assert.ok(!frames.join('').includes(token))
+  Disposing.fire('window-close')
+  await until(() => !get(a).online && !get(c).online)
+})
+
+test('Desktop targets the original local tab and never retries a lost queue receipt', async t => {
+  const { a, b, remote, show, ready, call, delivery, prompts, Server } = await fixture(t)
+  show(a); await ready(a)
+  const target = (await call(a, 'join')).shortcode
+  show(b, [a, b]); await ready(b); await call(b, 'join')
+  show(remote, [remote, a, b])
+  const { messageId } = await call(b, 'send', { target, body: 'hello 🌏\n中文' })
+  await until(() => delivery(messageId, a).state === 'accepted')
+  const [{ method, path, request, options }] = prompts
+  assert.deepEqual([method, path, request.delivery, options.server, options.directory],
+    ['POST', '/api/session/ses_A/prompt', 'queue', 'local', a.directory])
+  assert.ok(request.text.includes(messageId) && request.text.includes('hello 🌏\n中文'))
+  const submit = Server.RequestAsync
+  Server.RequestAsync = async (...args) => { await submit(...args); throw new Error('private native error') }
+  const lost = await call(b, 'send', { target, body: 'lost' })
+  await until(() => delivery(lost.messageId, a).state === 'unknown')
+  assert.equal(delivery(lost.messageId, a).attemptCount, 1)
+  assert.equal(prompts.length, 2)
+})
+
+test('Desktop rejects a delayed dispatch after closing and reopening the same tab', async t => {
+  const { a, b, show, ready, get, call, delivery, prompts, host } = await fixture(t)
+  show(a); await ready(a)
+  const target = (await call(a, 'join')).shortcode
+  show(b, [a, b]); await ready(b); await call(b, 'join')
+  let release
+  host.intercept = (chunk, send) => {
+    if (!chunk.includes('hold-dispatch')) return false
+    release = send
+    return true
+  }
+  const { messageId } = await call(b, 'send', { target, body: 'hold-dispatch' })
+  await until(() => release)
+  const generation = get(a).generation
+  show(b); show(a, [a, b]); release()
+  await until(() => delivery(messageId, a).state === 'failed')
+  await until(() => get(a).generation > generation && get(a).online)
+  assert.equal(prompts.length, 0)
+  assert.equal((await ready(a)).shortcode, target)
+})
