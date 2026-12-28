@@ -44,7 +44,9 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | Codex / ChatGPT app | Supported | MCP tool results; the optional Codex Desktop overview card is unverified | Manual | Call `sesswire_join` in each new app session. |
 | Claude Code | Supported | Native status line and MCP tool results | Automatic / manual | Interactive sessions auto-join when enabled in the installer. To join explicitly, call `mcp__sesswire__join`. |
 | Claude Desktop | Planned / in progress | Not available | Not available | Probe-only work has not established a supported session identity or delivery adapter. |
-| GitHub Copilot CLI | Experimental | Terminal status line when compatible; tool results in CLI sessions in the terminal and VS Code | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
+| GitHub Copilot CLI | Experimental | Terminal status line when compatible; tool results in terminal sessions | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
+| VS Code Copilot CLI session | Experimental | Sesswire tool results; no persistent status display verified | Automatic / manual | The CLI session entry is tested. Call `sesswire_identity` to check its state. |
+| VS Code Copilot harness | Planned / not verified | Not yet verified | Not yet verified | The built-in harness path has not been tested with Sesswire. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
 | OpenCode Desktop 2.5.1 | Planned / terminal required | CLI terminal only | Manual via CLI | Join in an interactive `opencode` terminal session. Desktop-only sessions cannot bind independently. |

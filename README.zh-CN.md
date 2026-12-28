@@ -43,7 +43,9 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | Codex / ChatGPT app | 正式支持 | MCP 工具结果；Codex 桌面版可选概览卡片尚待实测 | 手动 | 每个新的应用会话都要调用 `sesswire_join`。 |
 | Claude Code | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 安装时开启自动加入后，交互会话启动时加入；也可调用 `mcp__sesswire__join`。 |
 | Claude Desktop | 计划中 / 开发中 | 暂无 | 暂不可用 | 目前仍在探针阶段，尚未确认稳定的会话身份和收信适配方式。 |
-| GitHub Copilot CLI | 实验性 | 终端可用时追加状态栏行；终端和 VS Code 中的 Copilot CLI 会话可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
+| GitHub Copilot CLI | 实验性 | 终端可用时追加状态栏行；终端会话可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
+| VS Code Copilot CLI 会话 | 实验性 | 可查看 Sesswire 工具结果；尚未验证常驻状态展示 | 自动 / 手动 | 已验证 VS Code 中的 Copilot CLI 会话入口。调用 `sesswire_identity` 查看状态。 |
+| VS Code Copilot harness | 计划中 / 待验证 | 尚未验证 | 尚未验证 | 尚未用 Sesswire 验证内置 harness 会话路径。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
 | OpenCode Desktop 2.5.1 | 计划中 / 需终端协同 | 仅在 CLI 终端显示工具结果 | 手动（需 CLI） | 先在交互式 `opencode` 终端会话中加入；桌面会话不能单独建立绑定。 |
