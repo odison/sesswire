@@ -233,6 +233,19 @@ node .\tools\probes\native\copilot-idle.mjs
 
 运行 `opencode` 打开本机交互窗口。在新建的主会话中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”确认 `joined` 为 `true` 后保持窗口打开，继续第 4 步。子会话和一次性 `opencode run` 无法独立加入。关闭窗口会保留加入状态，主动退出请调用 `sesswire_leave`。
 
+#### OpenCode Desktop 2.5.1 的限制与接入步骤
+
+当前适配器只把 OpenCode 的交互式 CLI TUI 作为受支持的 Sesswire 会话入口。OpenCode Desktop 2.5.1 可以启动 OpenCode 服务和服务端插件，但 Sesswire 的会话绑定由 CLI 的 `tui.ts` 建立。仅打开桌面客户端时不能独立建立受支持的绑定，也不能作为可靠的收信窗口。单独运行 `opencode service start` 只会启动服务，不能替代下面的交互式 CLI 步骤。
+
+如果要在使用桌面客户端的同时接入 Sesswire，请按下面的顺序操作：
+
+1. 在项目目录打开 PowerShell 或 Terminal，运行 `opencode`。
+2. 在新建的主会话中让模型调用 `sesswire_identity`，仅当 `joined` 和 `left` 都为 `false` 时再调用 `sesswire_join`。
+3. 确认返回 `joined: true` 和短码后，保持这个终端里的 CLI 会话运行。
+4. 再打开 OpenCode Desktop 处理项目。Sesswire 的身份绑定和收信仍归终端里的 CLI 会话，桌面端新建的会话不要作为 Sesswire 接入端。
+
+关闭终端里的 CLI 会话后，该会话会离线，桌面客户端不会接替它继续收信。`opencode run`、子会话和只打开桌面客户端都不能单独完成受支持的 Sesswire 接入。桌面客户端独立建立 Sesswire 会话绑定仍未支持。
+
 使用时注意以下三点。
 
 - 同一目录的窗口共享标签列表。在另一个窗口关闭标签，可能让本窗口的后台会话离线。

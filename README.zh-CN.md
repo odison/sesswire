@@ -46,6 +46,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | GitHub Copilot CLI | 实验性 | 本地扩展和 MCP 工具，开启自动加入时可在启动时加入，否则让模型调用 `sesswire_join` |
 | Qoder CLI | 实验性 | 新建独立的 SDK 会话，不附着到已打开的桌面窗口 |
 | OpenCode CLI | 实验性 | 终端界面和服务端插件，新建交互会话需手动加入 |
+| OpenCode Desktop 2.5.1 | 计划中 / 需终端协同 | 桌面端可以启动 OpenCode 服务，但当前 Sesswire 会话绑定来自 CLI 终端界面。请先在终端启动交互式 `opencode` 并在其中加入；仅桌面会话目前不是受支持的 Sesswire 接入端 |
 | CodeBuddy | 探针阶段 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -126,7 +127,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot 属于实验性接入，需要接受实验功能。OpenCode 的每个新主会话都要显式加入。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
+Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每个新主会话都要显式加入。OpenCode Desktop 目前必须配合已加入的终端 CLI 会话，不能独立接入 Sesswire。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
 ### 2. 会话接入
 
@@ -143,6 +144,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的每个新
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
 - **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
 - **OpenCode CLI** 的每个新主交互会话都要显式加入。
+- **OpenCode Desktop 2.5.1** 不能独立建立受支持的 Sesswire 绑定。请先在项目目录打开终端，运行 `opencode`，再在这个主会话中使用下面的提示词。保持已加入的 CLI 会话运行。仅打开桌面客户端不能提供受支持的 Sesswire 收信窗口。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
