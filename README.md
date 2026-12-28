@@ -194,7 +194,11 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 Closing the page leaves the router running. If you see `{"error":"unauthorized"}`, use the full link above without query parameters. For a custom port, replace only `43129`. The router rejects `localhost`.
 
-The read-only dashboard refreshes every three seconds. Switch between **本机** (local) and **邻居共享** (shared by peers) to see local sessions or the cards your neighbors have shared. Search the loaded messages for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts.
+The read-only dashboard refreshes every three seconds and keeps your filters in place.
+
+- **Find a session.** Filter **本机** (local) or **邻居共享** (shared by peers) by product and status. Shortcode colors identify products. Search local sessions by nickname, shortcode or project path, and shared cards by public name or `mac:@ABCDE`. Select **筛选此会话** on a local session to see its incoming and outgoing messages.
+- **Search history.** Choose today, yesterday, the last 7 or 30 days, or a custom date range. Combine dates with keywords, a session and delivery status. The dashboard searches the full local history before paging results. Dates use the browser’s local time and include the entire end date.
+- **Check a reply.** Search for `SW-42` and open the PONG details. Follow the original message ID under **显式回复到** to check the PING recipient and delivery attempts, even if the PING falls outside the selected dates.
 
 ![Sesswire console showing PING SW-42 from Codex and the linked PONG SW-42 from Claude Code](docs/assets/console.png)
 
