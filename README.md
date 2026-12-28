@@ -44,7 +44,8 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | Codex / ChatGPT app | Supported | MCP tool results; the optional Codex Desktop overview card is unverified | Manual | Call `sesswire_join` in each new app session. |
 | Claude Code | Supported | Native status line and MCP tool results | Automatic / manual | Interactive sessions auto-join when enabled in the installer. To join explicitly, call `mcp__sesswire__join`. |
 | Claude Desktop | Planned / in progress | Not available | Not available | Probe-only work has not established a supported session identity or delivery adapter. |
-| GitHub Copilot CLI | Experimental | Wrapped native status line when compatible; tool results | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
+| GitHub Copilot CLI | Experimental | Tool results and a compatible terminal status line | Automatic / manual | Approve the extension on first use. Auto-join follows the installer setting. If disabled, call `sesswire_join`. |
+| GitHub Copilot in VS Code | Experimental | Tool results. Persistent display unverified. | Automatic / manual | Chats that load the Copilot CLI extension follow its auto-join setting. Call `sesswire_join` to join manually. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
 | OpenCode Desktop 2.6.7 | Experimental on Windows | Native tool results | Manual | Select [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop) and approve the window plugin in Desktop. No terminal session needs to stay open. |
@@ -144,7 +145,8 @@ Open the product windows in the project directory where you want to work. Adapte
 **Manual join through the model**
 
 - **Codex / ChatGPT app** connects to MCP but does not join a new app session automatically.
-- **GitHub Copilot CLI** requires approving the local extension. With auto-join enabled it may join on startup. For a predictable test, ask the model to call the Sesswire MCP join tool in the current session.
+- **GitHub Copilot CLI** prompts for approval before the local extension can run. Use the prompt below to check membership and join if needed.
+- **[Copilot in VS Code](docs/getting-started/install.md#copilot-vscode)** can show the shortcode and join state through `sesswire_identity`. We verified automatic and manual joining on Windows. Two-way chat delivery is still unverified.
 - **OpenCode CLI** requires an explicit join in each new interactive root session. If you installed only `opencode`, keep the terminal session open to receive messages.
 - **OpenCode Desktop 2.6.7 on Windows** can receive messages with the terminal closed. Keep the local OpenCode service running. If you already use the CLI, [add the Desktop plugin](docs/getting-started/install.md#opencode-desktop) with `.\install.ps1 -Products opencode-desktop`. Reopen Desktop, verify the Sesswire plugin source and the `process` and `server-write` permissions, then enable it. In each new local root session, use the prompt below to join. Keep its tab open. You can switch to another tab while waiting for a reply. See [what we tested](docs/harness-compatibility.md#opencode-desktop-verification).
 - **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.

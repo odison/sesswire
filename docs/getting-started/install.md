@@ -191,7 +191,7 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 copilot
 ```
 
-按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 已收下消息并返回消息 ID，模型是否处理需要另行核对。Copilot 正忙时，消息会在当前步骤结束后加入正在进行的任务，正在等待的命令可能转到后台继续运行。
+按提示确认工作区和扩展启动权限。先让模型调用 `sesswire_identity`，报告短码、`joined` 和 `left`。两项状态均为 `false` 时，可调用一次 `sesswire_join`。若 `left` 为 `true`，只有在你明确要求重新加入时才调用。保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 已收下消息并返回消息 ID，模型是否处理需要另行核对。Copilot 正忙时，消息会在当前步骤结束后加入正在进行的任务，正在等待的命令可能转到后台继续运行。
 
 安装器接入 Copilot 状态栏时，会把现有的 `statusLine.command` 保存在本机数据目录，并把它包装为 `app\current` 下的 Sesswire 状态栏命令。原命令仍会执行，输出会保留在 Sesswire 信息之前。若原配置没有 `refreshInterval`，安装器会写入 `1` 秒，因此原命令也会每秒执行一次。已有刷新周期会保持不变。
 
@@ -222,6 +222,19 @@ node .\tools\probes\native\copilot-idle.mjs
 ```
 
 两项测试都使用临时配置、独立路由器和本地模拟模型，已在 Copilot CLI 1.0.129 上通过。扩展通过本地长连接通知路由器释放绑定。若连接未能建立，异常退出后可能需要等待默认的 30 秒租约到期才能恢复。
+
+<a id="copilot-vscode"></a>
+
+#### 在 VS Code 中使用 Copilot
+
+以下步骤适用于加载了 Copilot CLI 本地扩展的聊天。我们在 Windows 的 VS Code 1.151.1 和 Copilot CLI 1.0.129 上验证了自动加入、手动加入和身份查询。聊天窗口双向收发和常驻状态展示仍待验证。
+
+1. 安装时选择 `copilot`，按提示批准本地扩展。打开新的聊天，让模型调用 `sesswire_identity` 查看短码、`joined`、`left` 和 `online`。即使 `/mcp` 列表中没有 Sesswire，也可以用这个工具检查扩展是否已加载。
+2. 开启自动加入后，扩展连接到会话时会尝试加入。关闭时，按上面的规则调用 `sesswire_join`。Copilot CLI 的 `statusLine.command` 用于终端，在 VS Code 聊天里请以工具返回的状态为准。
+
+**为什么出现没用过的离线短码？** VS Code 可能预先创建聊天再丢弃。开启自动加入时，这类聊天也可能留下已加入的离线身份。Sesswire 无法可靠区分预热会话和稍后会恢复的会话，因此保留原短码和离线消息。确认不再需要收信时，才在对应会话调用 `sesswire_leave`。退出会取消尚未开始交接的投递，已开始的交接仍按原结果记录。
+
+**重载后旧聊天打不开。** 上述版本中，首条消息发出后几秒内重载窗口，旧聊天曾显示 `Provider copilotcli is not ready` 或 `Conflicting chat storage identity`。所查日志指向 VS Code 的 `agentHostMain.js`，未发现 Sesswire 参与冲突的证据。实测新建聊天后可再次查询身份。
 
 <a id="opencode"></a>
 

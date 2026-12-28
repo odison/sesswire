@@ -18,14 +18,17 @@ Status in this document is current as of December 28, 2026.
 | Harness | Integration point | Level | Current boundary |
 | --- | --- | --- | --- |
 | Codex CLI | MCP adapter plus native queue handoff | Supported | `accepted` proves queue handoff, not model completion. |
+| Codex / ChatGPT app | Codex MCP tools | Supported | Call `sesswire_join` in each new session. The optional Desktop overview card still needs visual verification. |
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
+| Claude Desktop | Local chat plugin under investigation | Planned | The Windows identity probe distinguished two chats in one app run. End-to-end delivery and automatic wake-up remain unverified. |
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
+| GitHub Copilot in VS Code | [Chats that load the Copilot CLI extension](getting-started/install.md#copilot-vscode) | Experimental | Verified automatic and manual join and identity lookup on Windows. Two-way chat delivery and a persistent status display remain unverified. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | OpenCode CLI | [TUI and server plugins](getting-started/install.md#opencode) | Experimental | Explicit join. Shared tabs affect background availability. |
 | OpenCode Desktop 2.6.7 | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows `-Products opencode-desktop` includes CLI and server plugins. After first-run approval in a visible window, two tabs exchanged messages with the local service running and no interactive CLI. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
-| Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
+| Other desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
 | Sesswire across machines | [Direct LAN messaging](operations/network.md) | Experimental | Paired Windows and Mac routers exchanged messages and linked replies. Multi-hop relay is planned. |
 
 The matrix intentionally does not treat a product provider, model, account, or relay as a harness. Sesswire routes sessions; it does not provide provider authentication.

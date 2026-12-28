@@ -43,7 +43,8 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | Codex / ChatGPT app | 正式支持 | MCP 工具结果；Codex 桌面版可选概览卡片尚待实测 | 手动 | 每个新的应用会话都要调用 `sesswire_join`。 |
 | Claude Code | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 安装时开启自动加入后，交互会话启动时加入；也可调用 `mcp__sesswire__join`。 |
 | Claude Desktop | 计划中 / 开发中 | 暂无 | 暂不可用 | 目前仍在探针阶段，尚未确认稳定的会话身份和收信适配方式。 |
-| GitHub Copilot CLI | 实验性 | 状态栏兼容时追加 Sesswire 行；另可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
+| GitHub Copilot CLI | 实验性 | 工具结果，兼容时还会在终端状态栏追加 Sesswire 行 | 自动 / 手动 | 首次使用需批准本地扩展。自动加入按安装设置执行，关闭时调用 `sesswire_join`。 |
+| VS Code 中的 GitHub Copilot | 实验性 | 工具结果，常驻状态展示待验证 | 自动 / 手动 | 加载 Copilot CLI 扩展的聊天沿用其自动加入设置。手动加入时调用 `sesswire_join`。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
 | OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 选择 [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop)，在桌面端批准窗口插件。无需保持终端会话。 |
@@ -143,7 +144,8 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 **让模型手动加入**
 
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
-- **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
+- **GitHub Copilot CLI** 需要先批准本地扩展。用下方提示词检查加入状态，按需加入。
+- **[VS Code 中的 Copilot](docs/getting-started/install.md#copilot-vscode)** 可调用 `sesswire_identity` 查看短码和加入状态。Windows 上已验证自动和手动加入，聊天窗口双向收发仍待验证。
 - **OpenCode CLI** 的每个新交互式主会话都要手动加入。如果只安装了 `opencode`，收信时需要保持终端会话打开。
 - **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
