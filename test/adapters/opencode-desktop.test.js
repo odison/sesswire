@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runInNewContext } from 'node:vm'
+import { writeDesktopPlugin } from '../../src/adapters/opencode/desktop-plugin.js'
 import { attachServer } from '../../src/adapters/opencode/service.js'
 import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
 import { createRouterServer } from '../../src/transport/server.js'
-
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { runInNewContext } from 'node:vm'
-import { writeDesktopPlugin } from '../../src/adapters/opencode/desktop-plugin.js'
 
 function signal() {
   const listeners = []
@@ -175,6 +174,24 @@ test('Desktop targets the original local tab and never retries a lost queue rece
   await until(() => delivery(lost.messageId, a).state === 'unknown')
   assert.equal(delivery(lost.messageId, a).attemptCount, 1)
   assert.equal(prompts.length, 2)
+})
+
+test('Desktop verifies the local service again if it changes between the helper and the final dispatch', async t => {
+  const { a, b, show, ready, call, delivery, prompts, host, Server } = await fixture(t)
+  show(a); await ready(a)
+  const target = (await call(a, 'join')).shortcode
+  show(b, [a, b]); await ready(b); await call(b, 'join')
+  const replacement = randomUUID()
+  host.intercept = chunk => {
+    if (chunk.includes('change-service')) {
+      Server.RpcAsync = async (_, method, { probe }) => ({ status: 200, json: { output: { probe, instance: replacement } } })
+    }
+    return false
+  }
+  const { messageId } = await call(b, 'send', { target, body: 'change-service' })
+  await until(() => delivery(messageId, a).state !== 'pending')
+  assert.equal(prompts.length, 0)
+  assert.equal(delivery(messageId, a).state, 'failed')
 })
 
 test('Desktop rejects a delayed dispatch after closing and reopening the same tab', async t => {

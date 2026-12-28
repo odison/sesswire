@@ -38,23 +38,38 @@ module.exports = defineWindow(ctx => {
     roots.set(root.id, root)
     send({ type: 'open', ...root })
   }
+  async function inspect(directory, probe) {
+    const response = await Server.RpcAsync('sesswire', 'inspect', { probe },
+      { server: 'local', directory, timeout: 2 })
+    const output = response.status === 200 && response.json?.output
+    if (output && output.probe === probe && typeof output.instance === 'string') return output
+  }
+  function current(frame) {
+    sync()
+    const root = roots.get(frame.sessionID)
+    return !disposed && root && root.directory === frame.directory && root.epoch === frame.epoch && Date.now() < frame.expires
+  }
   async function handle(frame) {
     const { key, directory, type } = frame
     const reply = { type: 'result', key }
     try {
-      sync()
       if (type === 'inspect') {
+        sync()
         if (![...roots.values()].some(root => root.directory === directory)) return send(reply)
-        const response = await Server.RpcAsync('sesswire', 'inspect', { probe: frame.probe },
-          { server: 'local', directory, timeout: 2 })
-        if (response.status === 200) reply.result = response.json?.output
+        reply.result = await inspect(directory, frame.probe)
       } else if (type === 'prompt') {
         const { sessionID, id, text } = frame
-        const root = roots.get(sessionID)
-        if (disposed || !root || root.directory !== directory || root.epoch !== frame.epoch ||
-            !(Date.now() < frame.expires) || !/^msg_[a-f0-9]{26}$/.test(id) || typeof text !== 'string') {
-          return send({ ...reply, skipped: true })
+        // A service can be replaced while the pipe is in flight. Retry only
+        // the read, never the POST. Recheck the tab after every await.
+        reply.skipped = true
+        if (!/^msg_[a-f0-9]{26}$/.test(id) || typeof text !== 'string') return send(reply)
+        let proof
+        while (current(frame) && !proof) {
+          try { proof = await inspect(directory, key) } catch {}
+          if (!proof) await task.wait(0.1)
         }
+        if (!proof || proof.instance !== frame.instance || !current(frame)) return send(reply)
+        delete reply.skipped
         const response = await Server.RequestAsync('POST', '/api/session/' + sessionID + '/prompt',
           { id, text, delivery: 'queue' }, { server: 'local', directory, timeout: 8 })
         if (response.status === 200) reply.result = response.json?.data

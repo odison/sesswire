@@ -36,15 +36,14 @@ function workspace(directory) {
   const client = {
     rpc: () => ({ inspect({ probe }, { signal }) {
       return request({ type: 'inspect', directory, probe }, signal)
-    } }),
-    session: { prompt({ sessionID, id, text }, { signal }) {
-      // Preflight uses at most 90% of the shared ten-second observation window.
-      // A suspended GUI must never dispatch this work after that window expires.
-      return request({ type: 'prompt', directory, epoch: roots.get(sessionID), sessionID, id, text,
-        expires: Date.now() + 900 }, signal)
-    } }
+    } })
   }
-  const bindings = createBindings({ client, root: visible, visible, showing: visible,
+  function queueClient(instance, expires) {
+    return { session: { prompt({ sessionID, id, text }, { signal }) {
+      return request({ type: 'prompt', directory, epoch: roots.get(sessionID), sessionID, id, text, instance, expires }, signal)
+    } } }
+  }
+  const bindings = createBindings({ client, queueClient, root: visible, visible, showing: visible,
     visit(opened) { for (const id of roots.keys()) opened.add(id) }
   }, { displayName: 'OpenCode Desktop', projectPath: directory })
   return { roots, bindings }

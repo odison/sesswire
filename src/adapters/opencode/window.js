@@ -24,7 +24,7 @@ export function createWindow({ ui, data, client }, options) {
 }
 
 // A Desktop window can have several workspaces, each with its own service plugin.
-export function createBindings({ client, root, showing, visible, visit }, {
+export function createBindings({ client, root, showing, visible, visit, queueClient = () => client }, {
   env = process.env, queueTimeoutMs = 10000, displayName = 'OpenCode CLI', projectPath = process.cwd(), ...options
 } = {}) {
   const opened = new Set()
@@ -134,13 +134,16 @@ export function createBindings({ client, root, showing, visible, visit }, {
       if (nativeId !== id || !binding || !current(entry, binding)) return stale
       // Finish preflight before the shared client's queue-observation timeout.
       // Only a prompt that has actually started can have an unknown outcome.
-      const deadline = AbortSignal.any([signal, entry.stop.signal, AbortSignal.timeout(Math.floor(queueTimeoutMs * 0.9))])
+      const budget = Math.floor(queueTimeoutMs * 0.9)
+      const expires = Date.now() + budget
+      const deadline = AbortSignal.any([signal, entry.stop.signal, AbortSignal.timeout(budget)])
       register(entry)
       const ready = await within(deadline, () => entry.ready).catch(() => false)
       const verified = ready && await verify(entry.link, deadline)
       if (!current(entry, binding)) return stale
       if (!verified || deadline.aborted) return { outcome: 'failed', evidence: 'opencode-instance-unavailable' }
-      return deliver({ client, nativeId, text, signal, messageId, current: () => current(entry, binding) })
+      return deliver({ client: queueClient(entry.link.instance, expires), nativeId, text, signal, messageId,
+        current: () => current(entry, binding) })
     }
     try {
       entry.client = createSessionClient({ ...options, env, queueTimeoutMs, product: 'opencode', displayName,
