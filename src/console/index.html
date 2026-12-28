@@ -7,7 +7,7 @@
     <meta name="referrer" content="no-referrer">
     <title>Sesswire · 本机观测</title>
     <link rel="stylesheet" href="/console/style.css">
-    <script src="/console/app.js" defer></script>
+    <script type="module" src="/console/app.js"></script>
   </head>
   <body>
     <div class="shell">
@@ -56,10 +56,23 @@
           <div class="message-workspace">
             <section class="panel message-panel" aria-labelledby="messages-heading">
               <div class="section-header"><h2 id="messages-heading">消息日志</h2><span id="message-window" class="muted"></span></div>
-              <p id="messages-truncated" class="notice" hidden></p>
+              <div id="message-dates" class="date-shortcuts" role="group" aria-label="消息日期，按本地时间">
+                <button type="button" data-range="all" aria-pressed="true">全部日期</button>
+                <button type="button" data-range="today" aria-pressed="false">今天</button>
+                <button type="button" data-range="yesterday" aria-pressed="false">昨天</button>
+                <button type="button" data-range="week" aria-pressed="false">近 7 天</button>
+                <button type="button" data-range="month" aria-pressed="false">近 30 天</button>
+                <button type="button" data-range="custom" aria-pressed="false" aria-controls="custom-dates">自定义</button>
+              </div>
+              <div id="custom-dates" class="custom-dates" hidden>
+                <label class="filter-field" for="message-from">开始日期<input type="date" id="message-from" min="0001-01-01" max="9999-12-30"></label>
+                <label class="filter-field" for="message-to">结束日期<input type="date" id="message-to" min="0001-01-01" max="9999-12-30"></label>
+                <span class="muted">按本地时间，包含结束日全天。可以只填一项。</span>
+              </div>
+              <p id="date-error" class="notice" role="alert" hidden></p>
               <div class="message-filters">
-                <label class="filter-field" for="message-search"><span>搜索已载入消息</span><input id="message-search" type="search" placeholder="内容、短码、昵称或消息 ID" autocomplete="off"></label>
-                <label class="filter-field" for="message-session-filter"><span>会话</span><select id="message-session-filter"><option value="">全部会话</option></select></label>
+                <label class="filter-field" for="message-search"><span>搜索消息</span><input id="message-search" type="search" maxlength="200" placeholder="内容、短码、昵称或消息 ID" autocomplete="off"></label>
+                <label class="filter-field" for="message-session-filter"><span>会话</span><select id="message-session-filter" title="这里列出当前页的会话和消息参与者。其他会话可在会话列表中搜索，再点击“筛选此会话”。"><option value="">全部会话</option></select></label>
                 <label class="filter-field" for="message-state-filter"><span>投递状态</span><select id="message-state-filter">
                   <option value="">全部状态</option>
                   <option value="pending">等待投递</option>
@@ -67,10 +80,17 @@
                   <option value="failed">投递失败</option>
                   <option value="unknown">结果未知</option>
                 </select></label>
+              </div>
+              <div class="filter-summary">
                 <span id="message-filter-count" class="muted" aria-live="polite"></span>
+                <button id="reset-messages" type="button" class="link-button">清除筛选</button>
               </div>
               <div id="message-list" class="message-list"></div>
-              <div class="history-actions"><button id="load-older-messages" class="secondary" type="button" hidden>加载更早消息</button></div>
+              <nav class="history-actions" aria-label="消息翻页">
+                <button id="latest-messages" type="button" class="link-button" hidden>返回最新</button>
+                <button id="newer-messages" type="button" class="secondary" hidden>较新一页</button>
+                <button id="load-older-messages" class="secondary" type="button" hidden>更早一页</button>
+              </nav>
             </section>
             <section id="message-detail" class="panel detail-panel" aria-labelledby="detail-heading" tabindex="-1" hidden>
               <div class="section-header"><div><p class="eyebrow">MESSAGE DETAIL</p><h2 id="detail-heading">消息详情</h2></div><button id="close-detail" class="secondary" type="button">收起详情</button></div>
@@ -84,14 +104,37 @@
               <button id="local-sessions-tab" type="button" role="tab" aria-selected="true" aria-controls="local-sessions-panel" tabindex="0">本机</button>
               <button id="remote-sessions-tab" type="button" role="tab" aria-selected="false" aria-controls="remote-sessions-panel" tabindex="-1">邻居共享 <span id="remote-session-count">0</span></button>
             </div>
+            <div class="session-filters">
+              <label class="filter-field" for="session-search">搜索会话<input id="session-search" type="search" maxlength="200" placeholder="昵称、短码或项目路径" autocomplete="off"></label>
+              <label class="filter-field" for="session-product-filter">产品<select id="session-product-filter">
+                <option value="">全部产品</option>
+                <option value="codex">Codex</option>
+                <option value="claude">Claude</option>
+                <option value="copilot">Copilot</option>
+                <option value="qoder">Qoder</option>
+                <option value="opencode">OpenCode</option>
+              </select></label>
+              <label class="filter-field" for="session-state-filter">状态<select id="session-state-filter">
+                <option value="">全部状态</option><option value="online">在线</option><option value="offline">离线</option>
+                <option value="joined">已加入</option><option value="unjoined">未加入</option>
+                <option value="unreachable" hidden>暂不可达</option>
+              </select></label>
+            </div>
+            <div class="filter-summary">
+              <span id="session-filter-count" class="muted" aria-live="polite"></span>
+              <button id="reset-sessions" type="button" class="link-button">清除筛选</button>
+            </div>
             <section id="local-sessions-panel" role="tabpanel" aria-labelledby="local-sessions-tab" tabindex="0">
-              <p id="sessions-truncated" class="notice" hidden></p>
               <div id="session-list" class="session-list"></div>
             </section>
             <section id="remote-sessions-panel" role="tabpanel" aria-labelledby="remote-sessions-tab" tabindex="0" hidden>
               <p class="muted">仅显示邻居已共享的会话。发送时请使用完整地址 <code>别名:@短码</code>。</p>
               <div id="remote-session-list" class="session-list"></div>
             </section>
+            <nav class="history-actions" aria-label="会话翻页">
+              <button id="sessions-prev" type="button" class="secondary" hidden>上一页</button>
+              <button id="sessions-next" type="button" class="secondary" hidden>下一页</button>
+            </nav>
           </aside>
         </div>
       </main>

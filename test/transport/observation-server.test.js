@@ -97,6 +97,27 @@ test('observation API accepts a stable message history cursor', async t => {
   assert.equal((await observe({ sessionLimit: 10, messageLimit: 2, messageId: null, beforeMessageId: 'bad' })).status, 400)
 })
 
+test('observation filters are opt-in and strictly validated', async t => {
+  const { observe } = await fixture(t)
+  const options = { sessionLimit: 10, messageLimit: 2, messageId: null, beforeMessageId: null }
+  const legacy = await (await observe(options)).json()
+  assert.ok(!('participants' in legacy) && !('matched' in legacy))
+  const filtered = filters => observe({ ...options, filters })
+  const empty = await filtered({ from: null, until: '', participant: '', product: '', sessionOffset: 0, state: '', query: '校'.repeat(200) })
+  assert.equal(empty.status, 200)
+  const result = await empty.json()
+  assert.deepEqual(result.matched, { sessions: 0, messages: 0 })
+  assert.deepEqual(result.participants, [])
+  const from = '2026-12-28T16:00:00.000Z'
+  for (const filters of [null, [], false, { extra: true }, { query: 0 }, { query: 'x'.repeat(201) }, { sessionQuery: '测'.repeat(201) },
+    { from: '2026-02-30T00:00:00.000Z' }, { until: '2026-12-12' }, { from: 0 }, { from, until: from }, { from, until: '2026-12-27T16:00:00.000Z' },
+    { participant: 'bad' }, { product: [] }, { state: 'online' }, { sessionState: 'pending' }, { sessionOffset: -1 }, { sessionOffset: 1.5 }]) {
+    const bad = await filtered(filters)
+    assert.equal(bad.status, 400, JSON.stringify(filters))
+    assert.equal((await bad.json()).error, 'invalid-observation-options')
+  }
+})
+
 test('opening the local router root redirects to the console without issuing credentials', async t => {
   const { endpoint } = await fixture(t)
   for (const headers of [{}, { origin: endpoint }]) {
@@ -158,7 +179,7 @@ test('console serves only fixed assets with no credentials and restrictive brows
     body: JSON.stringify({})
   })
   assert.equal(notAdapterAuth.status, 401)
-  for (const path of ['/console/app.js', '/console/style.css']) assert.equal((await fetch(endpoint + path)).status, 200)
+  for (const path of ['/console/app.js', '/console/filters.js', '/console/style.css']) assert.equal((await fetch(endpoint + path)).status, 200)
   assert.notEqual((await fetch(endpoint + '/console/router.token')).status, 200)
   assert.notEqual((await fetch(endpoint + '/console/?secret=x')).status, 200)
 })

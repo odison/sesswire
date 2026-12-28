@@ -33,7 +33,7 @@ node .\src\cli\index.js messages --limit 20
 
 让会话调用 `sesswire_rename`，传入 `{"nickname":"小舟"}`。Claude Code 使用 `mcp__sesswire__rename`。同一台机器上的各产品共用昵称，每个会话最多一个。重名时会追加四位数字，请把返回的实际 `nickname` 作为 `target`。传入 `{"nickname":null}` 可清除昵称。改名或清除后，原昵称立即释放。
 
-用 `node .\src\cli\index.js sessions` 核对昵称与短码。控制台可按当前昵称搜索已载入的消息。离线时消息继续排队，主动 `leave` 后昵称仍保留，发给该昵称会返回 `recipient-left`。若遇到 `ambiguous-target`，请改用短码。共享名片的公开名称需要另行设置。
+用 `node .\src\cli\index.js sessions` 核对昵称与短码。控制台可按当前昵称和日期搜索本机保存的历史消息。离线时消息继续排队，主动 `leave` 后昵称仍保留，发给该昵称会返回 `recipient-left`。若遇到 `ambiguous-target`，请改用短码。共享名片的公开名称需要另行设置。
 
 只有用户明确要求时，持有者才调用 `sesswire_transfer_nickname`（Claude Code 用 `mcp__sesswire__transfer_nickname`），传入 `{"recipient":"@VX7C4"}`。接收方已有昵称时会返回 `recipient-has-nickname`。改名和转让需要有效的会话绑定，可以在加入前操作。
 

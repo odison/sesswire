@@ -5,6 +5,7 @@ import { networkAccess } from './network-access.js'
 import { Dispatcher } from './dispatcher.js'
 import { isRouterPort } from '../runtime/port.js'
 import { isKnownProduct } from '../core/products.js'
+import { validObservationFilters } from '../core/observation.js'
 import { normalizeNodeId, UUID } from '../core/identity.js'
 import { messageBodyError, validText } from '../core/text.js'
 
@@ -66,6 +67,7 @@ const consoleAssets = new Map([
   ['/console/pairing-invite.js', ['pairing-invite.js', 'text/javascript; charset=utf-8']],
   ['/console/network.css', ['network.css', 'text/css; charset=utf-8']],
   ['/console/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/console/filters.js', ['filters.js', 'text/javascript; charset=utf-8']],
   ['/console/style.css', ['style.css', 'text/css; charset=utf-8']]
 ])
 const browserHeaders = {
@@ -197,7 +199,8 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         const legacyFields = ['sessionLimit', 'messageLimit', 'messageId']
         const cursorFields = [...legacyFields, 'beforeMessageId']
         const validMessageId = value => value === null || (typeof value === 'string' && UUID.test(value))
-        if ((!exactKeys(body, legacyFields) && !exactKeys(body, cursorFields)) ||
+        if ((!exactKeys(body, legacyFields) && !exactKeys(body, cursorFields) && !exactKeys(body, [...cursorFields, 'filters'])) ||
+            (body.filters !== undefined && !validObservationFilters(body.filters)) ||
             !Number.isInteger(body.sessionLimit) || body.sessionLimit < 1 || body.sessionLimit > 500 ||
             !Number.isInteger(body.messageLimit) || body.messageLimit < 1 || body.messageLimit > 100 ||
             !validMessageId(body.messageId) || !validMessageId(body.beforeMessageId ?? null)) throw new HttpError(400, 'invalid-observation-options')

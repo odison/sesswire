@@ -1,9 +1,9 @@
-(() => {
-  'use strict'
+import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedStatus, targetProduct } from './filters.js'
 
+(() => {
   const POLL_MS = 3000
   const REQUEST_TIMEOUT_MS = 8000
-  const limits = { sessionLimit: 100, messageLimit: 50 }
+  const limits = { sessionLimit: 20, messageLimit: 50 }
   const deliveryLabels = { pending: '等待投递', accepted: '原生入口已受理', failed: '投递失败', unknown: '结果未知' }
   const resolutionLabels = new Map([
     ['nickname', '本机昵称'], ['public-name', '名片公开名称'], ['name', '角色或组'], ['shortcode', '短码'], ['reply', '显式回复']
@@ -12,9 +12,11 @@
   const ui = Object.fromEntries([
     'auth-panel', 'auth-form', 'console-token', 'connection-indicator', 'connection-state', 'last-refresh', 'connection-controls',
     'connection-error', 'observation', 'node-id', 'session-count', 'joined-count', 'online-count', 'message-count', 'refresh-button', 'logout-button', 'delivery-counts',
-    'session-window', 'message-window', 'sessions-truncated', 'messages-truncated', 'session-list', 'remote-session-list', 'remote-session-count',
+    'session-window', 'message-window', 'session-filter-count', 'session-search', 'session-product-filter', 'session-state-filter',
+    'reset-sessions', 'sessions-prev', 'sessions-next', 'session-list', 'remote-session-list', 'remote-session-count',
     'local-sessions-tab', 'remote-sessions-tab', 'local-sessions-panel', 'remote-sessions-panel', 'message-list', 'message-search',
     'message-session-filter', 'message-state-filter', 'message-filter-count', 'load-older-messages',
+    'message-dates', 'custom-dates', 'message-from', 'message-to', 'date-error', 'reset-messages', 'latest-messages', 'newer-messages',
     'message-detail', 'close-detail', 'detail-status', 'detail-content',
   ].map(id => [id, byId(id)]))
 
@@ -25,16 +27,21 @@
   let messageRenderSignature = null
   let lastSuccessAt = null
   let snapshot = null
-  let messages = []
-  let loadedPageCount = 0
-  let hasMoreOlder = false
-  let timer = null
-  let inFlight = false
-  let refreshQueued = false
-  let olderQueued = false
-  let authEpoch = 0
   let activeRequest = null
-  let olderError = ''
+  let timer = null
+  let participants = new Map()
+  let preset = 'all'
+  let bounds = messageBounds({ preset })
+  let lastValidBounds = bounds
+  let cursors = [null]
+  let remoteTab = false
+  let localPending = false
+  let messagesPending = false
+  const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
+  const local = blankSessionFilter()
+  const remote = blankSessionFilter()
+  const products = new Map([...ui['session-product-filter'].options].map(option => [option.value, option.text]))
+  const productName = id => products.get(id) ?? id
 
   function element(tag, text, className) {
     const node = document.createElement(tag)
@@ -70,51 +77,75 @@
     return element('p', text, 'empty')
   }
 
-  function sessionLabel(session) {
-    return [session.shortcode, session.nickname, session.displayName || session.product].filter(Boolean).join(' · ')
+  const labelsFor = session => sessionLabels(session, productName(session.product))
+
+  function code(text, product) {
+    const label = element('code', text, 'shortcode')
+    label.dataset.product = product || 'other'
+    if (product) label.title = productName(product)
+    return label
   }
 
-  function sessionDescription(session, shortcode) {
-    const known = snapshot && snapshot.sessions.find(item => item.address === session)
-    return known ? sessionLabel(known) : (shortcode ? `${shortcode} · ${session}` : session || '—')
+  function person(address, shortcode) {
+    const session = participants.get(address)
+    const label = element('span', null, 'person')
+    const key = session ? participantCode(session) : shortcode
+    if (key) label.append(code(key, session?.product))
+    const name = session ? labelsFor(session).join(' · ') : address
+    if (name) label.append(key ? ' · ' + name : name)
+    return label
+  }
+
+  function originalTarget(message) {
+    const product = targetProduct(message.target, message.deliveries, participants)
+    return product ? code(message.target, product) : message.target || '—'
+  }
+
+  function updateParticipants(data) {
+    participants = new Map([...data.sessions, ...data.participants].map(session => [session.address, session]))
+    const select = ui['message-session-filter']
+    const selected = select.value
+    const options = new Map([['', '全部会话']])
+    for (const [address, session] of participants) options.set(address, [participantCode(session), ...labelsFor(session)].join(' · '))
+    if (!options.has(selected)) options.set(selected, selected)
+    if (options.size !== select.options.length || [...select.options].some(option => options.get(option.value) !== option.text)) {
+      select.replaceChildren(...[...options].map(([value, label]) => new Option(label, value)))
+      select.value = selected
+    }
+    for (const { product } of [...data.sessions, ...data.remoteSessions]) {
+      if (!product || products.has(product)) continue
+      products.set(product, product)
+      ui['session-product-filter'].add(new Option(product, product))
+    }
   }
 
   function renderSessions(sessions) {
     const fragment = document.createDocumentFragment()
-    const selected = ui['message-session-filter'].value
-    const options = [new Option('全部会话', '')]
     for (const session of sessions) {
-      options.push(new Option(sessionLabel(session), session.address))
       const card = element('article', null, 'session-card')
       const heading = element('div', null, 'session-heading')
       const title = element('h3', null, 'session-name')
-      title.append(element('code', session.shortcode, 'shortcode'), ' ', session.nickname || session.displayName || session.product || '未命名会话')
+      const [name, ...details] = labelsFor(session)
+      title.append(code(session.shortcode, session.product), ' ', name || '未命名会话')
       heading.append(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
       const meta = element('div', null, 'session-meta')
-      if (session.nickname && session.displayName && session.displayName !== session.nickname) {
-        meta.append(element('span', session.displayName))
-      }
-      meta.append(element('span', session.product), statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
+      for (const label of details) meta.append(element('span', label))
+      meta.append(statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
       const choose = element('button', '筛选此会话', 'link-button session-filter-link')
       choose.type = 'button'
+      choose.dataset.address = session.address
       choose.addEventListener('click', () => {
         ui['message-session-filter'].value = session.address
-        renderMessages(messages)
+        changeMessages()
+        document.querySelector('.message-panel').scrollIntoView({ block: 'start' })
       })
       card.append(heading, meta, element('p', session.projectPath || '未提供项目', 'session-project'), element('code', session.address, 'session-address'), choose,
         element('p', `最近心跳 ${formatTime(session.lastSeenAt)}`, 'muted'))
       fragment.append(card)
     }
-    ui['session-list'].replaceChildren(sessions.length ? fragment : emptyState('尚无会话'))
-    const currentOptions = [...ui['message-session-filter'].options].map(option => `${option.value}|${option.textContent}`)
-    const nextOptions = options.map(option => `${option.value}|${option.textContent}`)
-    if (JSON.stringify(currentOptions) !== JSON.stringify(nextOptions)) {
-      ui['message-session-filter'].replaceChildren(...options)
-      // Renaming a participant changes labels without changing the message itself.
-      messageRenderSignature = null
-      detailSignature = null
-    }
-    if (sessions.some(session => session.address === selected)) ui['message-session-filter'].value = selected
+    const focused = ui['session-list'].contains(document.activeElement) ? document.activeElement.dataset.address : null
+    ui['session-list'].replaceChildren(sessions.length ? fragment : emptyState(snapshot.counts.sessions ? '没有匹配的会话' : '尚无会话'))
+    if (focused) [...ui['session-list'].querySelectorAll('button')].find(button => button.dataset.address === focused)?.focus({ preventScroll: true })
   }
 
   function renderRemoteSessions(sessions) {
@@ -123,32 +154,71 @@
     for (const session of sessions) {
       const card = element('article', null, 'session-card remote-session-card')
       const heading = element('div', null, 'session-heading')
-      const title = element('h3', session.name || session.product, 'session-name')
-      const state = !session.reachable ? 'unreachable' : session.online ? 'online' : 'offline'
+      const [name, ...details] = labelsFor(session)
+      const title = element('h3', name, 'session-name')
+      const state = sharedStatus(session)
       heading.append(title, statusBadge(state, labels))
       const meta = element('div', null, 'session-meta')
       meta.append(element('span', `邻居 ${session.node}`))
-      if (session.name) meta.append(element('span', session.product))
-      card.append(heading, element('code', session.qualifiedTarget, 'remote-session-target'), meta)
+      for (const label of details) meta.append(element('span', label))
+      const target = code(session.qualifiedTarget, session.product)
+      target.classList.add('remote-session-target')
+      card.append(heading, target, meta)
       if (session.nameConflict || session.codeConflict) {
         card.append(element('p', `${session.nameConflict ? '公开名称' : '短码'}重复，请使用上方完整地址。`, 'notice'))
       }
       fragment.append(card)
     }
-    ui['remote-session-list'].replaceChildren(sessions.length ? fragment : emptyState('邻居尚未共享会话'))
-    ui['remote-session-count'].textContent = String(sessions.length)
+    ui['remote-session-list'].replaceChildren(sessions.length ? fragment : emptyState(snapshot.remoteSessions.length ? '没有匹配的会话' : '邻居尚未共享会话'))
   }
 
-  function selectSessionTab(remote) {
-    const selected = remote ? ui['remote-sessions-tab'] : ui['local-sessions-tab']
-    const other = remote ? ui['local-sessions-tab'] : ui['remote-sessions-tab']
+  function showSessions() {
+    if (!snapshot) return
+    if (!remoteTab && localPending) {
+      ui['session-list'].replaceChildren()
+      ui['session-window'].textContent = ''
+      ui['session-filter-count'].textContent = '正在查询…'
+      ui['sessions-prev'].hidden = true
+      ui['sessions-next'].hidden = true
+      return
+    }
+    const filters = remoteTab ? remote : local
+    const shared = snapshot.remoteSessions
+    ui['remote-session-count'].textContent = shared.length
+    const results = remoteTab ? shared.filter(item => sharedMatches(item, remote)) : snapshot.sessions
+    const count = remoteTab ? results.length : snapshot.matched.sessions
+    const total = remoteTab ? shared.length : snapshot.counts.sessions
+    if (remoteTab && filters.offset >= count) filters.offset = 0
+    const { offset } = filters
+    const end = Math.min(offset + limits.sessionLimit, count)
+    ui['session-window'].textContent = count ? (offset + 1) + '–' + end + ' / ' + count : '0 条'
+    ui['session-filter-count'].textContent = '匹配 ' + count + ' / 共 ' + total
+    ui['sessions-prev'].hidden = offset === 0
+    ui['sessions-next'].hidden = end >= count
+    if (remoteTab) renderRemoteSessions(results.slice(offset, end))
+    else renderSessions(results)
+  }
+
+  function selectSessionTab(isRemote) {
+    remoteTab = isRemote
+    const selected = isRemote ? ui['remote-sessions-tab'] : ui['local-sessions-tab']
+    const other = isRemote ? ui['local-sessions-tab'] : ui['remote-sessions-tab']
     selected.setAttribute('aria-selected', 'true')
     selected.tabIndex = 0
     other.setAttribute('aria-selected', 'false')
     other.tabIndex = -1
-    ui['remote-sessions-panel'].hidden = !remote
-    ui['local-sessions-panel'].hidden = remote
-    ui['session-window'].hidden = remote
+    ui['remote-sessions-panel'].hidden = !isRemote
+    ui['local-sessions-panel'].hidden = isRemote
+    const fields = isRemote ? remote : local
+    ui['session-search'].placeholder = isRemote ? '公开名称、短码或邻居别名' : '昵称、短码或项目路径'
+    ui['session-search'].value = fields.query
+    ui['session-product-filter'].value = fields.product
+    const states = ui['session-state-filter']
+    for (const option of states.options) {
+      option.hidden = isRemote ? ['joined', 'unjoined'].includes(option.value) : option.value === 'unreachable'
+    }
+    states.value = fields.state
+    showSessions()
     return selected
   }
 
@@ -158,7 +228,7 @@
     ui['message-detail'].hidden = false
     ui['detail-status'].textContent = '正在读取消息详情…'
     ui['detail-content'].replaceChildren()
-    renderMessages(messages)
+    renderMessages()
     if (moveFocus) {
       ui['message-detail'].focus({ preventScroll: true })
       ui['message-detail'].scrollIntoView({ block: 'nearest' })
@@ -174,41 +244,37 @@
     return button
   }
 
-  function renderMessages(values) {
+  function renderMessages() {
+    if (!snapshot || !bounds || messagesPending) return
+    const { messages, matched, counts } = snapshot
+    ui['message-window'].textContent = '第 ' + cursors.length + ' 页 · ' + messages.length + ' 条'
+    ui['message-filter-count'].textContent = '匹配 ' + matched.messages + ' / 共 ' + counts.messages
+    ui['latest-messages'].hidden = cursors.length <= 2
+    ui['newer-messages'].hidden = cursors.length <= 1
+    ui['load-older-messages'].hidden = !snapshot.hasMore.messages
+    const signature = JSON.stringify([selectedMessageId, messages, snapshot.participants, counts.messages])
+    if (signature === messageRenderSignature) return
+    messageRenderSignature = signature
     const activeElement = document.activeElement
     const focusKey = ui['message-list'].contains(activeElement) ? activeElement.dataset.focusKey : null
-    const query = ui['message-search'].value.normalize('NFKC').toLocaleLowerCase()
-    const state = ui['message-state-filter'].value
-    const participant = ui['message-session-filter'].value
-    const visible = values.filter(message => {
-      const deliveries = message.deliveries || []
-      if (participant && message.senderAddress !== participant && !deliveries.some(delivery => delivery.recipientAddress === participant)) return false
-      if (state && !deliveries.some(delivery => delivery.state === state)) return false
-      if (!query) return true
-      const recipients = deliveries.map(delivery => sessionDescription(delivery.recipientAddress, delivery.recipientShortcode))
-      const searchable = [message.id, message.senderAddress, sessionDescription(message.senderAddress, message.senderShortcode), message.target,
-        message.body, message.replyTo, ...recipients].filter(Boolean).join(' ').normalize('NFKC').toLocaleLowerCase()
-      return searchable.includes(query)
-    })
-    const signature = JSON.stringify([selectedMessageId, query, state, snapshot?.counts.messages, participant, visible])
-    if (signature === messageRenderSignature) {
-      ui['load-older-messages'].hidden = !hasMoreOlder
-      ui['load-older-messages'].disabled = inFlight
-      ui['load-older-messages'].textContent = inFlight && olderQueued ? '等待当前刷新…' : (olderError || '加载更早消息')
-      setNotice(ui['messages-truncated'], Boolean(olderError), olderError)
-      return
-    }
-    messageRenderSignature = signature
     const fragment = document.createDocumentFragment()
-    for (const message of visible) {
+    let previousDate = ''
+    for (const message of messages) {
+      const date = new Date(message.createdAt).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
+      if (previousDate !== date) {
+        fragment.append(element('h3', date, 'message-day'))
+        previousDate = date
+      }
       const card = element('article', null, 'message-card')
       card.dataset.selected = String(message.id === selectedMessageId)
       const heading = element('div', null, 'message-heading')
-      heading.append(element('p', `${sessionDescription(message.senderAddress, message.senderShortcode)} → ${message.target || '—'}`, 'message-route'))
+      const route = element('p', null, 'message-route')
+      route.append(person(message.senderAddress, message.senderShortcode), ' → ', originalTarget(message))
+      heading.append(route)
       const badges = element('div', null, 'message-badges')
       for (const delivery of message.deliveries || []) {
         const item = element('span', null, 'delivery-item')
-        item.append(element('span', sessionDescription(delivery.recipientAddress, delivery.recipientShortcode), 'delivery-recipient'), statusBadge(delivery.state))
+        item.append(person(delivery.recipientAddress, delivery.recipientShortcode), statusBadge(delivery.state))
         badges.append(item)
       }
       const footer = element('div', null, 'message-footer')
@@ -222,23 +288,19 @@
       card.append(footer)
       fragment.append(card)
     }
-    ui['message-filter-count'].textContent = `匹配 ${visible.length} / 已载入 ${values.length} / 总计 ${snapshot?.counts.messages ?? values.length}`
-    ui['message-list'].replaceChildren(visible.length ? fragment : emptyState(values.length ? '已载入消息中没有匹配项' : '尚无消息'))
+    const empty = counts.messages ? '没有匹配的消息，请更换日期或清除筛选。' : '尚无消息'
+    ui['message-list'].replaceChildren(messages.length ? fragment : emptyState(empty))
     if (focusKey) {
       const restored = [...ui['message-list'].querySelectorAll('[data-focus-key]')].find(button => button.dataset.focusKey === focusKey)
       restored?.focus({ preventScroll: true })
     }
-    ui['message-window'].textContent = `${values.length} 条已载入`
-    ui['load-older-messages'].hidden = !hasMoreOlder
-    ui['load-older-messages'].disabled = inFlight
-    ui['load-older-messages'].textContent = inFlight && olderQueued ? '等待当前刷新…' : (olderError || '加载更早消息')
-    let notice = ui['messages-truncated']
-    setNotice(notice, Boolean(olderError), olderError)
   }
 
   function metadataItem(list, name, value) {
     const wrapper = element('div')
-    wrapper.append(element('dt', name), element('dd', value || '—'))
+    const content = element('dd')
+    content.append(value || '—')
+    wrapper.append(element('dt', name), content)
     list.append(wrapper)
   }
 
@@ -270,7 +332,7 @@
 
   function renderDetail(message) {
     if (!selectedMessageId) return
-    const signature = JSON.stringify(message ?? null)
+    const signature = JSON.stringify([message, snapshot.participants])
     if (signature === detailSignature) return
     detailSignature = signature
     ui['message-detail'].hidden = false
@@ -280,9 +342,9 @@
     const metadata = element('dl', null, 'detail-metadata')
     metadataItem(metadata, '消息 ID', message.id)
     metadataItem(metadata, '创建时间', formatTime(message.createdAt))
-    metadataItem(metadata, '发送方', sessionDescription(message.senderAddress, message.senderShortcode))
+    metadataItem(metadata, '发送方', person(message.senderAddress, message.senderShortcode))
     metadataItem(metadata, '发送方地址', message.senderAddress)
-    metadataItem(metadata, '原始目标', message.target)
+    metadataItem(metadata, '原始目标', originalTarget(message))
     if (message.resolution) {
       const kind = message.resolution.kind
       const label = resolutionLabels.get(kind)
@@ -300,22 +362,27 @@
     ui['detail-content'].append(metadata, element('h3', '消息原文', 'detail-subheading'), body, element('h3', '固定接收方与投递状态', 'detail-subheading'))
     const deliveries = message.deliveries || []
     ui['detail-content'].append(deliveries.length ? makeTable(['接收方', '状态', '尝试次数', '详情'], deliveries.map(delivery => [
-      element('code', sessionDescription(delivery.recipientAddress, delivery.recipientShortcode)), statusBadge(delivery.state), delivery.attemptCount, element('span', delivery.detail || '—', 'evidence'),
+      person(delivery.recipientAddress, delivery.recipientShortcode), statusBadge(delivery.state), delivery.attemptCount, element('span', delivery.detail || '—', 'evidence'),
     ])) : emptyState('没有接收方记录'))
     ui['detail-content'].append(element('h3', '投递尝试', 'detail-subheading'))
     if (message.attemptsTruncated) ui['detail-content'].append(element('p', '投递尝试已截断，仅显示最近 100 次。', 'notice'))
     const attempts = message.attempts || []
     ui['detail-content'].append(attempts.length ? makeTable(['尝试 / 接收方', '状态', '开始 / 结束', 'Evidence'], attempts.map(attempt => {
       const identity = element('div')
-      identity.append(element('code', attempt.id), element('p', sessionDescription(attempt.recipientAddress), 'muted'))
+      const recipient = element('p', null, 'muted')
+      recipient.append(person(attempt.recipientAddress))
+      identity.append(element('code', attempt.id), recipient)
       const times = element('div')
       times.append(element('div', formatTime(attempt.startedAt)), element('div', formatTime(attempt.finishedAt), 'muted'))
       return [identity, statusBadge(attempt.state), times, element('span', attempt.evidence, 'evidence')]
     })) : emptyState('尚无投递尝试'))
   }
 
-  function renderSnapshot(data, requestedMessageId, pageHasMore) {
-    snapshot = { ...data, messages }
+  function renderSnapshot(data) {
+    snapshot = data
+    localPending = false
+    messagesPending = false
+    updateParticipants(data)
     ui.observation.hidden = false
     ui['node-id'].textContent = data.node.id
     ui['session-count'].textContent = data.counts.sessions
@@ -328,48 +395,30 @@
       item.title = `${label}的投递总数`
       return item
     }))
-    ui['session-window'].textContent = `显示 ${data.sessions.length} / ${data.counts.sessions} 条`
-    setNotice(ui['sessions-truncated'], data.hasMore.sessions, `会话列表已截断：显示 ${data.sessions.length} / ${data.counts.sessions} 个会话。`)
-    renderSessions(data.sessions)
-    renderRemoteSessions(Array.isArray(data.remoteSessions) ? data.remoteSessions : [])
-    renderMessages(messages)
-    if (requestedMessageId === selectedMessageId) renderDetail(data.selectedMessage)
-    hasMoreOlder = pageHasMore
-    olderError = ''
-    ui['load-older-messages'].hidden = !hasMoreOlder
+    showSessions()
+    renderMessages()
+    renderDetail(data.selectedMessage)
   }
 
   function validateSnapshot(data) {
     if (!data || typeof data.node?.id !== 'string' || !Array.isArray(data.sessions) || !Array.isArray(data.messages) ||
-        (data.remoteSessions !== undefined && !Array.isArray(data.remoteSessions)) || !data.counts?.deliveries || !data.hasMore) {
+        !Array.isArray(data.remoteSessions) || !Array.isArray(data.participants) || !data.matched || !data.counts?.deliveries || !data.hasMore) {
       throw new Error('INVALID_RESPONSE')
     }
     return data
   }
 
-  async function requestObserve(beforeMessageId, messageId, signal) {
+  async function requestObserve(filters, signal) {
     const headers = { 'Content-Type': 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
     const response = await fetch('/v1/observe', {
       method: 'POST', headers,
-      body: JSON.stringify({ ...limits, messageId, beforeMessageId }),
+      body: JSON.stringify({ ...limits, messageId: selectedMessageId, beforeMessageId: cursors.at(-1), filters }),
       cache: 'no-store', credentials: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer', signal,
     })
     if (response.status === 401 || response.status === 403) throw new Error('AUTH')
     if (!response.ok) throw new Error('HTTP')
     return validateSnapshot(await response.json())
-  }
-
-  function mergePages(pages) {
-    const seen = new Set()
-    const merged = []
-    for (const page of pages) for (const message of page.messages) {
-      if (seen.has(message.id)) continue
-      seen.add(message.id)
-      merged.push(message)
-    }
-    for (const existing of messages) if (!seen.has(existing.id)) merged.push(existing)
-    messages = merged
   }
 
   function errorMessage(error) {
@@ -379,119 +428,163 @@
     return '暂时无法连接本机路由器，将自动重试。'
   }
 
-  async function refresh() {
-    if (!token && !autoAuth) return
-    if (inFlight) { refreshQueued = true; return }
-    inFlight = true
-    refreshQueued = false
-    clearTimeout(timer)
-    ui['refresh-button'].disabled = true
-    if (!lastSuccessAt) setConnection('connecting', '正在连接')
-    const requestedMessageId = selectedMessageId
-    const requestEpoch = authEpoch
-    const controller = new AbortController()
-    activeRequest = controller
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS * Math.max(1, loadedPageCount))
-    try {
-      const pages = []
-      let beforeMessageId = null
-      let latest = null
-      for (let page = 0; page < Math.max(loadedPageCount, 1); page++) {
-        const data = await requestObserve(beforeMessageId, page === 0 ? requestedMessageId : null, controller.signal)
-        if (!latest) latest = data
-        pages.push(data)
-        const pageMessages = data.messages.slice(0, limits.messageLimit)
-        if (pageMessages.length === 0) break
-        beforeMessageId = pageMessages.at(-1).id
-      }
-      if (requestEpoch !== authEpoch) return
-      mergePages(pages)
-      loadedPageCount = Math.max(loadedPageCount, pages.length)
-      const lastPage = pages.at(-1)
-      hasMoreOlder = Boolean(lastPage?.hasMore.messages)
-      snapshot = { ...latest, messages }
-      renderSnapshot(latest, requestedMessageId, hasMoreOlder)
-      lastSuccessAt = latest.capturedAt || new Date().toISOString()
-      ui['connection-error'].hidden = true
-      ui['auth-panel'].hidden = true
-      setConnection('connected', '已连接 · 只读')
-    } catch (error) {
-      if (requestEpoch !== authEpoch) return
-      if (error.message === 'AUTH') {
-        token = ''
-        autoAuth = false
-        ui['auth-panel'].hidden = false
-        ui['connection-controls'].hidden = true
-      }
-      const retained = lastSuccessAt ? ' 页面保留上次成功刷新的内容。' : ''
-      ui['connection-error'].textContent = errorMessage(error) + retained
-      ui['connection-error'].hidden = false
-      setConnection('error', lastSuccessAt ? '连接中断 · 显示旧数据' : '未连接')
-    } finally {
-      clearTimeout(timeout)
-      activeRequest = null
-      inFlight = false
-      ui['refresh-button'].disabled = false
-      renderMessages(messages)
-      if (olderQueued && (token || autoAuth)) {
-        olderQueued = false
-        void loadOlderMessages()
-      } else if (token || autoAuth) {
-        const delay = refreshQueued ? 0 : POLL_MS
-        refreshQueued = false
-        timer = setTimeout(refresh, delay)
-      }
-    }
+  function currentBounds() {
+    const from = ui['message-from'], to = ui['message-to']
+    if (preset === 'custom' && (!from.validity.valid || !to.validity.valid)) return null
+    return messageBounds({ preset, start: from.value, end: to.value })
   }
 
-  async function loadOlderMessages() {
-    if (inFlight) { olderQueued = true; renderMessages(messages); return }
-    if (!hasMoreOlder || messages.length === 0) return
-    inFlight = true
-    clearTimeout(timer)
-    olderError = ''
-    renderMessages(messages)
-    const requestEpoch = authEpoch
+  function clearMessagePage() {
+    selectedMessageId = null
+    detailSignature = null
+    ui['message-detail'].hidden = true
+    ui['detail-content'].replaceChildren()
+    clearMessageList()
+  }
+
+  function clearMessageList() {
+    messagesPending = true
+    messageRenderSignature = null
+    ui['message-filter-count'].textContent = bounds ? '正在查询…' : ''
+    ui['message-window'].textContent = ''
+    ui['message-list'].replaceChildren()
+    for (const id of ['latest-messages', 'newer-messages', 'load-older-messages']) ui[id].hidden = true
+  }
+
+  function updateBounds() {
+    bounds = currentBounds()
+    if (bounds) lastValidBounds = bounds
+    setNotice(ui['date-error'], !bounds, '请填写有效日期，结束日期不能早于开始日期。')
+    for (const id of ['message-from', 'message-to']) ui[id].setAttribute('aria-invalid', String(!bounds))
+  }
+
+  async function refresh() {
+    if (!token && !autoAuth) return
+    // Relative dates roll over at local midnight, including while an older page is open.
+    const next = currentBounds()
+    if (next?.from !== bounds?.from || next?.until !== bounds?.until) {
+      updateBounds()
+      cursors = [null]
+      clearMessagePage()
+    }
+    const filters = {
+      // Keep session polling within the previous date range while a custom date is incomplete.
+      ...lastValidBounds, query: ui['message-search'].value.trim(), state: ui['message-state-filter'].value,
+      participant: ui['message-session-filter'].value, sessionQuery: local.query.trim(),
+      product: local.product, sessionState: local.state, sessionOffset: local.offset
+    }
+    ui['refresh-button'].disabled = true
+    if (!lastSuccessAt) setConnection('connecting', '正在连接')
     const controller = new AbortController()
     activeRequest = controller
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     try {
-      const cursor = messages.at(-1).id
-      const data = await requestObserve(cursor, null, controller.signal)
-      if (requestEpoch !== authEpoch) return
-      const seen = new Set(messages.map(message => message.id))
-      const older = data.messages.filter(message => !seen.has(message.id))
-      messages = [...messages, ...older]
-      loadedPageCount += 1
-      hasMoreOlder = data.hasMore.messages
-      snapshot = { ...snapshot, messages, counts: data.counts, sessions: data.sessions, remoteSessions: data.remoteSessions, node: data.node, capturedAt: data.capturedAt }
-      renderSnapshot(snapshot, null, hasMoreOlder)
+      const data = await requestObserve(filters, controller.signal)
+      if (controller !== activeRequest) return
+      // A poll can empty either last page. Retire its controls before fetching
+      // page one, even if that request is slow or has to be retried.
+      const resetMessages = cursors.length > 1 && !data.messages.length
+      const resetSessions = local.offset > 0 && local.offset >= data.matched.sessions
+      if (resetMessages) {
+        cursors = [null]
+        clearMessageList()
+      }
+      if (resetSessions) {
+        local.offset = 0
+        localPending = true
+        if (!remoteTab) showSessions()
+      }
+      if (resetMessages || resetSessions) {
+        requestRefresh()
+        return
+      }
+      renderSnapshot(data)
       lastSuccessAt = data.capturedAt || new Date().toISOString()
       ui['connection-error'].hidden = true
+      ui['auth-panel'].hidden = true
+      setConnection('connected', '已连接 · 只读')
     } catch (error) {
-      if (requestEpoch !== authEpoch) return
-      olderError = error.message === 'AUTH' ? '只读 token 无效，请重新连接。' : '加载更早消息失败，现有内容已保留；可再次尝试。'
+      if (controller !== activeRequest) return
       if (error.message === 'AUTH') {
         token = ''
         autoAuth = false
         ui['auth-panel'].hidden = false
         ui['connection-controls'].hidden = true
       }
+      if (localPending && !remoteTab) ui['session-filter-count'].textContent = '会话查询失败'
+      if (bounds && !ui['message-list'].childElementCount) ui['message-filter-count'].textContent = '消息查询失败'
+      ui['connection-error'].textContent = errorMessage(error)
+      ui['connection-error'].hidden = false
+      setConnection('error', lastSuccessAt ? '连接中断 · 数据未更新' : '未连接')
     } finally {
       clearTimeout(timeout)
-      activeRequest = null
-      inFlight = false
-      renderMessages(messages)
-      if (refreshQueued && (token || autoAuth)) {
-        refreshQueued = false
-        void refresh()
-      } else if (token || autoAuth) timer = setTimeout(refresh, POLL_MS)
+      if (activeRequest === controller) {
+        activeRequest = null
+        ui['refresh-button'].disabled = false
+        if (token || autoAuth) timer = setTimeout(refresh, POLL_MS)
+      }
     }
   }
 
-  function requestRefresh() {
+  // An earlier response must never replace a newer filter or cursor, even during debounce.
+  function requestRefresh(delay = 0) {
     clearTimeout(timer)
-    void refresh()
+    activeRequest?.abort()
+    activeRequest = null
+    timer = setTimeout(refresh, delay)
+  }
+
+  function changeMessages(delay = 0) {
+    updateBounds()
+    cursors = [null]
+    clearMessagePage()
+    requestRefresh(delay)
+  }
+
+  function setPreset(value) {
+    preset = value
+    for (const button of ui['message-dates'].querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.range === preset))
+    }
+    ui['custom-dates'].hidden = preset !== 'custom'
+  }
+
+  function resetMessageFilters() {
+    setPreset('all')
+    for (const id of ['message-search', 'message-from', 'message-to', 'message-state-filter', 'message-session-filter']) ui[id].value = ''
+  }
+
+  function pageMessages(direction) {
+    if (direction === 'older') {
+      if (ui['load-older-messages'].hidden) return
+      cursors.push(snapshot.messages.at(-1).id)
+    } else if (cursors.length <= 1) return
+    else if (direction === 'newer') cursors.pop()
+    else cursors = [null]
+    clearMessagePage()
+    requestRefresh()
+    document.querySelector('.message-panel').scrollIntoView({ block: 'start' })
+  }
+
+  function changeSessions(offset = 0, delay = 0) {
+    const fields = remoteTab ? remote : local
+    fields.query = ui['session-search'].value
+    fields.product = ui['session-product-filter'].value
+    fields.state = ui['session-state-filter'].value
+    fields.offset = offset
+    if (!remoteTab) {
+      localPending = true
+      requestRefresh(delay)
+    }
+    showSessions()
+    ui[remoteTab ? 'remote-session-list' : 'session-list'].scrollTop = 0
+  }
+
+  function pageSessions(step) {
+    const offset = (remoteTab ? remote : local).offset + step * limits.sessionLimit
+    if (offset < 0 || ui[step < 0 ? 'sessions-prev' : 'sessions-next'].hidden) return
+    changeSessions(offset)
+    document.querySelector('.session-panel').scrollIntoView({ block: 'start' })
   }
 
   ui['auth-form'].addEventListener('submit', event => {
@@ -501,18 +594,35 @@
     if (!value) return
     token = value
     autoAuth = false
-    authEpoch += 1
     ui['auth-panel'].hidden = true
     ui['connection-controls'].hidden = false
     ui['connection-error'].hidden = true
     setConnection('connecting', '正在连接')
     requestRefresh()
   })
-  ui['refresh-button'].addEventListener('click', requestRefresh)
-  ui['load-older-messages'].addEventListener('click', () => { void loadOlderMessages() })
-  ui['message-search'].addEventListener('input', () => renderMessages(messages))
-  ui['message-state-filter'].addEventListener('change', () => renderMessages(messages))
-  ui['message-session-filter'].addEventListener('change', () => renderMessages(messages))
+  ui['refresh-button'].addEventListener('click', () => requestRefresh())
+  ui['load-older-messages'].addEventListener('click', () => pageMessages('older'))
+  ui['newer-messages'].addEventListener('click', () => pageMessages('newer'))
+  ui['latest-messages'].addEventListener('click', () => pageMessages('latest'))
+  ui['message-search'].addEventListener('input', () => changeMessages(200))
+  for (const id of ['message-state-filter', 'message-session-filter', 'message-from', 'message-to']) {
+    ui[id].addEventListener('change', () => changeMessages())
+  }
+  ui['message-dates'].addEventListener('click', event => {
+    if (!event.target.dataset.range) return
+    setPreset(event.target.dataset.range)
+    changeMessages()
+  })
+  ui['reset-messages'].addEventListener('click', () => { resetMessageFilters(); changeMessages() })
+  ui['session-search'].addEventListener('input', () => changeSessions(0, 200))
+  ui['session-product-filter'].addEventListener('change', () => changeSessions())
+  ui['session-state-filter'].addEventListener('change', () => changeSessions())
+  ui['reset-sessions'].addEventListener('click', () => {
+    for (const id of ['session-search', 'session-product-filter', 'session-state-filter']) ui[id].value = ''
+    changeSessions()
+  })
+  ui['sessions-prev'].addEventListener('click', () => pageSessions(-1))
+  ui['sessions-next'].addEventListener('click', () => pageSessions(1))
   ui['local-sessions-tab'].addEventListener('click', () => selectSessionTab(false))
   ui['remote-sessions-tab'].addEventListener('click', () => selectSessionTab(true))
   for (const tab of [ui['local-sessions-tab'], ui['remote-sessions-tab']]) tab.addEventListener('keydown', event => {
@@ -524,18 +634,18 @@
   ui['logout-button'].addEventListener('click', () => {
     token = ''
     autoAuth = false
-    authEpoch += 1
     activeRequest?.abort()
+    activeRequest = null
     clearTimeout(timer)
-    refreshQueued = false
-    olderQueued = false
-    selectedMessageId = null
-    detailSignature = null
     lastSuccessAt = null
     snapshot = null
-    messages = []
-    loadedPageCount = 0
-    hasMoreOlder = false
+    participants.clear()
+    Object.assign(local, blankSessionFilter())
+    Object.assign(remote, blankSessionFilter())
+    resetMessageFilters()
+    updateBounds()
+    cursors = [null]
+    clearMessagePage()
     ui['auth-panel'].hidden = false
     ui['connection-controls'].hidden = true
     ui.observation.hidden = true
@@ -554,7 +664,7 @@
     messageRenderSignature = null
     ui['message-detail'].hidden = true
     ui['detail-content'].replaceChildren()
-    renderMessages(messages)
+    renderMessages()
     const trigger = [...ui['message-list'].querySelectorAll('[data-focus-key]')].find(button => button.dataset.focusKey === `details:${closedMessageId}`)
     trigger?.focus({ preventScroll: true })
   })
