@@ -191,7 +191,19 @@ node "$env:LOCALAPPDATA\Sesswire\bin\sesswire-qoder.mjs"
 copilot
 ```
 
-按提示确认工作区和扩展启动权限。在 Copilot 中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 已收下消息并返回消息 ID，模型是否处理需要另行核对。Copilot 正忙时，消息会在当前步骤结束后加入正在进行的任务，正在等待的命令可能转到后台继续运行。
+按提示确认工作区和扩展启动权限。先让模型调用 `sesswire_identity` 并报告短码与 `joined` 状态。仅当 `joined` 和 `left` 都为 `false` 时，再调用一次 `sesswire_join`。保持这个会话打开，继续第 4 步。投递状态 `accepted` 表示 Copilot 已收下消息并返回消息 ID，模型是否处理需要另行核对。Copilot 正忙时，消息会在当前步骤结束后加入正在进行的任务，正在等待的命令可能转到后台继续运行。
+
+<a id="copilot-vscode"></a>
+
+#### 在 VS Code 中使用 Copilot CLI
+
+在 VS Code 的 Copilot 聊天中选择 Copilot CLI 后，Sesswire 由 Copilot CLI 扩展提供工具。`/mcp` 列出的是 MCP server，因此列表中没有 Sesswire 属于预期。自动加入开启时，插件可在首条用户消息前加入，因此可先让模型调用 `sesswire_identity`，核对 `shortcode`、`joined` 和连接状态。关闭自动加入时，再按上面的步骤调用 `sesswire_join`。
+
+Copilot CLI 的 `statusLine.command` 包装器用于终端状态栏。当前没有证据表明 VS Code 聊天执行了这条终端状态栏命令，Sesswire 插件也没有提供常驻 VS Code 状态项。Windows VS Code 1.151.1 的 `agenthost.log` 中未找到 `statusLine` 记录，这只能说明日志里没有相关记录，不能单独证明 UI 的显示行为。需要查看地址时，在聊天中调用 `sesswire_identity`。单独的 VS Code 状态项需要扩展取得当前 Copilot 会话 ID，再读取对应的 Sesswire 状态文件。当前安装没有提供这层桥接。
+
+VS Code 可能预热聊天会话，并在未使用时丢弃。为了让实际会话能在首条消息前加入和收信，Sesswire 会在扩展附着时开始自动加入。被丢弃的预热会话可能因此留下一个离线的已加入身份。当前适配器无法识别哪些预热会话从未被使用，也无法确认刚关闭的真实会话不会恢复，因此不会自动清理这类身份。保留它可以保住同一会话之后重新打开时的短码和离线消息。`sesswire_leave` 会取消该身份尚未完成的投递，所以只在确认不再需要这个会话收信并接受取消待投递消息时手动调用。
+
+Windows VS Code 1.151.1 中观察到一种较窄的重载问题。如果发送首条消息后几秒内重载窗口，旧聊天可能显示 `Provider copilotcli is not ready` 或 `Conflicting chat storage identity`。所查日志栈位于 VS Code 自身的 `agentHostMain.js`，现有证据没有显示 Sesswire 参与该存储冲突。新建聊天后已验证可以继续使用。该记录仅适用于上述版本和触发条件。
 
 安装器接入 Copilot 状态栏时，会把现有的 `statusLine.command` 保存在本机数据目录，并把它包装为 `app\current` 下的 Sesswire 状态栏命令。原命令仍会执行，输出会保留在 Sesswire 信息之前。若原配置没有 `refreshInterval`，安装器会写入 `1` 秒，因此原命令也会每秒执行一次。已有刷新周期会保持不变。
 
