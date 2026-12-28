@@ -197,7 +197,7 @@ copilot
 
 #### 在 VS Code 中使用 Copilot CLI
 
-VS Code 的 Copilot harness 是内置宿主，并与 Copilot CLI 共用运行时。在本次验收环境（VS Code 1.151.1、Copilot CLI 1.0.129）中，Copilot CLI 聊天加载了 CLI 插件提供的 Sesswire 工具。`/mcp` 列出的是 MCP server，因此列表中没有 Sesswire 属于预期。自动加入开启时，插件可在首条用户消息前加入，因此可先让模型调用 `sesswire_identity`，核对 `shortcode`、`joined` 和连接状态。关闭自动加入时，再按上面的步骤调用 `sesswire_join`。
+VS Code 的 Copilot harness 是内置宿主，并与 Copilot CLI 共用运行时。本次验收环境（VS Code 1.151.1、Copilot CLI 1.0.129）验证的是 VS Code 中的 Copilot CLI 聊天路径，该路径加载了 CLI 插件提供的 Sesswire 工具；这不能证明所有 Copilot harness 会话路径都使用相同的插件接入。`/mcp` 列出的是 MCP server，因此列表中没有 Sesswire 属于预期。自动加入开启时，插件可在首条用户消息前加入，因此可先让模型调用 `sesswire_identity`，核对 `shortcode`、`joined` 和连接状态。关闭自动加入时，再按上面的步骤调用 `sesswire_join`。
 
 Copilot CLI 的 `statusLine.command` 包装器用于终端状态栏。当前没有证据表明 VS Code 聊天执行了这条终端状态栏命令。VS Code 扩展 API 可以创建常驻状态栏项（参见 [`window.createStatusBarItem`](https://code.visualstudio.com/api/references/vscode-api#window.createStatusBarItem)），但 Sesswire 当前没有 VS Code companion extension，也没有已验证的方式让它取得活动 Copilot CLI 会话 ID 并读取对应状态文件。Windows VS Code 1.151.1 的 `agenthost.log` 中未找到 `statusLine` 记录，这只能说明日志里没有相关记录，不能单独证明 UI 的显示行为。当前可用的查看方式是在聊天中调用 `sesswire_identity`。
 
