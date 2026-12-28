@@ -237,9 +237,9 @@ node .\tools\probes\native\copilot-idle.mjs
 
 运行 `opencode` 打开本机交互窗口。在新建的主会话中输入“调用 `sesswire_join`，报告本会话的短码和 joined 状态。”确认 `joined` 为 `true` 后保持窗口打开，继续第 4 步。子会话和一次性 `opencode run` 无法独立加入。关闭窗口会保留加入状态，主动退出请调用 `sesswire_leave`。
 
-#### OpenCode Desktop 2.5.1 的限制与接入步骤
+#### OpenCode Desktop 2.6.7 的限制与接入步骤
 
-当前适配器只把 OpenCode 的交互式 CLI TUI 作为受支持的 Sesswire 会话入口。OpenCode Desktop 2.5.1 可以启动 OpenCode 服务和服务端插件，但 Sesswire 的会话绑定由 CLI 的 `tui.ts` 建立。仅打开桌面客户端时不能独立建立受支持的绑定，也不能作为可靠的收信窗口。单独运行 `opencode service start` 只会启动服务，不能替代下面的交互式 CLI 步骤。
+当前适配器只把 OpenCode 的交互式 CLI TUI 作为受支持的 Sesswire 会话入口。OpenCode Desktop 2.6.7 可以加载窗口插件，探针已确认插件能读取当前会话 ID 并调用桌面服务 RPC，但 Sesswire 的会话绑定仍由 CLI 的 `tui.ts` 建立，完整 GUI 收发闭环尚未验证。仅打开桌面客户端时不能独立建立受支持的绑定，也不能作为可靠的收信窗口。单独运行 `opencode service start` 只会启动服务，不能替代下面的交互式 CLI 步骤。
 
 如果要在使用桌面客户端的同时接入 Sesswire，请按下面的顺序操作：
 

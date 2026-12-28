@@ -47,7 +47,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | GitHub Copilot CLI | Experimental | Wrapped native status line when compatible; tool results | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
-| OpenCode Desktop 2.5.1 | Planned / terminal required | CLI terminal only | Manual via CLI | Join in an interactive `opencode` terminal session. Desktop-only sessions cannot bind independently. |
+| OpenCode Desktop 2.6.7 | Planned / GUI probe only | CLI terminal binding; GUI plugin API probe | Manual via CLI | The desktop bundle can load a window plugin and expose a session ID/RPC, but a standalone Sesswire GUI binding and receive/send loop are not verified. Join an interactive `opencode` terminal session. |
 | CodeBuddy | Probe only | Not available | Not available | Native MCP and hook probes exist, but no supported send/reply adapter. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
@@ -128,7 +128,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot is experimental and requires accepting its experimental features. OpenCode CLI requires an explicit join in each new main session. OpenCode Desktop currently needs a joined CLI session in a terminal and cannot connect to Sesswire by itself. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
+Copilot is experimental and requires accepting its experimental features. OpenCode CLI 2.6.7 requires an explicit join in each new main session. OpenCode Desktop 2.6.7 has a probeable GUI plugin API, but it still needs a joined CLI session in a terminal and cannot connect to Sesswire by itself. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
 
 ### 2. Join sessions
 
@@ -145,7 +145,7 @@ Open the product windows in the project directory where you want to work. Adapte
 - **Codex / ChatGPT app** connects to MCP but does not join a new app session automatically.
 - **GitHub Copilot CLI** requires approving the local extension. With auto-join enabled it may join on startup. For a predictable test, ask the model to call the Sesswire MCP join tool in the current session.
 - **OpenCode CLI** requires an explicit join in every new main interactive session.
-- **OpenCode Desktop 2.5.1** cannot establish a supported Sesswire binding independently. Open a terminal in the project directory, run `opencode`, and use the prompt below in that main session. Keep the joined CLI session open. Opening only the desktop client does not provide a supported Sesswire receive window.
+- **OpenCode Desktop 2.6.7** has a GUI plugin API probe that can read a session ID and call the desktop service RPC, but it has not passed a full Sesswire receive/send test. Open a terminal in the project directory, run `opencode`, and use the prompt below in that main session. Keep the joined CLI session open. Opening only the desktop client does not provide a supported Sesswire receive window.
 - **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.
 
 Install another product from the same clean checkout with the commands in section 1, then open a new product session. For the manual group, paste this prompt into the main session. Subagents must skip it.
