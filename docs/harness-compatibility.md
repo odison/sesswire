@@ -22,7 +22,7 @@ Status in this document is current as of December 28, 2026.
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | OpenCode CLI | [TUI and server plugins](getting-started/install.md#opencode) | Experimental | Explicit join. Shared tabs affect background availability. |
-| OpenCode Desktop 2.6.7 | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows headless Drive tests passed without a TUI session. The standard installer does not install the window plugin yet. |
+| OpenCode Desktop 2.6.7 | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows `-Products opencode-desktop` includes CLI and server plugins. Approval and delivery passed in headless Drive. Visible desktop verification is pending. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -53,7 +53,9 @@ If a session is still closing, reopening it waits for the previous client to rel
 
 On December 28, 2026, the [Windows acceptance test](../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) ran two native OpenCode Desktop 2.6.7 processes in headless Drive mode against a local service, a temporary router and a scripted model. The development plugin directory supplied the window plugin. No interactive terminal session was running. All nine tools and four linked PING/PONG exchanges passed, including a busy receiver, zero delivery attempts after closing its window, and recovery under its original shortcode. A background tab replied without taking focus. Closing the tab removed the binding.
 
-The Desktop plugin uses the same `opencode` session identity as the CLI and checks the local service instance for each workspace. Each new root requires an explicit `sesswire_join`. A separate run using the regular plugin directory in a disposable profile reached the permission prompt for `process` and `server-write`. It stopped before approval. Visible desktop operation after approval and macOS Desktop remain unverified.
+The Desktop plugin uses the same `opencode` session identity as the CLI and checks the local service instance for each workspace. Each new root requires an explicit `sesswire_join`.
+
+The [Windows installer test](../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test) verified discovery from the regular plugin directory, then enabled copies of the installed plugin in two disposable Drive profiles through the native `process` and `server-write` prompt. It repeated the delivery checks, removed Desktop while preserving the CLI, and verified removal of both integrations. Visible desktop operation and macOS Desktop remain unverified.
 
 Three limits apply.
 

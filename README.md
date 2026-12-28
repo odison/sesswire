@@ -47,7 +47,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | GitHub Copilot CLI | Experimental | Wrapped native status line when compatible; tool results | Automatic / manual | Auto-join follows the installer setting. Otherwise call `sesswire_join`; approve the local extension on first launch. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
-| OpenCode Desktop 2.6.7 | Experimental on Windows | Native tool results | Manual | The window plugin passed [isolated Desktop tests](tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) without a terminal session. The standard installer currently sets up the CLI only. |
+| OpenCode Desktop 2.6.7 | Experimental on Windows | Native tool results | Manual | Select [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop) and approve the window plugin in Desktop. No terminal session needs to stay open. |
 | CodeBuddy | Probe only | Not available | Not available | Native MCP and hook probes exist, but no supported send/reply adapter. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
@@ -118,6 +118,7 @@ Windows examples:
 ```powershell
 .\install.ps1 -Products copilot -AcceptExperimental
 .\install.ps1 -Products opencode
+.\install.ps1 -Products opencode-desktop
 .\install.ps1 -Products qoder
 ```
 
@@ -128,7 +129,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot is experimental and requires accepting its experimental features. OpenCode CLI requires an explicit join in each new main session. The `opencode` install option sets up the CLI and server plugins. Desktop also needs a separate window plugin. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
+Copilot requires accepting its experimental features. Choose one OpenCode command. The `opencode` option installs the CLI and server plugins. The `opencode-desktop` option includes both and adds the Windows desktop plugin. Both options require `opencode` on PATH. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
 
 ### 2. Join sessions
 
@@ -145,7 +146,7 @@ Open the product windows in the project directory where you want to work. Adapte
 - **Codex / ChatGPT app** connects to MCP but does not join a new app session automatically.
 - **GitHub Copilot CLI** requires approving the local extension. With auto-join enabled it may join on startup. For a predictable test, ask the model to call the Sesswire MCP join tool in the current session.
 - **OpenCode CLI** requires an explicit join in every new main interactive session.
-- **OpenCode Desktop 2.6.7** has an experimental window plugin. In the [isolated Windows test](tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime), a local root session could join, receive and reply without keeping a terminal open. For a standard installation, use the CLI session above until Desktop setup is available.
+- **OpenCode Desktop 2.6.7** prompts for approval on first launch. Check the Sesswire plugin source and its `process` and `server-write` permissions before enabling it. Call `sesswire_join` in each new local root session. [Isolated headless Windows tests](tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test) passed. A visible desktop window still needs verification.
 - **Codex CLI** also needs this path when its status line is unavailable, automatic join is disabled or you use `codex exec`.
 
 Install another product from the same clean checkout with the commands in section 1, then open a new product session. For the manual group, paste this prompt into the main session. Subagents must skip it.

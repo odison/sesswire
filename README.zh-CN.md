@@ -46,7 +46,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | GitHub Copilot CLI | 实验性 | 状态栏兼容时追加 Sesswire 行；另可查看工具结果 | 自动 / 手动 | 自动加入按安装设置执行；关闭时调用 `sesswire_join`。首次启动需批准本地扩展。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
-| OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 窗口插件已通过[隔离收发测试](tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime)，无需保持终端会话。标准安装器目前只配置 CLI 及服务端插件。 |
+| OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 选择 [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop)，在桌面端批准窗口插件。无需保持终端会话。 |
 | CodeBuddy | 探针阶段 | 暂无 | 暂不可用 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器。 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -117,6 +117,7 @@ Windows 示例：
 ```powershell
 .\install.ps1 -Products copilot -AcceptExperimental
 .\install.ps1 -Products opencode
+.\install.ps1 -Products opencode-desktop
 .\install.ps1 -Products qoder
 ```
 
@@ -127,7 +128,7 @@ sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
 ```
 
-Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每个新主会话都要显式加入。选择 `opencode` 会安装 CLI 和服务端插件，桌面接入还需要单独的窗口插件。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
+Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装 Windows 桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
 ### 2. 会话接入
 
@@ -144,7 +145,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode CLI 的每�
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
 - **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
 - **OpenCode CLI** 的每个新主交互会话都要显式加入。
-- **OpenCode Desktop 2.6.7** 的窗口插件已在 Windows 隔离环境验证本地主会话能独立加入、收信和回复。标准安装暂未包含桌面插件，日常使用请先通过上述 CLI 会话接入。详见[桌面版验证范围](docs/getting-started/install.md#opencode-desktop)。
+- **OpenCode Desktop 2.6.7** 首次启动时核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话调用 `sesswire_join`。目前已通过 [Windows 无界面隔离验收](tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)，可见桌面仍待验证。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
