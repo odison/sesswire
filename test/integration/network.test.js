@@ -427,6 +427,19 @@ test('the default console separates local sessions from shared neighbor sessions
   assert.match(script, /nameConflict/)
 })
 
+test('the observation console serves independent message and session filters', async t => {
+  const { app } = await fixture(t)
+  const html = await (await fetch(app.endpoint + '/console/')).text()
+  const helper = await fetch(app.endpoint + '/console/filters.js')
+  assert.equal(helper.status, 200)
+  assert.match(helper.headers.get('content-type'), /javascript/)
+  for (const id of ['message-from', 'message-to', 'session-search', 'session-product-filter', 'session-state-filter']) {
+    assert.ok(html.includes('for="' + id + '"') && html.includes('id="' + id + '"'))
+  }
+  assert.match(html, /今天[\s\S]*昨天[\s\S]*近 7 天[\s\S]*近 30 天[\s\S]*自定义/)
+  assert.doesNotMatch(html, /搜索已载入消息/)
+})
+
 test('the network page opens in read-only mode and keeps management behind an admin ticket', async t => {
   const { post, app, observer, adapter } = await fixture(t)
   const origin = app.endpoint
