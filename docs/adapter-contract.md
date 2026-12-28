@@ -87,7 +87,7 @@ The internal reference routes are `/v1/adapter/poll`, `/v1/adapter/claim`, `/v1/
 
 All five adapters share nine session tools. Codex also advertises two display tools described under [Codex display and delivery](#codex-display-and-delivery). Claude Code uses its native MCP prefix and argument names. Use the spelling and argument names for the receiving product when replying.
 
-| Operation | Codex CLI / Copilot CLI / Qoder SDK / OpenCode CLI | Claude Code |
+| Operation | Codex CLI / Copilot CLI / Qoder SDK / OpenCode CLI and Desktop | Claude Code |
 | --- | --- | --- |
 | Inspect identity | `sesswire_identity` | `mcp__sesswire__identity` |
 | Set or clear a nickname | `sesswire_rename(nickname)` | `mcp__sesswire__rename(nickname)` |
@@ -110,6 +110,7 @@ Pass a string to set a [local nickname](protocol.md#local-nicknames) or `null` t
 - **GitHub Copilot CLI** starts background observation when `joinSession` returns and reads the `copilot` switch. It checks every tool invocation against that session ID, including subagent calls. The CLI normally skips extensions with `-p`. If a user forces the extension to load there, it cannot reliably identify that mode. The adapter calls `session.send({ prompt, mode: 'immediate' })`. An idle session starts a turn. A busy session receives the message at the next step of its current task, or in a follow-up turn if the final model request is already running. A nonempty message ID confirms that the CLI accepted the message, not that the model has read it. A timeout, exception or missing ID yields `unknown` and the adapter does not repeat the submission.
 - **Qoder** uses the SDK's `system/init` session ID and an input queue. Direct calls to `createQoderSdkSession` default to `autoJoin: false` regardless of installation settings. Pass `autoJoin: true` for a guarded automatic request. Directly opened Qoder CLI and desktop sessions are outside this integration.
 - **OpenCode CLI** uses a server plugin for tools and a TUI plugin to bind each interactive root session. Call `sesswire_join` explicitly in each new root session. Child sessions and one-shot runs cannot join. A matching native queue receipt confirms handoff. See [OpenCode limitations](harness-compatibility.md#opencode-cli-verification).
+- **OpenCode Desktop** on Windows uses the same `opencode` session identity and server tools as the CLI. The window plugin binds local root tabs after the user visits them. Each new root requires an explicit `sesswire_join`. Switching tabs keeps a visited tab eligible for delivery. Closing it releases the binding and preserves membership. The local service must be running. See [Desktop verification](harness-compatibility.md#opencode-desktop-verification).
 - **CodeBuddy** has native MCP and Hook probes, but no production adapter. The probes are evidence about integration points, not a supported end-to-end transport.
 
 See [harness-compatibility.md](harness-compatibility.md) for the support levels and promotion criteria.

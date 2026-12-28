@@ -26,7 +26,7 @@ Status in this document is current as of December 28, 2026.
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
-| Sesswire across machines | Node-to-node routing | Planned | Requires authenticated peers, owned address prefixes, next-hop routing, and hop limits. |
+| Sesswire across machines | [Direct LAN messaging](operations/network.md) | Experimental | Paired Windows and Mac routers exchanged messages and linked replies. Multi-hop relay is planned. |
 
 The matrix intentionally does not treat a product provider, model, account, or relay as a harness. Sesswire routes sessions; it does not provide provider authentication.
 
