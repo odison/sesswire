@@ -291,6 +291,21 @@ test('delivery state filters seek by message on fresh and existing v9 databases 
   }
 })
 
+test('recipient search computes matching messages independently of the history rows', t => {
+  const { db, recipient } = historyDb(t)
+  const second = randomUUID()
+  db.prepare("INSERT INTO sessions(address,product,namespace,native_id,shortcode,seen_at) VALUES(?,'copilot','test','c','@CCCCC',?)")
+    .run(second, new Date().toISOString())
+  db.prepare("INSERT INTO deliveries(message_id,recipient_address,state) SELECT id,?,'pending' FROM messages").run(second)
+  // Both recipients match the product name. The group message must appear only once.
+  for (const plan of historyPlans(db, { query: 'ＣＯＰＩＬＯＴ' })) assert.doesNotMatch(plan, /CORRELATED/)
+  const filtered = state => messagePage(db, { query: 'copilot', participant: recipient, state }, [], null, 50, 1)
+  assert.equal(filtered('accepted').matched, 1)
+  assert.equal(filtered('pending').matched, 0)
+  db.exec("UPDATE sessions SET product='codex'")
+  assert.equal(filtered('accepted').matched, 0)
+})
+
 test('date pages can seek across senders on new and pre-filter databases', t => {
   const dir = mkdtempSync(join(tmpdir(), 'sesswire-history-'))
   const path = join(dir, 'router.db')

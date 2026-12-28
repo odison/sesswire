@@ -111,8 +111,10 @@ export function messagePage(db, filters, remoteSessions, cursor, limit, total) {
       WHERE observation_contains(?,e.endpoint_key,e.shortcode,s.display_name,n.display_name,s.product)
       UNION SELECT value FROM json_each(?)) `
     params.unshift(needle, JSON.stringify(matchingPeers(db, remoteSessions, needle)))
+    // Build the recipient matches once per query. A correlated lookup can probe
+    // every matching endpoint for each message, even if none received it.
     conditions.push(`(observation_contains(?,m.id,m.original_target,m.body,m.reply_to) OR m.sender_address IN matching OR
-      EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id=m.id AND d.recipient_address IN matching))`)
+      m.id IN (SELECT d.message_id FROM deliveries d WHERE d.recipient_address IN matching))`)
     params.push(needle)
   }
   const where = () => conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''
