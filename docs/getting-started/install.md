@@ -253,11 +253,11 @@ node .\tools\probes\native\copilot-idle.mjs
 2. 在 OpenCode 的授权提示中核对来源。`process` 用于启动本窗口的本地 Node.js 辅助进程，`server-write` 用于核对服务实例并把消息加入目标会话的原生队列。确认后选择启用。安装器不会代为授权。升级更改插件文件后，OpenCode 可能再次询问。
 3. 打开一个本地主会话，让模型调用 `sesswire_join` 并报告短码和 `joined`。确认加入后按第 4 节验证往返。无需同时开着交互式 CLI。单独启动后台服务不会让会话上线。
 
-桌面窗口插件已通过 [Windows 原生 Drive 隔离验收](../../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime)。测试使用本地模拟模型，未启动交互式 CLI。两个桌面进程可以独立收发。切到另一个标签后，已访问且仍打开的本地主会话可以在后台回复。关闭标签或窗口后该会话离线，重新打开时沿用原短码并接收待投消息。远端会话、子会话和仅从上次恢复但尚未访问的后台标签不会独立加入。
+收信时保持本机 OpenCode 后台服务运行。切到另一个标签后，已访问且仍打开的本地主会话可以在后台回复。关闭标签或窗口后该会话离线，重新打开时沿用原短码并接收待投消息。远端会话、子会话和仅从上次恢复但尚未访问的后台标签不会独立加入。
 
 如果只有打开终端才能收信，先核对是否只安装了 `opencode`。按上面的步骤加装并启用桌面插件，再关闭交互式 CLI，在桌面端打开新的本地主会话。让模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
 
-Windows 上的[独立窗口测试](../harness-compatibility.md#opencode-desktop-verification)通过开发目录加载插件，两个标签页完成了四轮收发和关联回复。[安装器验收](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用两个临时配置，在无界面的 Drive 模式下从常规目录加载安装产物，在原生弹窗中启用后验证了收发。普通桌面窗口中的首次授权流程和 macOS Desktop 仍待验证。
+Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。macOS Desktop 仍待验证。
 
 回退到不识别窗口插件的旧版时，安装器会在切换版本前撤销未改动的窗口插件。若插件有改动，回退会停止。请先备份并检查自定义文件，按第 7 节单独卸载桌面接入后再重试。重新升级后需再次选择 `opencode-desktop`。
 

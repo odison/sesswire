@@ -145,7 +145,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 - **Codex / ChatGPT app** 能连接 MCP，但每个新的应用会话都要手动调用 `sesswire_join`。
 - **GitHub Copilot CLI** 需要先批准本地扩展。为便于验证，在当前会话让模型调用 Sesswire 的加入工具。安装时启用自动加入后可能会在启动时加入，但仍建议用下面的提示词确认状态。
 - **OpenCode CLI** 的每个新交互式主会话都要手动加入。如果只安装了 `opencode`，收信时需要保持终端会话打开。
-- **OpenCode Desktop 2.6.7（Windows）** 可以在关闭终端后收信。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
+- **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
