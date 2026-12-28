@@ -22,7 +22,7 @@ Status in this document is current as of December 28, 2026.
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | OpenCode CLI | [TUI and server plugins](getting-started/install.md#opencode) | Experimental | Explicit join. Shared tabs affect background availability. |
-| OpenCode Desktop 2.6.7 | GUI plugin API probe without a supported Sesswire binding | Planned | The desktop app can load a window plugin and expose a session ID/RPC, but standalone Sesswire GUI join and delivery are not supported or verified. Use a joined OpenCode CLI session in a terminal. |
+| OpenCode Desktop 2.6.7 | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows headless Drive tests passed without a TUI session. The standard installer does not install the window plugin yet. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -51,9 +51,9 @@ If a session is still closing, reopening it waits for the previous client to rel
 
 ### OpenCode Desktop verification
 
-On December 28, 2026, a local Windows probe used OpenCode CLI 2.6.7 and OpenCode Desktop 2.6.7 with a temporary copy of the Sesswire plugin. The desktop app loaded a window plugin that displayed the current session ID and could call the desktop service RPC. The current adapter still creates the per-session binding from the CLI TUI plugin, and a full desktop-only Sesswire receive/send loop was not established. A desktop window by itself therefore remains an unsupported Sesswire session binding.
+On December 28, 2026, the [Windows acceptance test](../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) ran two native OpenCode Desktop 2.6.7 processes in headless Drive mode against a local service, a temporary router and a scripted model. The development plugin directory supplied the window plugin. No interactive terminal session was running. All nine tools and four linked PING/PONG exchanges passed, including a busy receiver, zero delivery attempts after closing its window, and recovery under its original shortcode. A background tab replied without taking focus. Closing the tab removed the binding.
 
-The current desktop workflow is to start `opencode` in a terminal, explicitly call `sesswire_join` in the new main session and keep that CLI session open. The desktop application can be opened for other OpenCode work, but a desktop-only session is not a supported Sesswire endpoint. `opencode service start` alone is insufficient because it does not create the TUI binding. This is a local support-boundary probe, not a full hosted-model desktop acceptance run.
+The Desktop plugin uses the same `opencode` session identity as the CLI and checks the local service instance for each workspace. Each new root requires an explicit `sesswire_join`. A separate run using the regular plugin directory in a disposable profile reached the permission prompt for `process` and `server-write`. It stopped before approval. Visible desktop operation after approval and macOS Desktop remain unverified.
 
 Three limits apply.
 
