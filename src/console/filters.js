@@ -30,6 +30,13 @@ export function participantCode(session) {
   return session.node ? session.node + ':' + session.shortcode : session.shortcode
 }
 
+export function sessionLabels({ nickname, displayName }, product) {
+  const labels = new Set([nickname, displayName].filter(Boolean))
+  // Keep explicit product text for custom titles and public names, even without color.
+  if (product && !displayName?.toLowerCase().split(/\s+/).includes(product.toLowerCase())) labels.add(product)
+  return [...labels]
+}
+
 export function sharedStatus(session) {
   return !session.reachable ? 'unreachable' : session.online ? 'online' : 'offline'
 }

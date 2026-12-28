@@ -1,4 +1,4 @@
-import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProduct } from './filters.js'
+import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedStatus, targetProduct } from './filters.js'
 
 (() => {
   const POLL_MS = 3000
@@ -76,9 +76,7 @@ import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProd
     return element('p', text, 'empty')
   }
 
-  function sessionLabel(session) {
-    return [participantCode(session), session.nickname, session.displayName || productName(session.product)].filter(Boolean).join(' · ')
-  }
+  const labelsFor = session => sessionLabels(session, productName(session.product))
 
   function code(text, product) {
     const label = element('code', text, 'shortcode')
@@ -92,7 +90,7 @@ import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProd
     const label = element('span', null, 'person')
     const key = session ? participantCode(session) : shortcode
     if (key) label.append(code(key, session?.product))
-    const name = session ? [session.nickname, session.displayName || productName(session.product)].filter(Boolean).join(' · ') : address
+    const name = session ? labelsFor(session).join(' · ') : address
     if (name) label.append(key ? ' · ' + name : name)
     return label
   }
@@ -107,7 +105,7 @@ import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProd
     const select = ui['message-session-filter']
     const selected = select.value
     const options = new Map([['', '全部会话']])
-    for (const [address, session] of participants) options.set(address, sessionLabel(session))
+    for (const [address, session] of participants) options.set(address, [participantCode(session), ...labelsFor(session)].join(' · '))
     if (!options.has(selected)) options.set(selected, selected)
     if (options.size !== select.options.length || [...select.options].some(option => options.get(option.value) !== option.text)) {
       select.replaceChildren(...[...options].map(([value, label]) => new Option(label, value)))
@@ -126,13 +124,12 @@ import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProd
       const card = element('article', null, 'session-card')
       const heading = element('div', null, 'session-heading')
       const title = element('h3', null, 'session-name')
-      title.append(code(session.shortcode, session.product), ' ', session.nickname || session.displayName || session.product || '未命名会话')
+      const [name, ...details] = labelsFor(session)
+      title.append(code(session.shortcode, session.product), ' ', name || '未命名会话')
       heading.append(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
       const meta = element('div', null, 'session-meta')
-      if (session.nickname && session.displayName && session.displayName !== session.nickname) {
-        meta.append(element('span', session.displayName))
-      }
-      meta.append(element('span', productName(session.product)), statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
+      for (const label of details) meta.append(element('span', label))
+      meta.append(statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
       const choose = element('button', '筛选此会话', 'link-button session-filter-link')
       choose.type = 'button'
       choose.dataset.address = session.address
@@ -156,12 +153,13 @@ import { messageBounds, participantCode, sharedMatches, sharedStatus, targetProd
     for (const session of sessions) {
       const card = element('article', null, 'session-card remote-session-card')
       const heading = element('div', null, 'session-heading')
-      const title = element('h3', session.name || productName(session.product), 'session-name')
+      const [name, ...details] = labelsFor(session)
+      const title = element('h3', name, 'session-name')
       const state = sharedStatus(session)
       heading.append(title, statusBadge(state, labels))
       const meta = element('div', null, 'session-meta')
       meta.append(element('span', `邻居 ${session.node}`))
-      if (session.name) meta.append(element('span', productName(session.product)))
+      for (const label of details) meta.append(element('span', label))
       const target = code(session.qualifiedTarget, session.product)
       target.classList.add('remote-session-target')
       card.append(heading, target, meta)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { messageBounds, participantCode, sharedMatches, targetProduct } from '../../src/console/filters.js'
+import { messageBounds, participantCode, sessionLabels, sharedMatches, targetProduct } from '../../src/console/filters.js'
 
 test('date shortcuts follow the browser calendar including midnight and month boundaries', () => {
   const midnight = day => new Date(2026, 0, day).toISOString()
@@ -51,6 +51,17 @@ test('neighbor search combines public identity, product and effective reachabili
 test('peer aliases distinguish the same shortcode in message labels and session choices', () => {
   assert.equal(participantCode({ shortcode: '@ABCDE' }), '@ABCDE')
   assert.equal(participantCode({ shortcode: '@ABCDE', node: 'lab' }), 'lab:@ABCDE')
+})
+
+test('session labels keep distinct names without repeating the product already shown by the client', () => {
+  for (const [product, displayName] of [['Codex', 'Codex CLI'], ['Claude', 'Claude Code'], ['Copilot', 'GitHub Copilot CLI'], ['OpenCode', 'OpenCode'], ['Qoder', 'Qoder SDK']]) {
+    assert.deepEqual(sessionLabels({ nickname: '开发', displayName }, product), ['开发', displayName])
+    assert.deepEqual(sessionLabels({ displayName }, product), [displayName])
+  }
+  assert.deepEqual(sessionLabels({}, 'Claude'), ['Claude'])
+  assert.deepEqual(sessionLabels({ nickname: '开发', displayName: '开发' }, 'Codex'), ['开发', 'Codex'])
+  assert.deepEqual(sessionLabels({ displayName: 'Mac 审查' }, 'Claude'), ['Mac 审查', 'Claude'])
+  assert.deepEqual(sessionLabels({ nickname: 'Codex' }, 'Codex'), ['Codex'])
 })
 
 test('recipient colors follow the resolved endpoint even when shortcodes collide', () => {
