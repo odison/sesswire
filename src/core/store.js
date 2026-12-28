@@ -6,6 +6,7 @@ import { canonicalTarget, parseTarget, RoutingError } from './addressing.js'
 import { buildRoster, matchCard } from './roster.js'
 import { Directory } from './directory.js'
 import { Nicknames } from './nicknames.js'
+import { messagePage, messageParticipants, registerObservationSearch, sessionPage, validObservationFilters } from './observation.js'
 import { normalizeNodeId, rememberRemoteEndpoint } from './identity.js'
 import { initializeSchema, SCHEMA_VERSION, writeTransaction } from './schema.js'
 
@@ -38,6 +39,7 @@ export class Store {
     try {
       this.#db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 250;')
       this.#nodeId = initializeSchema(this.#db, nodeId)
+      registerObservationSearch(this.#db)
       this.#directory = new Directory(this.#db, this.#now)
       this.#nicknames = new Nicknames(this.#db, this.#now, nicknameSuffix)
     } catch (error) {
@@ -448,10 +450,11 @@ export class Store {
     }
   }
 
-  observe({ sessionLimit, messageLimit, messageId = null, beforeMessageId = null }) {
+  observe({ sessionLimit, messageLimit, messageId = null, beforeMessageId = null, filters }) {
     const validMessageId = value => value === null || (typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
     if (!Number.isInteger(sessionLimit) || sessionLimit < 1 || sessionLimit > 500 ||
         !Number.isInteger(messageLimit) || messageLimit < 1 || messageLimit > 100 ||
+        (filters !== undefined && !validObservationFilters(filters)) ||
         !validMessageId(messageId) || !validMessageId(beforeMessageId)) throw new TypeError('Invalid observation options')
     const timestamp = this.#now()
     const capturedAt = new Date(timestamp).toISOString()
@@ -463,18 +466,14 @@ export class Store {
         COALESCE(SUM(CASE WHEN online=1 AND seen_at>? THEN 1 ELSE 0 END),0) AS online FROM sessions`).get(cutoff)
       const states = { pending: 0, accepted: 0, failed: 0, unknown: 0 }
       for (const row of this.#db.prepare('SELECT state,COUNT(*) AS total FROM deliveries GROUP BY state').all()) states[row.state] = row.total
-      const roster = this.#db.prepare(`SELECT s.address,s.product,s.shortcode,s.display_name,s.project_path,s.joined,s.online,s.seen_at,n.display_name AS nickname
-        FROM sessions s LEFT JOIN nicknames n USING(address)
-        ORDER BY joined DESC,shortcode COLLATE NOCASE LIMIT ?`).all(sessionLimit + 1)
-      // These history tables are append-only: rowid preserves insertion order when timestamps tie.
+      const { rows: roster, matched: matchedSessions } = sessionPage(this.#db, filters, cutoff, sessionLimit, totals.sessions)
+      // Compute conflicts against all joined sessions, independent of the local page limit.
+      const cards = this.#readCards()
+      const remoteSessions = cards.remote?.length ? buildRoster(this.networkStatusSessions(), cards).filter(item => item.remote) : []
       const cursor = beforeMessageId === null ? null : this.#db.prepare('SELECT created_at,rowid FROM messages WHERE id=?').get(beforeMessageId)
       if (beforeMessageId !== null && !cursor) throw new TypeError('Invalid observation message cursor')
-      const rows = cursor
-        ? this.#db.prepare(`SELECT m.*,s.shortcode AS sender_shortcode FROM messages m JOIN endpoints s ON s.endpoint_key=m.sender_address
-          WHERE m.created_at<? OR (m.created_at=? AND m.rowid<?)
-          ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?`).all(cursor.created_at, cursor.created_at, cursor.rowid, messageLimit + 1)
-        : this.#db.prepare(`SELECT m.*,s.shortcode AS sender_shortcode FROM messages m JOIN endpoints s ON s.endpoint_key=m.sender_address
-          ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?`).all(messageLimit + 1)
+      const messageCount = this.#db.prepare('SELECT COUNT(*) AS count FROM messages').get().count
+      const { rows, matched: matchedMessages } = messagePage(this.#db, filters, remoteSessions, cursor, messageLimit, messageCount)
       const messageView = row => ({
         id: row.id, senderAddress: row.sender_address, senderShortcode: row.sender_shortcode, target: row.original_target,
         body: row.body, replyTo: row.reply_to, createdAt: row.created_at,
@@ -497,13 +496,14 @@ export class Store {
           })) }
         }
       }
-      // Compute conflicts against all joined sessions, independent of the local page limit.
-      const cards = this.#readCards()
-      const remoteSessions = cards.remote?.length ? buildRoster(this.networkStatusSessions(), cards).filter(item => item.remote) : []
-      const result = { capturedAt, remoteSessions, counts: { ...totals, messages: this.#db.prepare('SELECT COUNT(*) AS count FROM messages').get().count, deliveries: states },
+      const result = { capturedAt, remoteSessions, counts: { ...totals, messages: messageCount, deliveries: states },
         sessions: roster.slice(0, sessionLimit).map(row => ({ address: row.address, product: row.product, shortcode: row.shortcode,
           nickname: row.nickname, displayName: row.display_name, projectPath: row.project_path, joined: Boolean(row.joined), online: Boolean(row.online) && row.seen_at > cutoff, lastSeenAt: row.seen_at })),
         messages: rows.slice(0, messageLimit).map(messageView), hasMore: { sessions: roster.length > sessionLimit, messages: rows.length > messageLimit }, selectedMessage }
+      if (filters) {
+        result.matched = { sessions: matchedSessions, messages: matchedMessages }
+        result.participants = messageParticipants(this.#db, result, filters.participant)
+      }
       this.#db.exec('COMMIT')
       return result
     } catch (error) { this.#db.exec('ROLLBACK'); throw error }
