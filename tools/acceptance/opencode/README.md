@@ -20,7 +20,23 @@ python tools/acceptance/opencode/smoke.py --desktop
 
 This runs two real Desktop processes in headless Drive mode. Each has a separate temporary application profile, a generated window plugin and a [test driver](tabs.js) that operates native tabs. Both connect to the same isolated OpenCode service with only the server side of the CLI integration installed. The script terminates the second process, confirms its session is offline and reopens it as the foreground tab in the first process. It also checks that the background session receives and replies exactly once without taking focus, rejects tool calls after its tab closes and recovers its original shortcode on reopen.
 
-The test uses the development plugin directory option. Normal plugin installation, visible UI and permission prompts require separate validation.
+The delivery test uses a development plugin directory. Run the following separate check for ordinary plugin discovery and the permission prompt.
+
+### Check the Desktop permission prompt
+
+Use a temporary Python environment with `websocket-client` 1.8.0. This check uses the same Windows Desktop and CLI builds as the delivery test.
+
+```powershell
+$venv = Join-Path $env:TEMP ("sw-discovery-" + [guid]::NewGuid().ToString('N'))
+python -m venv $venv
+$python = Join-Path $venv 'Scripts\python.exe'
+& $python -m pip install --no-cache-dir websocket-client==1.8.0
+& $python -B tools/acceptance/opencode/discovery.py
+```
+
+The script places the generated plugin in the temporary Drive profile's installed plugins folder and launches Desktop without `--plugin-dir` or `--plugin-index`. It reads the native UI snapshot and checks the Sesswire source path, the exact permissions (`process` and `server-write`), both buttons and initial focus on the option to defer. It selects neither button. The temporary profile is removed on exit. The virtual environment remains under `$venv` for repeat runs.
+
+This check stops before authorization. Enabling a plugin in a visible Desktop window requires a separate manual test.
 
 ## Test the Windows installer
 
