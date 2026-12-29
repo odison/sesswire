@@ -24,6 +24,7 @@ An adapter or management client needs these logical operations:
 | Operation | Purpose | Changes routing state |
 | --- | --- | --- |
 | `identity` / `observe` | Resolve native identity to a stable address and shortcode | Creates or refreshes a binding |
+| `resume` | Reconnect an existing member | Acquires or refreshes a binding only if already joined |
 | `rename` / `transfer_nickname` | Set, clear or transfer a local nickname | Changes the nickname holder |
 | `join` | Enable send and receive for the current stable address | Explicit join clears a previous exit. Automatic join respects it. |
 | `leave` | Completely leave Sesswire under that address | Records the exit, sets `joined=false` and cancels uncommitted deliveries |
@@ -37,6 +38,8 @@ The reference HTTP implementation exposes these routes under `/v1/session/*`, `/
 ## Membership and automatic joining
 
 Session responses expose `joined` and `left` separately from the runtime lease (`online`).
+
+`POST /v1/session/resume` takes exactly `product`, `namespace`, `nativeId` and `runtimeId`. It checks membership and binds in one transaction. An unknown, unjoined or deliberately exited session returns HTTP 200 with `{"session":null}` and acquires no identity or binding. A member bound to a different live runtime returns HTTP 409 `active-runtime-binding`. On success the response contains the same session fields as an observation. Older routers return HTTP 404. Never fall back to an unconditional observation or join for a resume request.
 
 | `joined` | `left` | Adapter behavior when automatic joining is enabled |
 | --- | --- | --- |

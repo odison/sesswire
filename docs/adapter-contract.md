@@ -157,6 +157,25 @@ The card acknowledges a valid MCP Apps `2026-01-26` initialization response once
 
 If `codex queue` exits nonzero and its complete diagnostic identifies the target thread as missing a rollout, delivery fails with `codex-thread-not-ready`. The adapter pauses new claims until that thread shows activity. This message is not replayed. Other nonzero exits remain `unknown`. The adapter retains at most 4 KiB of standard error in memory and sends only the evidence code to the router.
 
+### Optional Codex resume hook (experimental)
+
+The installer leaves this hook off. It requires both a router with [member-only resume](protocol.md#membership-and-automatic-joining) and a Codex MCP adapter that lists `sesswire_resume`. Version 0.2.0 lacks both. For an isolated trial, use a dedicated Codex profile. Add the following entry to the `hooks.SessionStart` array in that profile's `hooks.json`, preserving existing entries. Review the hook in Codex before trusting it. Remove only this entry to disable it.
+
+```json
+{
+  "matcher": "^resume$",
+  "hooks": [
+    { "type": "mcp_tool", "server": "sesswire", "tool": "sesswire_resume", "timeout": 6 }
+  ]
+}
+```
+
+The hook is scoped to a profile. Other Codex clients using it may run the same hook. The adapter reads the native thread ID only from MCP metadata. The tool accepts no arguments and returns `{}` on success or a skipped resume. This result adds no instructions to the conversation and does not assert membership. A direct tool call has the same scope as a hook call. The adapter cannot tell which one invoked it.
+
+Only a cold thread with an existing membership can reconnect through this path. Known subagents, threads tracked by the CLI display and paused deliveries are skipped. A competing live binding remains with its owner. Retries check membership again. An unsupported router reports `router-upgrade-required`. The hook never falls back to joining or creating a session. A regular tool call or a status-line read keeps its own observation rules.
+
+On Windows, isolated App Server tests with 0.180.0 and 0.180.0-alpha.5.1 used two threads and a local simulated model. Unsubscribing A unloaded it about 60 seconds later. B kept its binding. Resuming A and reading its overview left it offline. The first turn ran the hook once, restoring the original short code. A second turn did not rerun it. After an explicit leave and process restart, the hook left A offline. These tests did not cover the Desktop UI or wake-up without user input.
+
 ### Codex status line compatibility
 
 Before changing a provider, pass the parsed `[tui]` table to `checkCodexStatusline(tui)` in [codex/statusline.js](../src/adapters/codex/statusline.js). The result contains `supported`, `missing` and `reason`. If unsupported, keep the original settings, name the missing items and point users to `sesswire_identity` or `sesswire_join`. Another provider, malformed items, unknown items, `task-progress` and `pull-request-number` prevent automatic selection. The snapshot lacks task progress and the full permission context for PR lookups. Check the original configuration because Codex can filter unknown items before sending a snapshot. A manually selected provider cannot restore a previous provider. If the snapshot contains unsupported items, it names them and skips display-driven binding.

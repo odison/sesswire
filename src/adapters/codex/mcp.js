@@ -7,6 +7,10 @@ import { checkCodexStatusline, createCodexStatusline } from './statusline.js'
 import { codexOverviewHtml, codexOverviewResource, codexOverviewTool, overviewData, overviewText } from './overview.js'
 
 const statusResource = { uri: 'ui://sesswire/codex-statusline', name: 'Sesswire status', mimeType: 'application/json' }
+const resumeTool = {
+  name: 'sesswire_resume', description: 'SessionStart resume hook for an existing member only. Use sesswire_identity to check the connection.',
+  inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false }
+}
 const statusTool = {
   name: 'sesswire_statusline', description: 'Codex status line provider.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -105,7 +109,7 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
       }
     }
     if (request.method === 'ping') return { jsonrpc: '2.0', id: request.id, result: {} }
-    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [...sessionTools, statusTool, codexOverviewTool] } }
+    if (request.method === 'tools/list') return { jsonrpc: '2.0', id: request.id, result: { tools: [...sessionTools, statusTool, codexOverviewTool, resumeTool] } }
     if (request.method === 'resources/list') return { jsonrpc: '2.0', id: request.id, result: { resources: [statusResource, codexOverviewResource] } }
     if (request.method === 'resources/templates/list') return { jsonrpc: '2.0', id: request.id, result: { resourceTemplates: [] } }
     if (request.method === 'resources/read') {
@@ -132,6 +136,13 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
       const id = nativeThreadId(request)
       const isChild = [request._meta, request.params?._meta].some(meta => meta?.['x-codex-turn-metadata']?.thread_source === 'subagent')
       const name = request.params?.name
+      if (name === resumeTool.name) {
+        const args = request.params.arguments
+        if (args !== undefined && (!isObject(args) || Object.keys(args).length)) throw new Error('Invalid tool arguments')
+        await bindings.resume(id, isChild)
+        // A hook response must not add identity data or instructions to the turn.
+        return { jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: '{}' }] } }
+      }
       if (name === codexOverviewTool.name) {
         const args = request.params?.arguments ?? {}
         if (!isObject(args) || Object.keys(args).length) throw new Error('Invalid tool arguments')
