@@ -165,6 +165,13 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
       }
       if (isAdmin) {
+        if (req.url === '/v1/admin/session/rename') {
+          if (!exactKeys(body, ['address', 'nickname']) || !UUID.test(body.address) ||
+              !(body.nickname === null || (typeof body.nickname === 'string' && validText(body.nickname) && body.nickname.length <= 256))) {
+            throw new HttpError(400, 'invalid-session-nickname')
+          }
+          return finish(200, store.adminRenameSession(body.address, body.nickname))
+        }
         if (req.url === '/v1/admin/nickname/transfer') {
           if (!exactKeys(body, ['nickname', 'holder', 'recipient'])) throw new HttpError(400, 'invalid-fields')
           return finish(200, store.adminTransferNickname(body))

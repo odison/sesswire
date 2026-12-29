@@ -14,6 +14,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     'connection-error', 'observation', 'node-id', 'session-count', 'joined-count', 'online-count', 'message-count', 'refresh-button', 'logout-button', 'delivery-counts',
     'session-window', 'message-window', 'session-filter-count', 'session-search', 'session-product-filter', 'session-state-filter',
     'reset-sessions', 'sessions-prev', 'sessions-next', 'session-list', 'remote-session-list', 'remote-session-count',
+    'nickname-unlock-button', 'nickname-unlock-form', 'nickname-admin-token', 'nickname-unlock-cancel', 'nickname-feedback',
     'local-sessions-tab', 'remote-sessions-tab', 'local-sessions-panel', 'remote-sessions-panel', 'message-list', 'message-search',
     'message-session-filter', 'message-state-filter', 'message-filter-count', 'load-older-messages',
     'message-dates', 'custom-dates', 'message-from', 'message-to', 'date-error', 'reset-messages', 'latest-messages', 'newer-messages',
@@ -37,6 +38,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let remoteTab = false
   let localPending = false
   let messagesPending = false
+  let adminToken = ''
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
   const local = blankSessionFilter()
   const remote = blankSessionFilter()
@@ -71,6 +73,42 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function setNotice(node, visible, text) {
     node.hidden = !visible
     node.textContent = visible ? text : ''
+  }
+
+  function nicknameFeedback(text, failed = false) {
+    ui['nickname-feedback'].hidden = !text
+    ui['nickname-feedback'].textContent = text || ''
+    ui['nickname-feedback'].classList.toggle('error-banner', failed)
+  }
+
+  function showNicknameUnlock(show = true) {
+    ui['nickname-unlock-form'].hidden = !show
+    if (show) ui['nickname-admin-token'].focus()
+  }
+
+  async function renameSession(session, nickname) {
+    if (!adminToken) {
+      nicknameFeedback('请先解锁改名操作。')
+      showNicknameUnlock(true)
+      return
+    }
+    const response = await fetch('/v1/admin/session/rename', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + adminToken },
+      body: JSON.stringify({ address: session.address, nickname }),
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (response.status === 401) {
+      adminToken = ''
+      ui['nickname-unlock-button'].textContent = '解锁改名'
+      nicknameFeedback('管理令牌无效，请重新解锁。', true)
+      showNicknameUnlock(true)
+      throw new Error('invalid-admin-token')
+    }
+    if (!response.ok) throw new Error(result.error || 'rename-failed')
+    nicknameFeedback(`昵称已${result.nickname ? '设置为「' + result.nickname + '」' : '清除'}。`)
+    requestRefresh()
   }
 
   function emptyState(text) {
@@ -139,7 +177,41 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
         changeMessages()
         document.querySelector('.message-panel').scrollIntoView({ block: 'start' })
       })
-      card.append(heading, meta, element('p', session.projectPath || '未提供项目', 'session-project'), element('code', session.address, 'session-address'), choose,
+      const rename = element('button', '编辑昵称', 'link-button session-filter-link')
+      rename.type = 'button'
+      rename.addEventListener('click', () => {
+        if (!adminToken) {
+          nicknameFeedback('请先解锁改名操作。')
+          showNicknameUnlock(true)
+          return
+        }
+        const form = element('form', null, 'session-rename-form')
+        const input = document.createElement('input')
+        input.type = 'text'
+        input.maxLength = 256
+        input.value = session.nickname || ''
+        input.placeholder = '留空后保存可清除昵称'
+        input.autocomplete = 'off'
+        const save = element('button', '保存', 'secondary')
+        save.type = 'submit'
+        const clear = element('button', '清除', 'link-button')
+        clear.type = 'button'
+        const cancel = element('button', '取消', 'link-button')
+        cancel.type = 'button'
+        form.append(input, save, clear, cancel)
+        rename.replaceWith(form)
+        form.addEventListener('submit', async event => {
+          event.preventDefault()
+          save.disabled = clear.disabled = cancel.disabled = true
+          try { await renameSession(session, input.value.trim() || null) }
+          catch (error) { if (error.message !== 'invalid-admin-token') nicknameFeedback('昵称未保存，请检查输入或稍后重试。', true) }
+          finally { if (form.isConnected) save.disabled = clear.disabled = cancel.disabled = false }
+        })
+        clear.addEventListener('click', () => { input.value = ''; form.requestSubmit() })
+        cancel.addEventListener('click', () => form.replaceWith(rename))
+        input.focus()
+      })
+      card.append(heading, meta, element('p', session.projectPath || '未提供项目', 'session-project'), element('code', session.address, 'session-address'), choose, rename,
         element('p', `最近心跳 ${formatTime(session.lastSeenAt)}`, 'muted'))
       fragment.append(card)
     }
@@ -617,6 +689,26 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   ui['session-search'].addEventListener('input', () => changeSessions(0, 200))
   ui['session-product-filter'].addEventListener('change', () => changeSessions())
   ui['session-state-filter'].addEventListener('change', () => changeSessions())
+  ui['nickname-unlock-button'].addEventListener('click', () => {
+    if (adminToken) {
+      adminToken = ''
+      nicknameFeedback('已退出改名操作。')
+      ui['nickname-unlock-button'].textContent = '解锁改名'
+      return
+    }
+    showNicknameUnlock(true)
+  })
+  ui['nickname-unlock-cancel'].addEventListener('click', () => showNicknameUnlock(false))
+  ui['nickname-unlock-form'].addEventListener('submit', event => {
+    event.preventDefault()
+    const value = ui['nickname-admin-token'].value.trim()
+    ui['nickname-admin-token'].value = ''
+    if (!value) return
+    adminToken = value
+    showNicknameUnlock(false)
+    ui['nickname-unlock-button'].textContent = '退出改名'
+    nicknameFeedback('改名操作已解锁。')
+  })
   ui['reset-sessions'].addEventListener('click', () => {
     for (const id of ['session-search', 'session-product-filter', 'session-state-filter']) ui[id].value = ''
     changeSessions()

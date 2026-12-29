@@ -331,7 +331,7 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 
 ## Roadmap
 
-**Planned for 0.4 — edit nicknames in the web console.** Administrators will be able to set, change or clear a local session's nickname directly in the session list. The list and search will immediately reflect the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history will stay unchanged.
+**0.4 workstream — edit nicknames in the web console.** The local console now has an administrator-unlock control for setting, changing or clearing a local session's nickname directly in the session list. The list and search refresh with the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history stay unchanged. This is part of the 0.4 workstream and is not included in the 0.3 installation.
 
 | Stage | Milestone |
 | --- | --- |

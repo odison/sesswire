@@ -165,6 +165,26 @@ test('only admin.token can transfer by expected holder and replace an existing n
   assert.equal((await transfer(adminToken)).body.error, 'nickname-holder-changed')
 })
 
+test('admin session rename is local-only, works for offline sessions, and clears explicitly', async t => {
+  const { service, store, router } = fixture(t)
+  const adminToken = 'admin-session-rename-'.repeat(3), observerToken = 'observer-session-rename-'.repeat(3)
+  const managed = createRouterServer({ router, store, token, adminToken, observerToken })
+  await listen(managed)
+  t.after(() => managed.close())
+  const observed = router.observe(identity('codex', 'admin-rename', 'alice', 'runtime-a'))
+  store.setOffline(observed.address, observed.bindingId, observed.generation)
+  const rename = (tokenValue, body) => call(managed, 'POST', '/v1/admin/session/rename', body, { tokenValue })
+  for (const credential of [token, observerToken]) assert.equal((await rename(credential, { address: observed.address, nickname: '桌面A' })).status, 401)
+  assert.equal((await rename(adminToken, { address: observed.address, nickname: '桌面A', extra: true })).status, 400)
+  assert.deepEqual((await rename(adminToken, { address: observed.address, nickname: '桌面A' })).body, {
+    requestedName: '桌面A', nickname: '桌面A', shortcode: observed.shortcode, adjusted: false
+  })
+  assert.equal(store.getSessionByAddress(observed.address).nickname, '桌面A')
+  assert.equal((await rename(adminToken, { address: observed.address, nickname: null })).body.nickname, null)
+  assert.equal(store.getSessionByAddress(observed.address).nickname, null)
+  assert.equal((await rename(adminToken, { address: randomUUID(), nickname: 'missing' })).body.error, 'session-not-found')
+})
+
 test('loopback API handles 48 concurrent health requests without resetting connections', async t => {
   const { service } = fixture(t)
   await listen(service)

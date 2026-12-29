@@ -69,22 +69,22 @@ export class Nicknames {
     throw new RoutingError(409, 'nickname-unavailable')
   }
 
-  rename({ address, shortcode }, requestedName, cards) {
+  rename({ address, shortcode }, requestedName, cards, actor = 'session') {
     const current = this.get(address)
     const now = new Date(this.now()).toISOString()
     if (requestedName === null) {
-      if (current) this.#release(current, 'session', now)
+      if (current) this.#release(current, actor, now)
       return { requestedName, nickname: null, shortcode, adjusted: false }
     }
     const requested = normalizePart(requestedName)
     const nickname = this.#allocate(requestedName, requested, address, current, cards)
     const name = normalizePart(nickname)
     if (current?.display_name !== nickname || current.requested_name !== requested) {
-      if (current && current.name !== name) this.#release(current, 'session', now)
+      if (current && current.name !== name) this.#release(current, actor, now)
       this.db.prepare(`INSERT INTO nicknames(address,name,display_name,requested_name,updated_at) VALUES(?,?,?,?,?)
         ON CONFLICT(address) DO UPDATE SET name=excluded.name,display_name=excluded.display_name,
         requested_name=excluded.requested_name,updated_at=excluded.updated_at`).run(address, name, nickname, requested, now)
-      this.#audit('rename', name, null, address, 'session', now)
+      this.#audit('rename', name, null, address, actor, now)
     }
     return { requestedName, nickname, shortcode, adjusted: name !== requested }
   }

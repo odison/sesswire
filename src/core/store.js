@@ -317,6 +317,14 @@ export class Store {
     return this.#transaction(() => this.#nicknames.rename(this.#currentSession(caller), nickname, this.#readCards()))
   }
 
+  adminRenameSession(address, nickname) {
+    return this.#transaction(() => {
+      const session = this.getSessionByAddress(address)
+      if (!session) throw new RoutingError(404, 'session-not-found')
+      return this.#nicknames.rename(session, nickname, this.#readCards(), 'local-admin')
+    })
+  }
+
   transferNickname(caller, recipient) {
     return this.#transaction(() => this.#nicknames.give(this.#currentSession(caller), recipient))
   }
