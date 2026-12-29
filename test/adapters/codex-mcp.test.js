@@ -998,7 +998,13 @@ test('Codex resume rejects a mismatched binding and never surfaces arbitrary rou
   assert.deepEqual(requests.map(r => r.path), ['/v1/session/resume', '/v1/session/resume'])
 })
 
-test('Codex resume does not claim when a child is identified while reconnecting', async t => {
+function childOverview() {
+  const child = toolRequest(3, 'sesswire_overview')
+  child._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
+  return child
+}
+
+test('Codex resume releases a late child before opening its watch', async t => {
   const gate = deferred()
   const { adapter, open, current, send, requests } = await displayFixture(t)
   await adapter.handle(toolRequest(1, 'sesswire_join'))
@@ -1012,16 +1018,50 @@ test('Codex resume does not claim when a child is identified while reconnecting'
   const hook = next.handle(toolRequest(2, 'sesswire_resume'))
   try {
     await waitFor(() => current().online, 'resume not started')
-    const child = toolRequest(3, 'sesswire_overview')
-    child._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
-    await next.handle(child)
+    await next.handle(childOverview())
   } finally { gate.resolve() }
   await hook
-  await new Promise(resolve => setTimeout(resolve, 60))
   assert.equal(delivery().attemptCount, 0)
   assert.equal(current().online, false)
   const after = requests.slice(requests.findIndex(r => r.path.endsWith('/resume')))
-  assert.equal(after.some(r => r.path.endsWith('/claim')), false)
+  assert.deepEqual(after.map(r => r.path), ['/v1/session/resume', '/v1/session/offline'])
+})
+
+test('Codex resume stops retrying if child metadata arrives during backoff', async t => {
+  const { adapter, open, current, requests } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const before = requests.length
+  const next = open({ retryDelay: () => 50,
+    fetchImpl: () => Response.json({ error: 'active-runtime-binding' }, { status: 409 }) })
+  await next.handle(toolRequest(2, 'sesswire_resume'))
+  const state = async () => (await next.handle(childOverview())).result.structuredContent.connectionState
+  assert.equal(await state(), 'conflict')
+  await waitFor(async () => await state() === 'unknown', 'resume retry still active')
+  assert.deepEqual(requests.slice(before).map(r => r.path), ['/v1/session/resume'])
+  assert.equal(current().online, false)
+})
+
+test('Codex resume leaves a prepared claim recoverable if a child is identified before start', async t => {
+  const { adapter, open, current, requests, send, calls } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const delivery = send('recover on the root thread')
+  const before = requests.length
+  const next = open({ async fetchImpl(url, init) {
+    const response = await fetch(url, init)
+    if (url.endsWith('/claim')) await next.handle(childOverview())
+    return response
+  } })
+  await next.handle(toolRequest(2, 'sesswire_resume'))
+  await waitFor(() => !current().online, 'child did not release the binding')
+  await next.close()
+  assert.equal(delivery().attemptCount, 1)
+  assert.equal(requests.slice(before).some(r => r.path.endsWith('/start')), false)
+  assert.equal(calls.length, 0)
+  await open().handle(toolRequest(4, 'sesswire_resume'))
+  await waitFor(() => delivery().state === 'accepted', 'prepared message lost')
+  assert.equal(calls.length, 1)
 })
 
 test('Codex resume cannot silently upgrade an unsupported route to observe, or block manual joining', async t => {

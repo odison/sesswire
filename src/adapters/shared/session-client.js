@@ -314,7 +314,8 @@ export function createSessionClient({
           upgradeRequired = true
         }
       }
-      await ensureWatch(nativeId, session)
+      // Child metadata may arrive during either the resume or the watch handshake.
+      if (!resumeBlocked(nativeId)) await ensureWatch(nativeId, session)
       if (resumeBlocked(nativeId)) {
         await setOffline(nativeId, session)
         return null
@@ -440,7 +441,7 @@ export function createSessionClient({
     const session = observed.get(nativeId)
     if (!session?.joined || (!handoff && canClaim && !canClaim(nativeId))) return
     const current = await heartbeat(nativeId, session)
-    if (closed || !current?.joined) return
+    if (closed || !current?.joined || resumeBlocked(nativeId)) return
     if (!handoff) {
       handoff = { requestId: randomUUID() }
       handoffs.set(nativeId, handoff)
@@ -468,6 +469,12 @@ export function createSessionClient({
       // Rebinding can recycle only a prepared attempt. A started attempt remains
       // unknown in the router and will never be returned as new work.
       handoffs.delete(nativeId)
+      return
+    }
+    if (resumeBlocked(nativeId)) {
+      // Leave the claim prepared so the next eligible binding can recover it.
+      handoffs.delete(nativeId)
+      await setOffline(nativeId, current)
       return
     }
     try {
