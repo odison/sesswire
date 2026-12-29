@@ -219,6 +219,12 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       const requireKeys = keys => { if (!exactKeys(body, keys)) throw new HttpError(400, 'invalid-fields') }
       const path = req.url
 
+      if (path === '/v1/session/resume') {
+        requireKeys(identityKeys)
+        checkIdentity()
+        return finish(200, { session: router.observe({ ...identity, joinedOnly: true }) })
+      }
+
       if (path === '/v1/session/observe') {
         requireKeys([...identityKeys, 'displayName', 'projectPath'])
         checkIdentity()

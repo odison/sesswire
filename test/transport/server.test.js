@@ -37,6 +37,42 @@ function call(service, method, path, body, { tokenValue = token, headers = {} } 
 }
 const identity = (product, namespace, nativeId, runtimeId) => ({ product, namespace, nativeId, runtimeId })
 
+test('resume binds only a current member and never creates or rejoins a session', async t => {
+  const { service, store, router } = fixture(t)
+  await listen(service)
+  const who = identity('codex', 'local', 'returning', 'new')
+  const resume = (extra = {}, options) => call(service, 'POST', '/v1/session/resume', { ...who, ...extra }, options)
+  const current = () => store.getSessionByNative('codex', 'local', 'returning')
+  const skipped = { status: 200, body: { session: null } }
+  assert.equal((await resume({}, { tokenValue: 'wrong' })).status, 401)
+  for (const extra of [{ nativeId: '' }, { runtimeId: null }, { automatic: true }, { displayName: 'App' }]) {
+    assert.equal((await resume(extra)).status, 400)
+  }
+  assert.deepEqual(await resume(), skipped)
+  assert.equal(current(), null)
+  const old = router.observe({ ...who, runtimeId: 'old', displayName: 'Original' })
+  assert.deepEqual(await resume(), skipped)
+  assert.deepEqual(current(), old)
+  router.join(old.address)
+  assert.deepEqual(await resume(), { status: 409, body: { error: 'active-runtime-binding' } })
+  assert.equal(current().bindingId, old.bindingId)
+  assert.ok(store.setOffline(old.address, old.bindingId, old.generation))
+  for (const extra of [{ namespace: 'other' }, { product: 'claude' }, { nativeId: 'different' }]) {
+    assert.deepEqual(await resume(extra), skipped)
+  }
+  const { status, body: { session } } = await resume()
+  assert.equal(status, 200)
+  assert.deepEqual(session, { ...old, joined: true, runtimeId: 'new', generation: old.generation + 1, bindingId: session.bindingId })
+  assert.notEqual(session.bindingId, old.bindingId)
+  assert.deepEqual((await resume()).body.session, session)
+  router.leave(session.address)
+  assert.ok(store.setOffline(session.address, session.bindingId, session.generation))
+  const left = current()
+  assert.equal(left.left, true)
+  assert.deepEqual(await resume(), skipped)
+  assert.deepEqual(current(), left)
+})
+
 test('automatic joining never overrides an explicit leave, even before joining or during a race', async t => {
   const { service, store } = fixture(t)
   await listen(service)

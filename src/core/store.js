@@ -171,13 +171,15 @@ export class Store {
 
   #transaction(fn) { return writeTransaction(this.#db, fn) }
 
-  observeSession({ product, namespace, nativeId, runtimeId, displayName = null, projectPath = null }) {
+  observeSession({ product, namespace, nativeId, runtimeId, displayName = null, projectPath = null, joinedOnly = false }) {
     if (!isKnownProduct(product) || ![namespace, nativeId, runtimeId].every(value => validText(value) && value.length)) throw new TypeError('Invalid session identity')
     const timestamp = this.#now()
     const now = new Date(timestamp).toISOString()
     return this.#transaction(() => {
       this.#expireBindings(timestamp)
       let session = this.#db.prepare('SELECT * FROM sessions WHERE product=? AND namespace=? AND native_id=?').get(product, namespace, nativeId)
+      // Check membership in the same transaction that acquires the binding.
+      if (joinedOnly && !session?.joined) return null
       if (!session) {
         const reserved = new Set(this.#readCards().remote?.map(card => card.shortcode))
         let code
