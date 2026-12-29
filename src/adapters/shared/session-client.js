@@ -245,7 +245,15 @@ export function createSessionClient({
   async function endResumeMode(nativeId) {
     const pending = observing.get(nativeId)?.pending
     if (pending) await pending.catch(() => {})
-    if (joinModes.get(nativeId) === 'resume') joinModes.delete(nativeId)
+    if (joinModes.get(nativeId) !== 'resume') return
+    // A regular tool or display can try immediately. Don't let the hook's
+    // timer fire later as an unconditional observation.
+    const retry = retries.get(nativeId)
+    if (retry) {
+      clearTimeout(retry.timer)
+      retries.delete(nativeId)
+    }
+    joinModes.delete(nativeId)
   }
 
   function resumeBlocked(nativeId) {

@@ -1079,6 +1079,46 @@ test('Codex resume cannot silently upgrade an unsupported route to observe, or b
   assert.equal(current().joined, true)
 })
 
+test('a manual identity check can recover immediately during Codex resume backoff', async t => {
+  const { adapter, open, current, requests, send, calls } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const original = current()
+  const delivery = send('recover without waiting')
+  const before = requests.length
+  const next = open({
+    retryDelay: () => 60_000,
+    fetchImpl: (url, init) => url.endsWith('/resume') ? Response.json({}, { status: 503 }) : fetch(url, init)
+  })
+  assert.equal((await next.handle(toolRequest(2, 'sesswire_resume'))).result.isError, true)
+  const overview = await next.handle(toolRequest(3, 'sesswire_overview'))
+  assert.equal(overview.result.structuredContent.connectionState, 'offline')
+  assert.equal(delivery().attemptCount, 0)
+  const { result } = await next.handle(toolRequest(4, 'sesswire_identity'))
+  assert.equal(result.isError, undefined, result.content[0].text)
+  assert.equal(JSON.parse(result.content[0].text).shortcode, original.shortcode)
+  await waitFor(() => delivery().state === 'accepted', 'manual recovery did not deliver')
+  assert.equal(delivery().attemptCount, 1)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(requests.slice(before, before + 2).map(r => r.path), ['/v1/session/resume', '/v1/session/observe'])
+})
+
+test('a manual tool supersedes only the Codex resume retry and cannot take a live binding', async t => {
+  const { adapter, open, current, requests } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  const original = current()
+  const next = open({ retryDelay: () => 60_000 })
+  const before = requests.length
+  for (const name of ['sesswire_resume', 'sesswire_identity', 'sesswire_identity']) {
+    const { result } = await next.handle(toolRequest(2, name))
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /active-runtime-binding/)
+  }
+  assert.deepEqual(current(), original)
+  assert.deepEqual(requests.slice(before).filter(r => r.runtimeId !== original.runtimeId).map(r => r.path),
+    ['/v1/session/resume', '/v1/session/observe'])
+})
+
 test('Codex resume retries only conditional membership checks after a conflict, including after a leave', async t => {
   const { adapter, open, current, requests } = await displayFixture(t, { retryDelay: () => 50 })
   await adapter.handle(toolRequest(1, 'sesswire_join'))
