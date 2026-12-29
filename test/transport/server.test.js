@@ -178,6 +178,12 @@ test('admin session rename is local-only, works for offline sessions, and clears
   assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '同源改名' }, {
     tokenValue: adminToken, headers: { origin: sameOrigin }
   })).status, 200)
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '普通令牌' }, {
+    tokenValue: token, headers: { origin: sameOrigin }
+  })).status, 401)
+  assert.equal((await call(managed, 'POST', '/v1/admin/nickname/transfer', {}, {
+    tokenValue: adminToken, headers: { origin: sameOrigin }
+  })).status, 403)
   assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '异源改名' }, {
     tokenValue: adminToken, headers: { origin: 'https://example.invalid' }
   })).status, 403)
