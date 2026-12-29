@@ -174,6 +174,13 @@ test('admin session rename is local-only, works for offline sessions, and clears
   const observed = router.observe(identity('codex', 'admin-rename', 'alice', 'runtime-a'))
   store.setOffline(observed.address, observed.bindingId, observed.generation)
   const rename = (tokenValue, body) => call(managed, 'POST', '/v1/admin/session/rename', body, { tokenValue })
+  const sameOrigin = `http://127.0.0.1:${managed.address().port}`
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '同源改名' }, {
+    tokenValue: adminToken, headers: { origin: sameOrigin }
+  })).status, 200)
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '异源改名' }, {
+    tokenValue: adminToken, headers: { origin: 'https://example.invalid' }
+  })).status, 403)
   for (const credential of [token, observerToken]) assert.equal((await rename(credential, { address: observed.address, nickname: '桌面A' })).status, 401)
   assert.equal((await rename(adminToken, { address: observed.address, nickname: '桌面A', extra: true })).status, 400)
   assert.deepEqual((await rename(adminToken, { address: observed.address, nickname: '桌面A' })).body, {
