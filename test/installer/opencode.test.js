@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import toml from 'toml'
 import { configure, integrations, migrationChanges, recoverProducts, reverseMigration, withdrawIncompatible } from '../../src/installer/products.js'
 import { activate, withInstallation } from '../../src/installer/releases.js'
 import { snapshot } from '../../src/installer/database.js'
@@ -14,7 +15,7 @@ const manual = { opencode: { autoJoin: false } }
 const other = { qoder: { autoJoin: false } }
 const missing = path => assert.rejects(readFile(path), { code: 'ENOENT' })
 const first = '0.1.0-012345abcdef'
-const second = '0.1.0-012345abcdee'
+const second = '0.2.0-rc.1-012345abcdee'
 
 async function fixture(t, custom = false) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'sw oc # ')))
@@ -46,6 +47,8 @@ async function fixture(t, custom = false) {
     for (const id of [first, second]) {
       const dir = join(paths.versions, id)
       await cp(join(import.meta.dirname, '../..', adapters), join(dir, adapters), { recursive: true })
+      const version = id.slice(0, id.lastIndexOf('-'))
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'sesswire', version }))
       await writeFile(join(dir, '.installed'), id)
     }
     await activate(paths, state, first)
@@ -443,6 +446,26 @@ test('Desktop checks the CLI, candidate and conflicting manifests before writing
   await writeFile(server, 'user modified')
   await assert.rejects(apply(both), /OpenCode.*conflict/i)
   await missing(init)
+})
+
+test('Desktop manifest follows the selected release through upgrade and rollback', async t => {
+  const { apply, manifest, change } = await desktopFixture(t)
+  const version = async () => toml.parse(await readFile(manifest, 'utf8')).version
+  await apply(both)
+  assert.equal(await version(), '0.1.0')
+  await change(second)
+  assert.equal(await version(), '0.2.0-rc.1')
+  await change(first, { rollback: true })
+  assert.equal(await version(), '0.1.0')
+})
+
+test('Desktop rejects invalid release metadata before writing either plugin', async t => {
+  const { apply, current, manifest, init, server } = await desktopFixture(t)
+  await writeFile(join(current, 'package.json'), JSON.stringify({ name: 'sesswire', version: '1.0.0"\nextra = "x' }))
+  await assert.rejects(apply(both), /Invalid Sesswire release/)
+  await missing(manifest)
+  await missing(init)
+  await missing(server)
 })
 
 test('Desktop upgrades and rolls back through current, preserving edited pairs during automatic refresh and recovery', async t => {

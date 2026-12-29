@@ -1,3 +1,5 @@
+import pkg from '../../../package.json' with { type: 'json' }
+
 const overviewUri = 'ui://sesswire/codex-overview'
 
 export const codexOverviewResource = {
@@ -119,7 +121,7 @@ function receive(event) {
 window.addEventListener('message', receive)
 window.parent.postMessage({
   jsonrpc: '2.0', id: initializeId, method: 'ui/initialize', params: {
-    appInfo: { name: 'Sesswire', version: '0.1.0' }, appCapabilities: {}, protocolVersion
+    appInfo: { name: 'Sesswire', version: ${JSON.stringify(pkg.version)} }, appCapabilities: {}, protocolVersion
   }
 }, '*')
 </script>`

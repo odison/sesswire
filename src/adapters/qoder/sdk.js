@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { z } from 'zod/v4'
+import pkg from '../../../package.json' with { type: 'json' }
 import { SHORTCODE } from '../../core/addressing.js'
 import {
   createSessionClient,
@@ -171,7 +172,7 @@ export function createQoderSdkSession({
         try { return result(await callTool('sesswire_status', args)) } catch (error) { return toolError(error) }
       })
     ]
-    return client.createSdkMcpServer({ name: 'sesswire', version: '0.1.0', tools })
+    return client.createSdkMcpServer({ name: 'sesswire', version: pkg.version, tools })
   }
 
   async function run() {

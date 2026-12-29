@@ -6,6 +6,17 @@ import test from 'node:test'
 const root = new URL('../../src/adapters/', import.meta.url)
 const load = path => import(new URL(path, root))
 
+test('the lockfile and standalone plugin manifests match the Sesswire package version', () => {
+  const read = path => JSON.parse(readFileSync(new URL(path, root), 'utf8'))
+  const { version } = read('../../package.json')
+  const lock = read('../../package-lock.json')
+  assert.equal(lock.version, version)
+  assert.equal(lock.packages[''].version, version)
+  for (const path of ['claude-code/.claude-plugin/plugin.json', 'copilot/plugin.json']) {
+    assert.equal(read(path).version, version, path)
+  }
+})
+
 test('only stable entry points live at the adapter root', () => {
   const entries = readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isFile() && /\.[cm]?[jt]s$/.test(entry.name))

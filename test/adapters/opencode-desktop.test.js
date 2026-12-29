@@ -9,6 +9,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import toml from 'toml'
+import pkg from '../../package.json' with { type: 'json' }
 import { writeDesktopPlugin } from '../../src/adapters/opencode/desktop-plugin.js'
 import { attachServer } from '../../src/adapters/opencode/service.js'
 import { Router } from '../../src/core/router.js'
@@ -120,6 +121,7 @@ async function fixture(t) {
   await writeDesktopPlugin(directory)
   const manifest = toml.parse(await readFile(join(directory, 'plugin.toml'), 'utf8'))
   assert.equal(manifest.id, 'sesswire-desktop')
+  assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.entry, 'init.js')
   assert.deepEqual(manifest.capabilities.toSorted(), ['process', 'server-write'])
   const code = await readFile(join(directory, manifest.entry), 'utf8')

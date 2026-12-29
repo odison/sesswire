@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process'
+import pkg from '../../../package.json' with { type: 'json' }
 import { sessionTools } from '../shared/session-client.js'
 import { createCodexBindings } from './bindings.js'
 import { watchQueueRejection } from './queue.js'
@@ -100,7 +101,7 @@ export function createCodexMcp({ env = process.env, spawnProcess = nodeSpawn, pl
           tools: {}, resources: {},
           extensions: { 'io.modelcontextprotocol/ui': {} }
         },
-        serverInfo: { name: 'sesswire-codex', version: '0.1.0' }
+        serverInfo: { name: 'sesswire-codex', version: pkg.version }
       }
     }
     if (request.method === 'ping') return { jsonrpc: '2.0', id: request.id, result: {} }

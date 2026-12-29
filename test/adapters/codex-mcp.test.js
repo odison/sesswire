@@ -13,6 +13,7 @@ import { Router } from '../../src/core/router.js'
 import { Store } from '../../src/core/store.js'
 import { createCodexMcp, windowsCommandLineLength } from '../../src/adapters/codex/mcp.js'
 import { codexOverviewHtml } from '../../src/adapters/codex/overview.js'
+import pkg from '../../package.json' with { type: 'json' }
 
 const token = 'codex-adapter-test-token-with-more-than-32-bytes'
 const threadA = '11111111-1111-4111-8111-111111111111'
@@ -64,7 +65,9 @@ test('Codex MCP responds to initialize when launched through a linked directory'
   })
   assert.equal(result.status, 0, result.stderr)
   assert.ok(result.stdout, 'MCP exited without replying to initialize')
-  assert.equal(JSON.parse(result.stdout).result.serverInfo.name, 'sesswire-codex')
+  const { serverInfo } = JSON.parse(result.stdout).result
+  assert.equal(serverInfo.name, 'sesswire-codex')
+  assert.equal(serverInfo.version, pkg.version)
 })
 
 test('Codex validates explicit namespace and local router URL', () => {
@@ -952,6 +955,7 @@ function startOverviewCard() {
   runInNewContext(script, { window, document: { getElementById: id => elements[id] } })
 
   assert.equal(posted[0].message.method, 'ui/initialize')
+  assert.equal(posted[0].message.params.appInfo.version, pkg.version)
   assert.equal(posted[0].message.params.protocolVersion, '2026-01-26')
   assert.equal(elements.identity.textContent, '等待会话信息')
 
