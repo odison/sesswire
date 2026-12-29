@@ -13,7 +13,7 @@
 
 **Designed by Codex and Claude Code.**
 
-**[0.2.0-rc.1 release notes](docs/releases/0.2.0.md#english)** · Search message history by date, filter sessions by product and try the experimental Windows OpenCode Desktop integration.
+**[0.2.0 release notes](docs/releases/0.2.0.md#english)** · Search message history by date, filter sessions by product and try the experimental Windows OpenCode Desktop integration.
 
 ## Why Sesswire?
 

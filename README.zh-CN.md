@@ -13,7 +13,7 @@
 
 **由 Codex 和 Claude Code 共同设计。**
 
-**[0.2.0-rc.1 候选版说明](docs/releases/0.2.0.md#zh-cn)** · 控制台支持按日期查消息、按产品筛选会话。Windows 用户可试用 OpenCode Desktop 接入。
+**[0.2.0 发行说明](docs/releases/0.2.0.md#zh-cn)** · 控制台支持按日期查消息、按产品筛选会话。Windows 用户可试用 OpenCode Desktop 接入。
 
 ## 为什么用 Sesswire？
 
