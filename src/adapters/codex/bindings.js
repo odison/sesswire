@@ -26,6 +26,7 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
       watchDisconnect: true, ...options, env, product: 'codex', enqueue, autoJoinOnTool: false,
       // Tool metadata can identify a child while observe or a retry is in flight.
       canAutoJoin: id => !threads.get(id).child,
+      canResume: id => !threads.get(id).child,
       canClaim: id => {
         const thread = threads.get(id)
         return !thread.paused && (!thread.displayed || thread === display?.thread)
@@ -130,6 +131,17 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
     }
   }
 
+  // A resume hook is only for a cold, tool-only thread. It is not proof of
+  // queue readiness and must never revive a retired display or paused claim.
+  async function resume(id, isChild) {
+    const thread = state(id)
+    thread.child ||= isChild
+    await switching
+    if (closed) throw new Error('Sesswire adapter is closed')
+    if (thread.child || thread.displayed || thread.paused || thread.calls || thread.client) return
+    await client(thread).resume(id)
+  }
+
   async function call(id, isChild, name, args) {
     if (closed) throw new Error('Sesswire adapter is closed')
     const thread = state(id)
@@ -161,5 +173,5 @@ export function createCodexBindings({ env, enqueue, idleMs = 10_000, isDaemon = 
     return closePromise
   }
 
-  return { read, overview, call, onRejection, close }
+  return { read, overview, resume, call, onRejection, close }
 }

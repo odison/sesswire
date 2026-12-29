@@ -124,7 +124,7 @@ export function reconnectDelay(attempt, conflict, random = Math.random()) {
 
 // The host supplies the trusted native ID and the one irreversible enqueue operation.
 export function createSessionClient({
-  product, enqueue, streamInput, onObserved, canClaim, canAutoJoin, autoJoinOnTool = true,
+  product, enqueue, streamInput, onObserved, canClaim, canAutoJoin, canResume, autoJoinOnTool = true,
   displayName = null, projectPath = null, watchDisconnect = false,
   retryDelay = reconnectDelay, onWarning = message => console.error('[Sesswire]', message),
   env = process.env, fetchImpl = fetch, pollIntervalMs = 1000, heartbeatIntervalMs = 5000, queueTimeoutMs = 10000
@@ -135,7 +135,7 @@ export function createSessionClient({
     // different instance. Keep tool registration available for diagnostics.
     const message = 'router-config-invalid: check port and namespace in router.json and restart the adapter'
     onWarning(message)
-    return { async start() { return null }, async callTool() { throw new Error(message) }, async close() {} }
+    return { async start() { return null }, async resume() { throw new Error(message) }, async callTool() { throw new Error(message) }, async close() {} }
   }
   const baseUrl = normalizeBaseUrl(settings.baseUrl)
   const namespace = settings.namespace
@@ -233,7 +233,27 @@ export function createSessionClient({
     retries.set(nativeId, { timer, conflict })
   }
 
+  // A lifecycle hook can request a binding but never create an identity. Keep
+  // that restriction across retries and lease loss until a regular tool or
+  // display supplies its own authority to observe the session.
+  async function resume(nativeId) {
+    if (closed || observing.has(nativeId) || retries.has(nativeId) || observed.has(nativeId)) return
+    joinModes.set(nativeId, 'resume')
+    await observe(nativeId)
+  }
+
+  async function endResumeMode(nativeId) {
+    const pending = observing.get(nativeId)?.pending
+    if (pending) await pending.catch(() => {})
+    if (joinModes.get(nativeId) === 'resume') joinModes.delete(nativeId)
+  }
+
+  function resumeBlocked(nativeId) {
+    return canResume && joinModes.get(nativeId) === 'resume' && !canResume(nativeId)
+  }
+
   async function start(nativeId, { autoJoin = readAutoJoin(env, product), explicitJoin = false } = {}) {
+    if (joinModes.get(nativeId) === 'resume') await endResumeMode(nativeId)
     // A tool may already be observing without permission to join. Wait for
     // that observation to finish so it cannot swallow a display request.
     if (!autoJoinOnTool && autoJoin && observing.has(nativeId)) await observing.get(nativeId).pending.catch(() => {})
@@ -249,10 +269,25 @@ export function createSessionClient({
     if (retry && !attempt) throw new Error(retry.conflict ? 'active-runtime-binding' : 'router-unavailable')
     if (retry) retries.delete(nativeId)
     if (observing.has(nativeId)) return observing.get(nativeId).pending
+    const resuming = joinModes.get(nativeId) === 'resume'
+    if (resumeBlocked(nativeId)) {
+      await setOffline(nativeId, observed.get(nativeId))
+      return null
+    }
     const pending = (async () => {
-      let { session } = await post('/v1/session/observe', {
-        ...identity(nativeId), displayName, projectPath
-      })
+      let { session } = resuming
+        ? await post('/v1/session/resume', identity(nativeId))
+        : await post('/v1/session/observe', { ...identity(nativeId), displayName, projectPath })
+      if (resuming && session === null) {
+        watches.get(nativeId)?.controller.abort()
+        observed.delete(nativeId)
+        joined.delete(nativeId)
+        return null
+      }
+      if (resuming && (session?.nativeId !== nativeId || session.runtimeId !== runtimeId ||
+          session.product !== product || session.namespace !== namespace || session.joined !== true ||
+          session.online !== true || session.left !== false || !UUID.test(session.bindingId) ||
+          !Number.isSafeInteger(session.generation))) throw new Error('Invalid resume response')
       const previous = observed.get(nativeId)
       observed.set(nativeId, session)
       const mode = joinModes.get(nativeId)
@@ -280,6 +315,10 @@ export function createSessionClient({
         }
       }
       await ensureWatch(nativeId, session)
+      if (resumeBlocked(nativeId)) {
+        await setOffline(nativeId, session)
+        return null
+      }
       if (session.joined) joined.add(nativeId)
       else joined.delete(nativeId)
       ensureHeartbeat()
@@ -287,7 +326,11 @@ export function createSessionClient({
       if (!closed) onObserved?.(session)
       return session
     })().catch(error => {
+      if (resuming && error?.status === 404) throw new Error('router-upgrade-required')
       scheduleRetry(nativeId, error, attempt)
+      if (resuming && !(error?.status === 409 && error.message === 'active-runtime-binding')) {
+        throw new Error('router-unavailable')
+      }
       if (!error?.status || error.status >= 500) throw new Error('router-unavailable')
       throw error
     }).finally(() => observing.delete(nativeId))
@@ -306,8 +349,10 @@ export function createSessionClient({
     } catch {
       return false
     } finally {
-      observed.delete(nativeId)
-      joined.delete(nativeId)
+      if (observed.get(nativeId) === session) {
+        observed.delete(nativeId)
+        joined.delete(nativeId)
+      }
     }
   }
 
@@ -322,6 +367,10 @@ export function createSessionClient({
       })
       const next = value?.session
       if (!next || next.bindingId !== session.bindingId || next.generation !== session.generation) throw new Error('Heartbeat binding changed')
+      if (resumeBlocked(nativeId) && observed.get(nativeId) === session) {
+        await setOffline(nativeId, session)
+        return null
+      }
       // An observation or explicit membership change may finish while this request waits.
       if (observed.get(nativeId) === session) {
         observed.set(nativeId, next)
@@ -508,6 +557,8 @@ export function createSessionClient({
     if (name === 'sesswire_send' || name === 'sesswire_reply') assertMessageBody(args.body)
     if (name === 'sesswire_status' && (typeof args.message_id !== 'string' || !UUID.test(args.message_id))) throw new Error('Invalid message ID')
 
+    if (joinModes.get(nativeId) === 'resume') await endResumeMode(nativeId)
+    if (closed) throw new Error('Sesswire adapter is closed')
     const session = await observe(nativeId, 0, autoJoinOnTool)
     if (closed && name !== 'sesswire_identity') throw new Error('Sesswire adapter is closed')
     if (session.joined) joined.add(nativeId)
@@ -566,5 +617,5 @@ export function createSessionClient({
     return { session: observed.get(nativeId), retrying: !!retry, conflict: !!retry?.conflict, upgradeRequired }
   }
 
-  return { start, callTool, close, snapshot }
+  return { start, resume, callTool, close, snapshot }
 }

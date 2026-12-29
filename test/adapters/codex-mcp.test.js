@@ -910,6 +910,207 @@ test('a cold overview does not reconnect a joined thread or claim its pending ma
   assert.match(result.content[0].text, /状态未知/)
 })
 
+test('Codex resume hook restores just the returning member and hands off each pending message once', async t => {
+  const { adapter, current, open, requests, send, calls } = await displayFixture(t, {}, false)
+  for (const id of [threadA, threadB]) await adapter.handle(toolRequest(1, 'sesswire_join', {}, id))
+  const original = current()
+  await adapter.close()
+  const deliveries = Array.from({ length: 5 }, (_, i) => send('mail-' + i))
+  const other = send('wrong recipient', current(threadB))
+  const next = open()
+  const before = requests.length
+  const list = (await next.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).result.tools
+  assert.equal(list.find(tool => tool.name === 'sesswire_resume')?.inputSchema.additionalProperties, false)
+  assert.equal(requests.length, before)
+  const resume = id => next.handle(toolRequest(id, 'sesswire_resume', {}, threadA, 'params'))
+  for (const { result } of await Promise.all([resume(3), resume(4)])) {
+    assert.deepEqual(result, { content: [{ type: 'text', text: '{}' }] })
+  }
+  await waitFor(() => deliveries.every(read => read().state === 'accepted'), 'pending mail did not resume')
+  await resume(5)
+  assert.equal(current().shortcode, original.shortcode)
+  assert.equal(current().address, original.address)
+  assert.equal(current().generation, original.generation + 1)
+  assert.equal(current().online, true)
+  assert.equal(current(threadB).online, false)
+  assert.equal(other().attemptCount, 0)
+  assert.deepEqual(deliveries.map(read => read().attemptCount), [1, 1, 1, 1, 1])
+  assert.equal(calls.length, 5)
+  assert.ok(calls.every(call => call.args[2] === threadA && !call.args.at(-1).includes('wrong recipient')))
+  const operations = requests.slice(before).filter(r => /\/(resume|observe|join)$/.test(r.path))
+  assert.deepEqual(operations.map(r => r.path), ['/v1/session/resume'])
+  await next.close()
+  assert.equal(current().online, false)
+})
+
+test('Codex resume skips absent, nonmember and left threads even with CLI auto-join enabled', async t => {
+  const { adapter, current, open, requests } = await displayFixture(t)
+  const resume = async host => {
+    const result = (await host.handle(toolRequest(1, 'sesswire_resume'))).result
+    assert.deepEqual(result, { content: [{ type: 'text', text: '{}' }] })
+  }
+  await resume(adapter)
+  assert.equal(current(), null)
+  await adapter.handle(toolRequest(2, 'sesswire_identity'))
+  await adapter.close()
+  const inactive = current()
+  const next = open()
+  await resume(next)
+  assert.deepEqual(current(), inactive)
+  await next.handle(toolRequest(3, 'sesswire_join'))
+  await next.handle(toolRequest(4, 'sesswire_leave'))
+  await next.close()
+  const left = current()
+  assert.equal(left.left, true)
+  await resume(open())
+  assert.deepEqual(current(), left)
+  assert.equal(requests.filter(r => r.path.endsWith('/join')).length, 1)
+})
+
+test('Codex resume requires trusted thread metadata and empty arguments, and remembers children', async t => {
+  const { adapter, requests } = await displayFixture(t)
+  const conflict = toolRequest(1, 'sesswire_resume')
+  conflict.params._meta = { threadId: threadB }
+  for (const request of [conflict, toolRequest(2, 'sesswire_resume', {}, 'invalid'),
+    ...[null, [], { threadId: threadB }, { source: 'resume' }].map(args => toolRequest(3, 'sesswire_resume', args))]) {
+    assert.equal((await adapter.handle(request)).result.isError, true)
+  }
+  const child = toolRequest(4, 'sesswire_resume', {}, threadA, 'params')
+  child.params._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
+  for (const request of [child, toolRequest(5, 'sesswire_resume')]) {
+    assert.deepEqual((await adapter.handle(request)).result.content, [{ type: 'text', text: '{}' }])
+  }
+  assert.equal(requests.length, 0)
+})
+
+test('Codex resume rejects a mismatched binding and never surfaces arbitrary router text', async t => {
+  const { open, requests } = await displayFixture(t)
+  for (const response of [
+    Response.json({ error: 'private detail' }, { status: 400 }),
+    Response.json({ session: { joined: true, online: true, nativeId: threadB, shortcode: 'private detail' } })
+  ]) {
+    const host = open({ fetchImpl: async () => response })
+    const { result } = await host.handle(toolRequest(1, 'sesswire_resume'))
+    assert.equal(result.isError, true)
+    assert.doesNotMatch(JSON.stringify(result), /private detail/)
+    await host.close()
+  }
+  assert.deepEqual(requests.map(r => r.path), ['/v1/session/resume', '/v1/session/resume'])
+})
+
+test('Codex resume does not claim when a child is identified while reconnecting', async t => {
+  const gate = deferred()
+  const { adapter, open, current, send, requests } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const delivery = send('stay pending')
+  const next = open({ async fetchImpl(url, init) {
+    const result = await fetch(url, init)
+    if (url.endsWith('/resume')) await gate.promise
+    return result
+  } })
+  const hook = next.handle(toolRequest(2, 'sesswire_resume'))
+  try {
+    await waitFor(() => current().online, 'resume not started')
+    const child = toolRequest(3, 'sesswire_overview')
+    child._meta['x-codex-turn-metadata'] = { thread_source: 'subagent' }
+    await next.handle(child)
+  } finally { gate.resolve() }
+  await hook
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(delivery().attemptCount, 0)
+  assert.equal(current().online, false)
+  const after = requests.slice(requests.findIndex(r => r.path.endsWith('/resume')))
+  assert.equal(after.some(r => r.path.endsWith('/claim')), false)
+})
+
+test('Codex resume cannot silently upgrade an unsupported route to observe, or block manual joining', async t => {
+  const { adapter, requests, current } = await displayFixture(t, {
+    retryDelay: () => 10,
+    fetchImpl: (url, init) => url.endsWith('/resume') ? Response.json({ error: 'not-found' }, { status: 404 }) : fetch(url, init)
+  })
+  const response = await adapter.handle(toolRequest(1, 'sesswire_resume'))
+  assert.equal(response.result.isError, true)
+  assert.match(response.result.content[0].text, /router-upgrade-required/)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(requests.map(r => r.path), ['/v1/session/resume'])
+  assert.equal(current(), null)
+  await adapter.handle(toolRequest(2, 'sesswire_join'))
+  assert.equal(current().joined, true)
+})
+
+test('Codex resume retries only conditional membership checks after a conflict, including after a leave', async t => {
+  const { adapter, open, current, requests } = await displayFixture(t, { retryDelay: () => 50 })
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  const before = current()
+  const next = open()
+  await next.handle(toolRequest(2, 'sesswire_resume'))
+  assert.equal(current().bindingId, before.bindingId)
+  const runtime = requests.find(r => r.path === '/v1/session/resume')?.runtimeId
+  assert.ok(runtime && runtime !== before.runtimeId)
+  await adapter.handle(toolRequest(3, 'sesswire_leave'))
+  await adapter.close()
+  await waitFor(() => requests.filter(r => r.runtimeId === runtime).length >= 2, 'no conditional retry')
+  await next.close()
+  assert.ok(requests.filter(r => r.runtimeId === runtime).every(r => r.path === '/v1/session/resume'))
+  assert.equal(current().generation, before.generation)
+  assert.equal(current().left, true)
+  assert.equal(current().online, false)
+})
+
+test('Codex resume checks membership again after losing its lease and never recreates the binding after leave', async t => {
+  const { adapter, open, store, router, current, requests } = await displayFixture(t)
+  await adapter.handle(toolRequest(1, 'sesswire_join'))
+  await adapter.close()
+  const before = requests.length
+  const next = open({ heartbeatIntervalMs: 20 })
+  await next.handle(toolRequest(2, 'sesswire_resume'))
+  const session = current()
+  assert.ok(session.joined && session.online)
+  assert.ok(store.setOffline(session.address, session.bindingId, session.generation))
+  router.leave(session.address)
+  const left = current()
+  await waitFor(() => requests.slice(before).filter(r => r.path.endsWith('/resume')).length >= 2, 'missing lease recovery')
+  await next.close()
+  assert.deepEqual(current(), left)
+  assert.equal(requests.slice(before).some(r => r.path.endsWith('/observe') || r.path.endsWith('/join')), false)
+})
+
+test('Codex resume skips a retired display and a paused tool-only binding', async t => {
+  const { adapter, current, requests, send, open } = await displayFixture(t)
+  await readStatus(adapter)
+  await waitFor(() => current()?.joined, 'no displayed member')
+  await readStatus(adapter, threadB)
+  await waitFor(() => !current().online, 'display not released')
+  await adapter.handle(toolRequest(1, 'sesswire_resume'))
+  assert.equal(current().online, false)
+  assert.equal(requests.some(r => r.path.endsWith('/resume')), false)
+  const next = open({ spawnProcess: queueWithStderr(noRollout(threadA)) })
+  await next.handle(toolRequest(2, 'sesswire_resume'))
+  const first = send('first')
+  await waitFor(() => first().state === 'failed', 'no queue rejection')
+  const pending = send('keep pending')
+  await next.handle(toolRequest(3, 'sesswire_resume'))
+  await new Promise(resolve => setTimeout(resolve, 70))
+  assert.equal(pending().attemptCount, 0)
+  assert.equal(requests.filter(r => r.path.endsWith('/resume')).length, 1)
+})
+
+test('a simultaneous explicit join is not swallowed by a pending Codex resume on a new thread', async t => {
+  const gate = deferred()
+  const { adapter, current, requests } = await displayFixture(t, { async fetchImpl(url, init) {
+    if (url.endsWith('/resume')) await gate.promise
+    return fetch(url, init)
+  } })
+  const hook = adapter.handle(toolRequest(1, 'sesswire_resume'))
+  await tick()
+  const join = adapter.handle(toolRequest(2, 'sesswire_join'))
+  gate.resolve()
+  for (const { result } of await Promise.all([hook, join])) assert.ok(!result.isError, result.content[0].text)
+  assert.equal(current().joined, true)
+  assert.equal(requests.filter(r => r.path.endsWith('/join')).length, 1)
+})
+
 test('overview never forwards arbitrary error text from an unobserved router', async t => {
   const { adapter, requests } = await displayFixture(t, {
     fetchImpl: async () => Response.json({ error: 'private router details' }, { status: 400 })
@@ -1425,6 +1626,8 @@ test('exact no-rollout rejection pauses further claims until activity on that th
   await readStatus(adapter)
   const paused = (await adapter.handle(toolRequest(2, 'sesswire_overview'))).result
   assert.equal(paused.structuredContent.connectionState, 'waiting')
+  const hook = (await adapter.handle(toolRequest(3, 'sesswire_resume'))).result
+  assert.deepEqual(hook.content, [{ type: 'text', text: '{}' }])
   await adapter.handle(toolRequest(1, 'sesswire_identity', {}, threadB))
   await new Promise(resolve => setTimeout(resolve, 80))
   assert.equal(next().state, 'pending')
