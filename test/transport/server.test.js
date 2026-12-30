@@ -14,9 +14,9 @@ import { runNetwork } from '../../src/cli/network.js'
 import { localPaths } from '../../src/runtime/config.js'
 
 const token = 'local-test-token-with-enough-entropy-0123456789'
-function fixture(t, { adminToken, observerToken } = {}) {
+function fixture(t, { adminToken, observerToken, nicknameSuffix } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sesswire-server-'))
-  const store = new Store(join(dir, 'router.db'))
+  const store = new Store(join(dir, 'router.db'), { nicknameSuffix })
   const router = new Router(store)
   const service = createRouterServer({ router, store, token, adminToken, observerToken })
   t.after(async () => { await service.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) })
@@ -216,7 +216,7 @@ test('admin rename enforces normalized Unicode limits and preserves the previous
 
 test('admin rename returns the assigned suffix and audits only actual changes', async t => {
   const adminToken = 'admin-session-rename-'.repeat(3)
-  const { service, store, router, dir } = fixture(t, { adminToken })
+  const { service, store, router, dir } = fixture(t, { adminToken, nicknameSuffix: () => 1234 })
   await listen(service)
   const first = router.observe(identity('codex', 'admin-rename', 'a', 'a'))
   const second = router.observe(identity('claude', 'admin-rename', 'b', 'b'))

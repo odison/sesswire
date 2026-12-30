@@ -5,6 +5,7 @@ import test from 'node:test'
 class Element extends EventTarget {
   value = ''
   options = []
+  children = []
   dataset = {}
   classList = { toggle() {} }
   setAttribute() {}
@@ -12,9 +13,9 @@ class Element extends EventTarget {
   replaceWith(node) { this.replacement = node }
   submit() { this.dispatchEvent(new Event('submit', { cancelable: true })) }
   contains() { return false }
-  append() {}
+  append(...children) { this.children.push(...children) }
   add(option) { this.options.push(option) }
-  replaceChildren(...children) { this.options = children }
+  replaceChildren(...children) { this.options = this.children = children }
   scrollIntoView() {}
   focus() {}
   click() { this.dispatchEvent(new Event('click')) }
@@ -134,6 +135,59 @@ for (const status of [200, 401, 500]) {
     assert.equal(pending.signal.aborted, true)
   })
 }
+
+test('polls and saving one nickname keep the other editor on its own session', async t => {
+  const { ui, buttons, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui)
+  const [a, b] = buttons.filter(button => button.textContent === '编辑昵称')
+  a.click()
+  b.click()
+  const first = a.replacement, second = b.replacement
+  first.children[0].value = '甲'
+  second.children[0].value = '乙'
+  const list = ui['session-list']
+  const original = list.children
+  await request(3000).reply()
+  assert.equal(list.children === original, true, 'poll detached the focused editor')
+  first.submit()
+  const save = request()
+  assert.equal(save.address, 's0')
+  assert.equal(save.nickname, '甲')
+  await save.respond(200, { nickname: '甲' })
+  const refresh = request()
+  const updated = snapshot(refresh, false)
+  updated.sessions[0].nickname = '甲'
+  updated.sessions.reverse()
+  await refresh.respond(200, updated)
+  assert.equal(first.replacement === a, true)
+  assert.equal(list.children.at(-2) === original[1], true, 'draft must follow its address')
+  second.submit()
+  const next = request()
+  assert.equal(next.address, 's1')
+  assert.equal(next.nickname, '乙')
+  await next.respond(400, { error: 'invalid-name' })
+  assert.equal(second.replacement, undefined)
+  assert.equal(second.children[0].value, '乙')
+  assert.equal(ui['nickname-feedback'].hidden, false)
+})
+
+test('exiting nickname mode discards draft editors even on the remote tab', async t => {
+  const { ui, buttons, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui)
+  const old = buttons.find(button => button.textContent === '编辑昵称')
+  old.click()
+  ui['remote-sessions-tab'].click()
+  ui['nickname-unlock-button'].click()
+  ui['local-sessions-tab'].click()
+  const fresh = buttons.findLast(button => button.textContent === '编辑昵称')
+  fresh.click()
+  assert.equal(ui['nickname-unlock-form'].hidden, false)
+  unlock(ui)
+  old.replacement.submit()
+  await request(3000).reply()
+})
 
 for (const [next, previous] of [['load-older-messages', 'newer-messages'], ['sessions-next', 'sessions-prev']]) {
   test(previous + ' cannot invalidate polling while the first page reloads after the last row disappears', async t => {
