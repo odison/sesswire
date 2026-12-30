@@ -16,23 +16,27 @@ test('the plugin manifest and module declaration load the same Chat entry tested
 })
 const full = name => 'mcp__sesswire-desktop__sesswire_' + name
 const pass = async event => event
+const isolatedPortStart = 49152
+const isolatedPortCount = 65535 - isolatedPortStart + 1
+let nextIsolatedPort = isolatedPortStart + (process.pid % isolatedPortCount)
+
+async function listenIsolated(service) {
+  for (let attempt = 0; attempt < isolatedPortCount; attempt++) {
+    const port = isolatedPortStart + ((nextIsolatedPort++ - isolatedPortStart) % isolatedPortCount)
+    try { return await service.listen(port) } catch (error) {
+      if (error?.code !== 'EADDRINUSE') throw error
+    }
+  }
+  throw new Error('No isolated test port available')
+}
 
 async function fixture(t) {
   const token = randomBytes(32).toString('hex')
   const store = new Store(':memory:')
-  let service, port
-  for (let attempt = 0; attempt < 16; attempt++) {
-    service = createRouterServer({ store, router: new Router(store), token })
-    const address = await service.listen(0)
-    if (address.port >= 10240 && address.port !== 43129) {
-      port = address.port
-      break
-    }
-    await service.close()
-    service = undefined
-  }
-  t.after(async () => { await service?.close(); store.close() })
-  assert.ok(service && port >= 10240 && port <= 65535 && port !== 43129,
+  const service = createRouterServer({ store, router: new Router(store), token })
+  t.after(async () => { await service.close(); store.close() })
+  const { port } = await listenIsolated(service)
+  assert.ok(port >= isolatedPortStart && port <= 65535 && port !== 43129,
     'test router did not receive a valid isolated port')
   const base = 'http://127.0.0.1:' + port
   const settings = { SESSWIRE_DESKTOP_TEST_URL: base, SESSWIRE_DESKTOP_TEST_TOKEN: token, SESSWIRE_DESKTOP_TEST_NAMESPACE: 'isolated' }
