@@ -19,10 +19,11 @@ const isolated = {
 
 // All capabilities are synthetic. Even a request to the example installer port
 // terminates in this function without a listener or a network connection.
-async function desktop(overrides = {}, { noExists = false } = {}) {
+async function desktop(overrides = {}, { exists } = {}) {
   const hooks = new Map(), reads = [], requests = [], lookups = []
   const env = { LOCALAPPDATA: local, ...overrides }
   const files = new Map([[json, JSON.stringify(saved)], [tokenPath, token + '\r\n']])
+  const existsFile = exists ?? (path => files.has(path))
   const id = randomUUID()
   const context = {
     session: { id: async () => id },
@@ -31,7 +32,7 @@ async function desktop(overrides = {}, { noExists = false } = {}) {
       if (env[key] instanceof Error) throw env[key]
       return env[key] ?? null
     } },
-    fs: { ...(noExists ? {} : { exists: async path => files.has(path) }), read: async path => {
+    fs: { exists: async path => existsFile(path), read: async path => {
       reads.push(path)
       const value = files.get(path)
       if (value instanceof Error) throw value
@@ -100,10 +101,17 @@ test('Desktop uses the contract defaults when router.json is absent', async () =
   assert.deepEqual(host.reads, [tokenPath])
 })
 
-test('Desktop treats an absent router.json as a default even without fs.exists', async () => {
-  const host = await desktop({}, { noExists: true })
+test('Desktop treats an absent router.json as a default through fs.exists', async () => {
+  const host = await desktop()
   host.files.delete(json)
   await observed(host, 43129, 'local', token)
+  assert.deepEqual(host.reads, [tokenPath])
+})
+
+test('Desktop fails closed when fs.exists is unreadable', async () => {
+  const host = await desktop({}, { exists: async () => { throw new Error('denied') } })
+  await denied(host)
+  assert.deepEqual(host.reads, [])
 })
 
 test('Desktop refuses missing, relative or nonlocal data roots without probing a profile or project', async () => {

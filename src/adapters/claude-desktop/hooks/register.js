@@ -58,14 +58,8 @@ async function installedConfig($) {
   }
   if (needsSettings) {
     const configPath = root + 'router.json'
-    let present, contents
-    if (typeof $.fs.exists === 'function') {
-      present = await $.fs.exists(configPath)
-      contents = present ? await $.fs.read(configPath) : undefined
-    } else {
-      contents = await $.fs.read(configPath)
-      present = contents != null
-    }
+    const present = await $.fs.exists(configPath)
+    const contents = present ? await $.fs.read(configPath) : undefined
     saved = present ? JSON.parse(contents) : { port: 43129, namespace: 'local' }
     check(saved && typeof saved === 'object' && !Array.isArray(saved) &&
       Object.keys(saved).every(key => key === 'port' || key === 'namespace'), invalidConfig)
@@ -79,14 +73,8 @@ async function installedConfig($) {
   let credential = token
   if (credential == null) {
     const tokenPath = root + 'router.token'
-    let present, contents
-    if (typeof $.fs.exists === 'function') {
-      present = await $.fs.exists(tokenPath)
-      contents = present ? await $.fs.read(tokenPath) : undefined
-    } else {
-      contents = await $.fs.read(tokenPath)
-      present = contents != null
-    }
+    const present = await $.fs.exists(tokenPath)
+    const contents = present ? await $.fs.read(tokenPath) : undefined
     check(present && typeof contents === 'string' && /^[0-9a-f]{64}(?:\r?\n)?$/i.test(contents), invalidConfig)
     credential = contents.trim()
   } else check(printable(credential, 512) && credential.length >= 32, invalidConfig)
