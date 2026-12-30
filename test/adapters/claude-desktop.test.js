@@ -20,10 +20,20 @@ const pass = async event => event
 async function fixture(t) {
   const token = randomBytes(32).toString('hex')
   const store = new Store(':memory:')
-  const service = createRouterServer({ store, router: new Router(store), token })
-  t.after(async () => { await service.close(); store.close() })
-  const { port } = await service.listen(0)
-  assert.notEqual(port, 43129)
+  let service, port
+  for (let attempt = 0; attempt < 16; attempt++) {
+    service = createRouterServer({ store, router: new Router(store), token })
+    const address = await service.listen(0)
+    if (address.port >= 10240 && address.port !== 43129) {
+      port = address.port
+      break
+    }
+    await service.close()
+    service = undefined
+  }
+  t.after(async () => { await service?.close(); store.close() })
+  assert.ok(service && port >= 10240 && port <= 65535 && port !== 43129,
+    'test router did not receive a valid isolated port')
   const base = 'http://127.0.0.1:' + port
   const settings = { SESSWIRE_DESKTOP_TEST_URL: base, SESSWIRE_DESKTOP_TEST_TOKEN: token, SESSWIRE_DESKTOP_TEST_NAMESPACE: 'isolated' }
   const requests = []
