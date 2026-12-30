@@ -13,9 +13,10 @@ import { addPlugin, installed, isolated, known, runProduct, validatePlugin } fro
 
 const skippedOpenCode = 'Skipped OpenCode refresh. Existing files and registration were preserved. ' +
   'Check the plugin directory, settings and CLI, then run -Uninstall opencode and reinstall with -Products opencode.'
-const skippedDesktopServer = 'Skipped OpenCode Desktop server plugin refresh. Check the OpenCode CLI, settings and ' +
-  'original plugin files, then retry with -Products opencode-desktop to keep both integrations.'
-const skippedDesktop = 'Skipped OpenCode Desktop refresh. Check the original plugin directory and registration before retrying -Products opencode-desktop.'
+const desktopOption = platform => platform === 'darwin' ? '--products opencode-desktop' : '-Products opencode-desktop'
+const skippedDesktopServer = platform => 'Skipped OpenCode Desktop server plugin refresh. Check the OpenCode CLI, settings and ' +
+  'original plugin files, then retry with ' + desktopOption(platform) + ' to keep both integrations.'
+const skippedDesktop = platform => 'Skipped OpenCode Desktop refresh. Check the original plugin directory and registration before retrying ' + desktopOption(platform) + '.'
 const openCode = product => product === 'opencode' || product === desktop
 const refreshable = ['codex', 'opencode', desktop, 'copilot']
 const launcher = 'sesswire-qoder.mjs'
@@ -25,14 +26,14 @@ const names = {
   copilot: ['settings.json'], qoder: [launcher], opencode: entries, [desktop]: desktopEntries
 }
 
-function directories(root, env) {
+function directories(root, env, platform) {
   return {
     codex: resolve(env.CODEX_HOME || join(homedir(), '.codex')),
     claude: resolve(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')),
     copilot: resolve(env.COPILOT_HOME || join(homedir(), '.copilot')),
     qoder: join(root, 'bin'),
     opencode: openCodeDirectory(env),
-    get [desktop]() { return desktopDirectory(env) }
+    get [desktop]() { return desktopDirectory(env, platform) }
   }
 }
 
@@ -149,7 +150,7 @@ async function replace(file, value, expected, warn = console.warn) {
     if (file.product === desktop && file.name === 'init.js' && file.original === undefined &&
         await readFile(join(dirname(file.path), 'plugin.toml')) !== undefined) {
       warn('Preserved the custom OpenCode Desktop plugin.toml and init.js. ' +
-        'Back up and move the plugin folder outside the plugin directory before retrying -Products opencode-desktop.')
+        'Back up and move the plugin folder outside the plugin directory before retrying ' + desktopOption(process.platform) + '.')
       return
     }
     await rm(file.path, { force: true })
@@ -317,7 +318,7 @@ async function hasStatusResource(current) {
   catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
-async function readProductBackup(root, plan, env, record) {
+async function readProductBackup(root, plan, env, record, platform) {
   if (!/^products-[a-zA-Z0-9]+$/.test(plan?.backup)) throw new Error('Invalid product backup')
   const parent = join(root, 'backups')
   const dir = join(parent, plan.backup)
@@ -336,7 +337,7 @@ async function readProductBackup(root, plan, env, record) {
     throw new Error('Invalid product backup progress')
   }
   if (last === -1) return
-  const homes = directories(root, env)
+  const homes = directories(root, env, platform)
   // Check every path and backup before reverting any file. Never take a
   // destination path directly from a journal or follow a profile change.
   for (const [index, file] of files.entries()) {
@@ -413,22 +414,22 @@ async function checkOpenCodeRecovery(product, directory, before, attempted, env,
 
 // The integration record is always written last. An interrupted install may
 // have changed any prefix of the files, with no new registration visible yet.
-export async function recoverProducts(root, plan, { env = process.env, warn = console.warn, run = runProduct } = {}) {
+export async function recoverProducts(root, plan, { env = process.env, warn = console.warn, run = runProduct, platform = process.platform } = {}) {
   const record = await integrations(root)
-  const backup = await readProductBackup(root, plan, env, record)
+  const backup = await readProductBackup(root, plan, env, record, platform)
   if (!backup) return
   const { registry, products, attempted, registryAttempted } = backup
   const before = registry.original === undefined ? { products: {}, changes: [] } : JSON.parse(registry.original)
   const keep = new Set()
   for (const product of ['opencode', desktop]) {
     if (!products[product]) continue
-    try { await checkOpenCodeRecovery(product, directories(root, env)[product], before, attempted, env, run) }
+    try { await checkOpenCodeRecovery(product, directories(root, env, platform)[product], before, attempted, env, run) }
     catch { keep.add(product) }
   }
   if (keep.has('opencode')) {
-    warn(record.data.products[desktop] || before.products[desktop] ? skippedDesktopServer : skippedOpenCode)
+    warn(record.data.products[desktop] || before.products[desktop] ? skippedDesktopServer(platform) : skippedOpenCode)
   }
-  if (keep.has(desktop)) warn(skippedDesktop)
+  if (keep.has(desktop)) warn(skippedDesktop(platform))
   const restored = restoreRegistrations(registry, products, before, record, warn, keep)
   for (const file of attempted.toReversed()) {
     if (keep.has(file.product)) continue
@@ -458,19 +459,19 @@ export async function recoverProducts(root, plan, { env = process.env, warn = co
 }
 
 // Use a single pre-switch journal for both release-specific integrations.
-export async function withdrawIncompatible({ root, current, target, record, prepare, env }) {
+export async function withdrawIncompatible({ root, current, target, record, prepare, env, platform = process.platform }) {
   const withdrawCopilot = !!record.data.products.copilot && !await hasCopilotWrapper(target)
-  const remove = record.data.products[desktop] && !await supportsDesktop(target) ? [desktop] : []
+  const remove = record.data.products[desktop] && !await supportsDesktop(target, platform) ? [desktop] : []
   if (!withdrawCopilot && !remove.length) return
-  return configure({ root, current, record, prepare, env, selection: { install: {}, remove }, withdrawCopilot, rollbackWithdrawal: true })
+  return configure({ root, current, record, prepare, env, platform, selection: { install: {}, remove }, withdrawCopilot, rollbackWithdrawal: true })
 }
 
 // Validate all proposed files before the first replacement. Keep the rollback
 // function available until the router health check and release commit finish.
-export async function configure({ root, current, selection, record, prepare, rollback = false, withdrawCopilot = false, rollbackWithdrawal = false, env = process.env, run = runProduct, warn = console.warn }) {
+export async function configure({ root, current, selection, record, prepare, rollback = false, withdrawCopilot = false, rollbackWithdrawal = false, env = process.env, run = runProduct, warn = console.warn, platform = process.platform }) {
   const { install, remove, experimental } = selection
   const data = structuredClone(record.data)
-  const homes = directories(root, env)
+  const homes = directories(root, env, platform)
   const pending = []
   const products = new Set([...remove, ...Object.keys(install)])
   let serverSkipped = false
@@ -533,11 +534,11 @@ export async function configure({ root, current, selection, record, prepare, rol
         else if (removing) verifyDesktopProfile(files, changes)
         if (!removing) {
           if (!data.products.opencode) throw new Error('OpenCode Desktop requires the OpenCode server plugin.')
-          await prepareDesktop({ directory, current, files, changes, env, owned: !!data.products[product] })
+          await prepareDesktop({ directory, current, files, changes, env, platform, owned: !!data.products[product] })
         }
       } catch (error) {
         if (removing || install[desktop]) throw error
-        warn(skippedDesktop)
+        warn(skippedDesktop(platform))
         continue
       }
     } else if (product === 'opencode') {
@@ -556,7 +557,7 @@ export async function configure({ root, current, selection, record, prepare, rol
       } catch (error) {
         if (!automatic) throw error
         serverSkipped = true
-        warn(data.products[desktop] ? skippedDesktopServer : skippedOpenCode)
+        warn(data.products[desktop] ? skippedDesktopServer(platform) : skippedOpenCode)
         continue
       }
     } else files = await loadFiles(product, directory)

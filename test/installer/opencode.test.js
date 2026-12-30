@@ -10,6 +10,7 @@ import { activate, withInstallation } from '../../src/installer/releases.js'
 import { snapshot } from '../../src/installer/database.js'
 import { applyProducts, recoverDatabase } from '../../src/installer/upgrade.js'
 import { selectProducts } from '../../src/installer/selection.js'
+import { desktopDirectory, supportsDesktop } from '../../src/installer/opencode-desktop.js'
 
 const manual = { opencode: { autoJoin: false } }
 const other = { qoder: { autoJoin: false } }
@@ -358,13 +359,85 @@ const desktop = 'opencode-desktop'
 const both = { ...manual, [desktop]: { autoJoin: false } }
 async function desktopFixture(t, rooted = false) {
   const f = await fixture(t)
-  f.env.APPDATA = join(f.root, 'roaming')
-  f.env.USERPROFILE = join(f.root, 'user')
+  f.env.HOME = f.env.USERPROFILE = join(f.root, 'user')
+  f.env.APPDATA = process.platform === 'darwin' ? join(f.env.HOME, 'Library/Application Support') : join(f.root, 'roaming')
   if (rooted) f.env.RUNE_DIRS_ROOT = join(f.root, 'sandbox')
   const profile = rooted ? join(f.env.RUNE_DIRS_ROOT, 'data/rune-opencode') : join(f.env.APPDATA, 'rune-opencode.stable')
   const directory = join(profile, 'plugins/sesswire-desktop')
   return { ...f, profile, directory, init: join(directory, 'init.js'), manifest: join(directory, 'plugin.toml') }
 }
+
+test('macOS adds Desktop to CLI, refreshes, recovers and uninstalls only the window plugin', async t => {
+  const { root, env, apply, change, server, tui, current, run } = await fixture(t)
+  const mac = { platform: 'darwin' }
+  env.HOME = join(root, 'Mac 用户')
+  const profile = join(env.HOME, 'Library/Application Support/rune-opencode.stable')
+  const directory = join(profile, 'plugins/sesswire-desktop')
+  const init = join(directory, 'init.js')
+  const manifest = join(directory, 'plugin.toml')
+  await apply(manual)
+  await change(second, mac)
+  await missing(init)
+  const cli = await integrations(root)
+  let plan
+  await apply(both, [], { ...mac, prepare: p => { plan = p } })
+  assert.equal(toml.parse(await readFile(manifest, 'utf8')).version, '0.2.0-rc.1')
+  assert.ok((await readFile(init, 'utf8')).includes(JSON.stringify(join(current, 'src/adapters/opencode/desktop-helper.js'))))
+  assert.deepEqual((await integrations(root)).data.products, both)
+  await apply(both, [], { ...mac, prepare: () => assert.fail('repeat install wrote files') })
+  await recoverProducts(root, plan, { ...mac, env, run })
+  assert.equal((await integrations(root)).original, cli.original)
+  await missing(manifest)
+  await apply(both, [], mac)
+  await change(first, { ...mac, rollback: true })
+  assert.equal(toml.parse(await readFile(manifest, 'utf8')).version, '0.1.0')
+  await assert.rejects(apply({}, [desktop], { ...mac, env: { ...env, HOME: root } }), /profile changed/i)
+  await apply({}, [desktop], mac)
+  await missing(init)
+  await missing(manifest)
+  for (const path of [server, tui]) assert.match(await readFile(path, 'utf8'), /Plugin.define/)
+  assert.deepEqual((await integrations(root)).data.products, manual)
+})
+
+test('macOS checks the native profile and CLI fallback for duplicate Desktop registrations', async t => {
+  const { root, env, apply, server } = await fixture(t)
+  env.HOME = join(root, 'home')
+  env.APPDATA = join(root, 'not-mac')
+  const base = join(env.HOME, 'Library/Application Support')
+  const folder = join(base, 'rune-opencode.stable/plugins/sesswire-desktop')
+  assert.equal(desktopDirectory(env, 'darwin'), folder)
+  assert.throws(() => desktopDirectory({ HOME: 'relative' }, 'darwin'), /absolute/)
+  assert.throws(() => desktopDirectory({}, 'darwin'), /HOME/)
+  assert.equal(desktopDirectory({ RUNE_DIRS_ROOT: root }, 'darwin'), join(root, 'data/rune-opencode/plugins/sesswire-desktop'))
+  for (const parent of [join(env.HOME, '.config/opencode/plugins'), join(base, 'rune-opencode/plugins'),
+    join(base, 'rune-opencode.stable/plugins-override')]) {
+    const dir = join(parent, 'other')
+    await mkdir(dir, { recursive: true })
+    const file = join(dir, 'plugin.toml')
+    await writeFile(file, 'id = "sesswire-desktop"')
+    await assert.rejects(apply(both, [], { platform: 'darwin' }), /duplicate manifest ID/)
+    await missing(server)
+    await rm(file)
+  }
+})
+
+test('macOS refuses a redirected Library and gives shell instructions if Desktop refresh is skipped', async t => {
+  const { root, env, apply, warnings, server } = await fixture(t)
+  const mac = { platform: 'darwin' }
+  env.HOME = join(root, 'home')
+  const library = join(env.HOME, 'Library')
+  const target = join(root, 'other')
+  await mkdir(env.HOME)
+  await mkdir(target)
+  await symlink(target, library, 'junction')
+  await assert.rejects(apply(both, [], mac), /link|conflict/i)
+  await missing(server)
+  await rm(library, { recursive: true })
+  await apply(both, [], mac)
+  await writeFile(server, 'edited')
+  await apply({}, [], mac)
+  assert.match(warnings.at(-1), /--products opencode-desktop/)
+})
 
 test('Desktop adds a separate window plugin to an existing CLI and keeps its stable current path', async t => {
   const { root, apply, current, server, init, manifest, directory, env } = await desktopFixture(t)
@@ -392,7 +465,7 @@ test('Desktop adds a separate window plugin to an existing CLI and keeps its sta
   await apply(both)
   const reinstall = await integrations(root)
   assert.deepEqual(reverseMigration(reinstall, plan, () => {}).remove, [])
-  await assert.rejects(apply({}, [desktop], { env: { ...env, APPDATA: join(root, 'elsewhere') } }), /profile changed/i)
+  await assert.rejects(apply({}, [desktop], { env: { ...env, HOME: root, APPDATA: join(root, 'elsewhere') } }), /profile changed/i)
   await apply({}, [], { selection: await selectProducts({ uninstall: 'opencode' }, { existing: both }) })
   await missing(init)
   await missing(manifest)
@@ -613,6 +686,10 @@ test('rollback withdraws Desktop before switching to a release with a helper but
   assert.equal((await integrations(root)).original, record.original)
   await mkdir(join(target, 'src/installer'))
   await writeFile(join(target, 'src/installer/opencode-desktop.js'), '// supported')
+  assert.equal(await supportsDesktop(target, 'win32'), true)
+  assert.equal(await supportsDesktop(target, 'darwin'), false)
+  await writeFile(join(target, 'src/installer/opencode-macos.js'), '// macOS support')
+  assert.equal(await supportsDesktop(target, 'darwin'), true)
   await withdraw()
   assert.equal(plans.length, 1)
 })
@@ -666,7 +743,7 @@ test('interrupted CLI refresh recommends the Desktop installer when both plugins
   await recoverProducts(root, saved, { env, run, warn: msg => warnings.push(msg) })
   assert.deepEqual((await integrations(root)).data.products, both)
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /CLI.*-Products opencode-desktop/)
+  assert.match(warnings[0], /CLI.*-(Products|-products) opencode-desktop/)
   assert.doesNotMatch(warnings[0], /-Uninstall opencode|-Products opencode(?!-desktop)/)
 })
 
@@ -680,7 +757,7 @@ test('a damaged CLI prevents automatic Desktop updates and an edited manifest ke
   await change(second)
   assert.deepEqual(await readFile(init), content)
   assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /Skipped OpenCode Desktop.*CLI.*-Products opencode-desktop/)
+  assert.match(warnings[0], /Skipped OpenCode Desktop.*CLI.*-(Products|-products) opencode-desktop/)
   assert.doesNotMatch(warnings[0], /-Uninstall opencode|-Products opencode(?!-desktop)/)
   const edited = await readFile(manifest, 'utf8') + '# custom\n'
   await writeFile(manifest, edited)

@@ -1,5 +1,6 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, resolve } from 'node:path'
+import { macDesktopApp } from './opencode-macos.js'
 
 const desktop = 'opencode-desktop'
 const products = ['codex', 'claude', 'copilot', 'qoder', 'opencode', desktop]
@@ -9,15 +10,16 @@ const notices = {
   [desktop]: 'OpenCode Desktop (experimental) also installs the CLI plugin. Review process and server-write in Desktop, then call sesswire_join in each new main session.'
 }
 
-export function productCommand(product) {
+export function productCommand(product, { platform = process.platform, env = process.env, applications } = {}) {
   if (product === desktop) {
-    if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return
-    const file = resolve(process.env.LOCALAPPDATA, 'Programs/@opencode-aidesktop/opencode-desktop.exe')
+    if (platform === 'darwin') return macDesktopApp(env.HOME, applications)
+    if (platform !== 'win32' || !env.LOCALAPPDATA) return
+    const file = resolve(env.LOCALAPPDATA, 'Programs/@opencode-aidesktop/opencode-desktop.exe')
     if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file
     return
   }
-  const folders = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
-  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
+  const folders = (env.PATH ?? '').split(delimiter).filter(Boolean)
+  const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
   const command = product === 'qoder' ? 'qodercli' : product
   for (const folder of folders) {
     for (const ext of extensions) {
@@ -80,13 +82,13 @@ export async function selectProducts(values, { ask, detected, existing = {}, pla
 
   const interactive = interactiveInstall(values, ask)
   const disabled = values['no-auto-join'] === undefined ? [] : list(values['no-auto-join'], 'no-auto-join')
-  const selected = interactive ? detected ?? products.filter(productCommand)
+  const selected = interactive ? detected ?? products.filter(name => productCommand(name, { platform }))
     : values.products === undefined ? disabled : list(values.products, 'products')
   if (disabled.some(name => !selected.includes(name))) throw new Error('--no-auto-join must be a subset of --products.')
   if (accept && !selected.includes('copilot')) throw new Error('--accept-experimental requires Copilot.')
   for (const name of selected) {
     if (name === desktop) {
-      if (platform !== 'win32') throw new Error('OpenCode Desktop installation currently requires Windows.')
+      if (platform !== 'win32' && platform !== 'darwin') throw new Error('OpenCode Desktop installation requires Windows or macOS.')
       if (interactive && !result.install.opencode) continue
     }
     const prior = existing[name]

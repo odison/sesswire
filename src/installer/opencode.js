@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readOptional } from './files.js'
 import { readJson } from './json.js'
@@ -30,6 +30,8 @@ export async function checkPluginPath(directory, desktop = false) {
     const profile = dirname(dirname(directory))
     // A rooted Drive profile has an additional data/ segment beneath the supplied root.
     paths.unshift(dirname(profile), profile)
+    // The macOS stable profile has one more ancestor below HOME.
+    if (basename(dirname(profile)) === 'Application Support') paths.unshift(dirname(dirname(profile)))
   }
   for (const path of paths) {
     const entry = await stat(path)
