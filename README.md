@@ -13,7 +13,7 @@
 
 **Designed by Codex and Claude Code.**
 
-**[0.2.0 release notes](docs/releases/0.2.0.md#english)** · Search message history by date, filter sessions by product and try the experimental Windows OpenCode Desktop integration.
+**[0.4.0 release notes](docs/releases/0.4.0.md#english)** · Edit local session nicknames from the web console. The Codex App resume path and desktop integrations remain separately documented experiments.
 
 ## Why Sesswire?
 
@@ -331,7 +331,7 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 
 ## Roadmap
 
-**0.4 workstream — edit nicknames in the web console.** The local console now has an administrator-unlock control for setting, changing or clearing a local session's nickname directly in the session list. The list and search refresh with the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history stay unchanged. This is part of the 0.4 workstream and is not included in the 0.3 installation.
+**0.4.0 — edit nicknames in the web console.** The local console has an administrator-unlock control for setting, changing or clearing a local session's nickname directly in the session list. The list and search refresh with the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history stay unchanged. Invalid-token recovery preserves drafts until the operator unlocks again.
 
 | Stage | Milestone |
 | --- | --- |
