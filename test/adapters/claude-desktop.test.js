@@ -268,7 +268,7 @@ test('transport diagnostics are private, and a lost send response never causes a
   assert.deepEqual(await a.call('leave'), { deny: 'router-request-failed' })
 })
 
-for (const issue of ['uuid', 'wrong tool', 'child', 'call id', 'error', 'body', 'denied', 'switch', 'throw', 'lost receipt']) {
+for (const issue of ['uuid', 'wrong tool', 'child', 'call id', 'error', 'body', 'denied', 'switch', 'throw', 'lost receipt', 'lost test environment']) {
   test('missing reliable receipt stays unknown without replay after ' + issue, async t => {
     const { a, chat, delivery, id, requests } = await pair(t)
     const original = a.id
@@ -283,6 +283,11 @@ for (const issue of ['uuid', 'wrong tool', 'child', 'call id', 'error', 'body', 
     if (issue === 'lost receipt') {
       // Simulate failure before the result can leave the plugin.
       a.settings.SESSWIRE_DESKTOP_TEST_URL = 'invalid'
+    }
+    if (issue === 'lost test environment') {
+      // Even matching ordinary settings cannot authorize an isolated receipt.
+      a.settings = { SESSWIRE_URL: a.settings.SESSWIRE_DESKTOP_TEST_URL, SESSWIRE_TOKEN: a.settings.SESSWIRE_DESKTOP_TEST_TOKEN,
+        SESSWIRE_NAMESPACE: a.settings.SESSWIRE_DESKTOP_TEST_NAMESPACE }
     }
     let calls = 0
     const append = () => a.append(row, async () => {
