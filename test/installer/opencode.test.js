@@ -694,6 +694,32 @@ test('rollback withdraws Desktop before switching to a release with a helper but
   assert.equal(plans.length, 1)
 })
 
+test('macOS rollback to 0.4.0 withdraws only Desktop and can recover both window files', async t => {
+  const { root, current, env, apply, server, tui, run } = await fixture(t)
+  const platform = 'darwin'
+  env.HOME = join(root, 'home')
+  const directory = desktopDirectory(env, platform)
+  const target = join(root, 'app/versions', second)
+  await mkdir(join(target, 'src/installer'))
+  await writeFile(join(target, 'src/installer/opencode-desktop.js'), '// Windows only')
+  const contents = paths => Promise.all(paths.map(path => readFile(path)))
+  await apply(manual, [], { platform })
+  const cli = await integrations(root)
+  const cliFiles = await contents([server, tui])
+  await apply(both, [], { platform })
+  const record = await integrations(root)
+  const files = ['init.js', 'plugin.toml'].map(name => join(directory, name))
+  const desktopFiles = await contents(files)
+  let plan
+  await withdrawIncompatible({ root, current, target, env, platform, record, prepare: value => { plan = value } })
+  for (const path of files) await missing(path)
+  assert.equal((await integrations(root)).original, cli.original)
+  assert.deepEqual(await contents([server, tui]), cliFiles)
+  await recoverProducts(root, plan, { env, run, platform })
+  assert.equal((await integrations(root)).original, record.original)
+  assert.deepEqual(await contents(files), desktopFiles)
+})
+
 test('a later Desktop opt-in keeps the CLI dependency during migration rollback and recovery', async t => {
   const { root, env, apply, init, server } = await desktopFixture(t)
   const selection = { install: manual, remove: [] }

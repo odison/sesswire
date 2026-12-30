@@ -12,6 +12,8 @@ export function macDesktopApp(home, applications = '/Applications') {
   const folders = home && isAbsolute(home) ? [join(home, 'Applications'), applications] : [applications]
   for (const folder of folders) {
     const app = join(folder, 'OpenCode.app')
-    if (statSync(join(app, 'Contents', 'Info.plist'), { throwIfNoEntry: false })?.isFile()) return app
+    try {
+      if (statSync(join(app, 'Contents', 'Info.plist'), { throwIfNoEntry: false })?.isFile()) return app
+    } catch { /* Optional discovery must not block other applications or products. */ }
   }
 }
