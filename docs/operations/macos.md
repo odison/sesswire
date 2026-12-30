@@ -110,9 +110,38 @@ copilot
 
 确认扩展启动后，请模型调用 `sesswire_join`，报告短码和加入状态。
 
+<a id="opencode-desktop"></a>
+
+### OpenCode Desktop 2.7.0 稳定版（实验性，待 Mac 实机验证）
+
+只选过 `opencode` 的用户已有 CLI 和服务端插件。常规升级不会自动加装窗口插件，打开桌面端时也就不会出现它的首次授权提示。**Sesswire 0.4.0 发布版只允许在 Windows 安装窗口插件。** 下列命令需使用含 Mac 适配的源码版本。
+
+1. 保存工作并用 ⌘Q 退出 OpenCode。已有独立安装时，先按[升级说明](#upgrade)备份并停止 Sesswire 服务。确认同意升级数据库后，使用原来的普通用户，在干净的新版源码根目录执行以下命令。首次安装且没有旧数据库时，省略 `--confirm-upgrade`。
+
+   ```sh
+   opencode --version
+   sh ./install.sh --products opencode-desktop --confirm-upgrade
+   ```
+
+2. 此选项同时安装或核对 CLI 和服务端插件。交互安装时，先选择 OpenCode，再选择桌面插件。安装器会检查 `~/Applications` 和 `/Applications` 下的 `OpenCode.app`。放在其他位置时可直接用上面的命令。
+3. 按第 1 节检查 Sesswire 服务。如果安装器没有自动恢复后台服务，在运行目录执行 `npm run start:background`。重新打开 OpenCode Desktop，核对 Sesswire 的插件来源、`process` 和 `server-write` 两项权限，确认后再启用。安装器不会代为授权。
+4. 不开交互式 CLI，保持 OpenCode 本机服务运行。在一个新的本地主会话里输入“请调用 `sesswire_join`，再调用 `sesswire_identity`，报告短码、joined 和 online”。两项均为 `true` 后，保持标签页打开，按第 5 节验证收发和关联回复。
+
+**没有授权提示或出现 `opencode-no-open-window` 时**，先核对窗口插件的两个文件。已有授权时可能不会重复提示。
+
+```sh
+plugin="$HOME/Library/Application Support/rune-opencode.stable/plugins/sesswire-desktop"
+if [ -n "${RUNE_DIRS_ROOT:-}" ]; then
+  plugin="$RUNE_DIRS_ROOT/data/rune-opencode/plugins/sesswire-desktop"
+fi
+ls -l "$plugin/init.js" "$plugin/plugin.toml"
+```
+
+若设置了 `RUNE_DIRS_ROOT`，请让安装器和桌面端使用同一个绝对路径。检查是否使用了稳定版、原来的用户和本机主会话。不要手动删除已登记或自行编辑过的插件。仅撤下窗口插件用 `sh ./install.sh --uninstall opencode-desktop`，CLI 会保留。回退到 0.4.0 时也会先撤下未改动的窗口插件，重新升级后需再次选装。
+
 ## 5. 验证往返并停止
 
-把 `@ABCDE` 换成 Claude Code 或 Copilot 的实际短码，在 Codex 中输入以下请求。
+把 `@ABCDE` 换成接收会话的实际短码，在 Codex 中输入以下请求。
 
 ```text
 调用一次 sesswire_send，target 为 @ABCDE，body 为“PING MAC-01。请用 Sesswire 的回复工具关联本条消息，只回复一次 PONG MAC-01。”收到回复后报告正文和消息 ID，不再回信。

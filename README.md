@@ -50,7 +50,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | GitHub Copilot in VS Code | Experimental | Tool results. Persistent display unverified. | Automatic / manual | Chats that load the Copilot CLI extension follow its auto-join setting. Call `sesswire_join` to join manually. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
 | OpenCode CLI | Experimental | MCP tool results | Manual | Call `sesswire_join` in each new interactive root session. Child sessions and one-shot runs cannot join independently. |
-| OpenCode Desktop 2.6.7 | Experimental on Windows | Native tool results | Manual | Select [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop) and approve the window plugin in Desktop. No terminal session needs to stay open. |
+| OpenCode Desktop | Experimental on Windows 2.6.7, macOS 2.7.0 awaits device testing | Native tool results | Manual | Select `opencode-desktop` and approve the window plugin in Desktop. See [Windows](docs/getting-started/install.md#opencode-desktop) or [macOS](docs/operations/macos.md#opencode-desktop). |
 | CodeBuddy | Probe only | Not available | Not available | Native MCP and hook probes exist, but no supported send/reply adapter. |
 
 See the [compatibility matrix](docs/harness-compatibility.md) for verification criteria and integration limits.
@@ -125,14 +125,16 @@ Windows examples:
 .\install.ps1 -Products qoder
 ```
 
-macOS examples:
+On macOS, [back up your data and stop the router](docs/operations/macos.md#upgrade) before adding an integration. With an existing database, append `--confirm-upgrade` to your chosen command once you agree to the upgrade. If you previously selected only `opencode`, [add the window plugin separately](docs/operations/macos.md#opencode-desktop). The 0.4.0 release does not include the Mac desktop installer option.
 
 ```sh
 sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
+sh ./install.sh --products opencode
+sh ./install.sh --products opencode-desktop
 ```
 
-Copilot requires accepting its experimental features. Choose one OpenCode command. The `opencode` option installs the CLI and server plugins. The `opencode-desktop` option includes both and adds the Windows desktop plugin. Both options require `opencode` on PATH. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
+Copilot requires accepting its experimental features. Choose one OpenCode command. The `opencode` option installs the CLI and server plugins. The `opencode-desktop` option includes both and adds the desktop window plugin. Both options require `opencode` on PATH. To remove one adapter, use [the uninstall option](docs/getting-started/install.md#uninstall).
 
 ### 2. Join sessions
 

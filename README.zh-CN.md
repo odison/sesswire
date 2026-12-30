@@ -49,7 +49,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | VS Code 中的 GitHub Copilot | 实验性 | 工具结果，常驻状态展示待验证 | 自动 / 手动 | 加载 Copilot CLI 扩展的聊天沿用其自动加入设置。手动加入时调用 `sesswire_join`。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
-| OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 选择 [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop)，在桌面端批准窗口插件。无需保持终端会话。 |
+| OpenCode Desktop | Windows 2.6.7 实验性，macOS 2.7.0 待实机验证 | 原生工具结果 | 手动 | 选择 `opencode-desktop`，并在桌面端授权。见 [Windows](docs/getting-started/install.md#opencode-desktop) 和 [macOS](docs/operations/macos.md#opencode-desktop)。 |
 | CodeBuddy | 探针阶段 | 暂无 | 暂不可用 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器。 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -124,14 +124,16 @@ Windows 示例：
 .\install.ps1 -Products qoder
 ```
 
-macOS 示例：
+macOS 加装前请先按[升级说明](docs/operations/macos.md#upgrade)备份并停服。已有数据库时，确认同意升级后在所选命令末尾加上 `--confirm-upgrade`。只装过 `opencode` 的用户仍需[单独加装窗口插件](docs/operations/macos.md#opencode-desktop)。这项 Mac 适配尚未包含在 0.4.0 发布版中。
 
 ```sh
 sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
+sh ./install.sh --products opencode
+sh ./install.sh --products opencode-desktop
 ```
 
-Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装 Windows 桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
+Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
 ### 2. 会话接入
 
