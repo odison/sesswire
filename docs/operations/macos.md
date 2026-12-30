@@ -112,9 +112,11 @@ copilot
 
 <a id="opencode-desktop"></a>
 
-### OpenCode Desktop 2.7.0 稳定版（实验性，待 Mac 实机验证）
+### OpenCode Desktop 2.7.0 稳定版（实验性）
 
 只选过 `opencode` 的用户已有 CLI 和服务端插件。常规升级不会自动加装窗口插件，打开桌面端时也就不会出现它的首次授权提示。**Sesswire 0.4.0 发布版只允许在 Windows 安装窗口插件。** 下列命令需使用含 Mac 适配的源码版本。
+
+**Mac 实测范围**　在 Apple 芯片的 Mac 上，使用临时目录验证了窗口插件的加装、重复配置和单独移除。测试预先启动独立的 OpenCode 本机服务，再用无界面模式检查桌面端。它找到了窗口插件，授权提示列出 `process` 和 `server-write`，默认焦点在“稍后”按钮上。测试未点击授权。日常安装、可见窗口中的授权、桌面端自行启动服务和独立收发仍待验证。
 
 1. 保存工作并用 ⌘Q 退出 OpenCode。已有独立安装时，先按[升级说明](#upgrade)备份并停止 Sesswire 服务。确认同意升级数据库后，使用原来的普通用户，在干净的新版源码根目录执行以下命令。首次安装且没有旧数据库时，省略 `--confirm-upgrade`。
 
@@ -126,6 +128,14 @@ copilot
 2. 此选项同时安装或核对 CLI 和服务端插件。交互安装时，先选择 OpenCode，再选择桌面插件。安装器会检查 `~/Applications` 和 `/Applications` 下的 `OpenCode.app`。放在其他位置时可直接用上面的命令。
 3. 按第 1 节检查 Sesswire 服务。如果安装器没有自动恢复后台服务，在运行目录执行 `npm run start:background`。重新打开 OpenCode Desktop，核对 Sesswire 的插件来源、`process` 和 `server-write` 两项权限，确认后再启用。安装器不会代为授权。
 4. 不开交互式 CLI，保持 OpenCode 本机服务运行。在一个新的本地主会话里输入“请调用 `sesswire_join`，再调用 `sesswire_identity`，报告短码、joined 和 online”。两项均为 `true` 后，保持标签页打开，按第 5 节验证收发和关联回复。
+
+**确认会话使用哪个入口**　同一段对话可以在桌面端打开，同时由 CLI 接收消息。在这台 Mac 的 Sesswire 运行目录执行下列命令，按短码找到在线会话，查看该行末尾的名称。
+
+```sh
+node src/cli/index.js sessions --limit 500
+```
+
+`OpenCode CLI` 表示当前由终端接入，收信时需保持终端会话打开。`OpenCode Desktop` 表示已通过窗口插件接入。验证桌面端独立收发时，请按第 4 步新建会话，避免两个入口同时打开同一会话。
 
 **没有授权提示或出现 `opencode-no-open-window` 时**，先核对窗口插件的两个文件。已有授权时可能不会重复提示。
 

@@ -254,7 +254,7 @@ node .\tools\probes\native\copilot-idle.mjs
 
 #### OpenCode Desktop 2.6.7（Windows 实验性）
 
-Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md#opencode-desktop)。macOS 桌面端仍待实机验证。以下命令用于 Windows。
+Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md#opencode-desktop)。Mac 实机已在无界面模式下验证插件发现和授权提示，桌面端独立收发仍待验证。以下命令用于 Windows。
 
 先确认 `opencode --version` 可以运行。测试使用 Windows 稳定版 Desktop 和 CLI 2.6.7。保存工作并退出 OpenCode 后，在干净的仓库根目录运行以下命令。已有旧版 Sesswire 服务或数据库时，先按本文的升级流程操作。
 
