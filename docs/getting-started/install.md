@@ -254,7 +254,7 @@ node .\tools\probes\native\copilot-idle.mjs
 
 #### OpenCode Desktop 2.6.7（Windows 实验性）
 
-Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md#opencode-desktop)。Mac 实机已在无界面模式下验证插件发现和授权提示，桌面端独立收发仍待验证。以下命令用于 Windows。
+Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md#opencode-desktop)。Mac 实机已在隔离的无界面模式下验证授权、手动加入和双向收发，可见窗口仍待验证。以下命令用于 Windows。
 
 先确认 `opencode --version` 可以运行。测试使用 Windows 稳定版 Desktop 和 CLI 2.6.7。保存工作并退出 OpenCode 后，在干净的仓库根目录运行以下命令。已有旧版 Sesswire 服务或数据库时，先按本文的升级流程操作。
 
@@ -282,7 +282,7 @@ Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md
 2. 重新打开桌面端，确认已启用 Sesswire。在本机服务上新建或切换到一个主会话，保持该标签页打开。子会话和远端会话无法独立加入。
 3. 关闭交互式 CLI，保留本机后台服务。让桌面端模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
 
-Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。macOS Desktop 仍待验证。
+Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。
 
 回退到不识别窗口插件的旧版时，安装器会在切换版本前撤销未改动的窗口插件。若插件有改动，回退会停止。请先备份并检查自定义文件，按第 7 节单独卸载桌面接入后再重试。重新升级后需再次选择 `opencode-desktop`。
 

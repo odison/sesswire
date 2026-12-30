@@ -49,7 +49,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | VS Code 中的 GitHub Copilot | 实验性 | 工具结果，常驻状态展示待验证 | 自动 / 手动 | 加载 Copilot CLI 扩展的聊天沿用其自动加入设置。手动加入时调用 `sesswire_join`。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
-| OpenCode Desktop | Windows（2.6.7）实验性。macOS（2.7.0）已在无界面模式下验证插件发现和授权提示。 | 原生工具结果 | 手动 | 选择 `opencode-desktop`，并在桌面端授权。见 [Windows](docs/getting-started/install.md#opencode-desktop) 和 [macOS](docs/operations/macos.md#opencode-desktop)。 |
+| OpenCode Desktop | 实验性。已验证双向收发，Windows 用 OpenCode 2.6.7 可见窗口，macOS 用 OpenCode 2.7.0 无界面模式。 | 原生工具结果 | 手动 | 选择 `opencode-desktop`，并在桌面端授权。见 [Windows](docs/getting-started/install.md#opencode-desktop) 和 [macOS](docs/operations/macos.md#opencode-desktop)。 |
 | CodeBuddy | 探针阶段 | 暂无 | 暂不可用 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器。 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -152,7 +152,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 - **[VS Code 中的 Copilot](docs/getting-started/install.md#copilot-vscode)** 可调用 `sesswire_identity` 查看短码和加入状态。Windows 上已验证自动和手动加入，聊天窗口双向收发仍待验证。
 - **OpenCode CLI** 的每个新交互式主会话都要手动加入。如果只安装了 `opencode`，收信时需要保持终端会话打开。
 - **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
-- **OpenCode Desktop 2.7.0（macOS）** 需使用含 Mac 适配的版本[加装窗口插件](docs/operations/macos.md#opencode-desktop)。授权后，在新的本地主会话中使用下方提示词，再到本机会话列表核对短码对应的名称是否为 `OpenCode Desktop`。Mac 上关闭交互式 CLI 后能否独立收发仍待验证。
+- **OpenCode Desktop 2.7.0（macOS）** 需使用含 Mac 适配的版本[加装窗口插件](docs/operations/macos.md#opencode-desktop)。授权后，在新的本地主会话中使用下方提示词，再到本机会话列表核对短码对应的名称是否为 `OpenCode Desktop`。保持 OpenCode 本机服务运行。[无界面实测](docs/harness-compatibility.md#opencode-desktop-verification)中，无需打开交互式 CLI 就能收发消息。Mac 可见窗口仍待验证。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
 如果 OpenCode 桌面端能看到 `sesswire_join`，调用时却报 `opencode-no-open-window`，请按 [Windows](docs/getting-started/install.md#opencode-no-open-window) 或 [macOS](docs/operations/macos.md#opencode-desktop) 指南检查桌面插件。单独升级 OpenCode 不会给已有的 Sesswire 安装补上桌面插件。

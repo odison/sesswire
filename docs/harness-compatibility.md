@@ -2,7 +2,7 @@
 
 Compatibility is tracked by evidence, not by whether a product can start an MCP server. A harness is considered compatible only when Sesswire can identify the right native session, deliver to that existing session, and report the handoff boundary honestly.
 
-Status in this document is current as of December 28, 2026.
+Last updated December 30, 2026.
 
 ## Support levels
 
@@ -25,7 +25,8 @@ Status in this document is current as of December 28, 2026.
 | GitHub Copilot in VS Code | [Chats that load the Copilot CLI extension](getting-started/install.md#copilot-vscode) | Experimental | Verified automatic and manual join and identity lookup on Windows. Two-way chat delivery and a persistent status display remain unverified. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |
 | OpenCode CLI | [TUI and server plugins](getting-started/install.md#opencode) | Experimental | Explicit join. Shared tabs affect background availability. |
-| OpenCode Desktop 2.6.7 | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows `-Products opencode-desktop` includes CLI and server plugins. After first-run approval in a visible window, two tabs exchanged messages with the local service running and no interactive CLI. |
+| OpenCode Desktop 2.6.7 (Windows) | [Window plugin and local service](getting-started/install.md#opencode-desktop) | Experimental | Windows `-Products opencode-desktop` includes CLI and server plugins. After first-run approval in a visible window, two tabs exchanged messages with the local service running and no interactive CLI. |
+| OpenCode Desktop 2.7.0 (macOS) | [Window plugin and local service](operations/macos.md#opencode-desktop) | Experimental | Two headless Desktop sessions exchanged messages without an interactive CLI. Visible windows and automatic service startup remain unverified. |
 | CodeBuddy | MCP and PostToolUse Hook probes | Probe | Native identity and approval behavior have been probed; no maintained Sesswire send/reply adapter is published. |
 | Other MCP-capable CLIs | Product-specific MCP or CLI adapter | Planned | Need proof of stable session identity and inbound delivery to an existing session. |
 | Other desktop IDE agents | Plugin, Hook, SDK, or native channel | Planned | Each product needs a supported, authenticated message injection boundary. |
@@ -54,7 +55,7 @@ If a session is still closing, reopening it waits for the previous client to rel
 
 ### OpenCode Desktop verification
 
-The Windows tests started the local OpenCode service with `opencode serve` before launching Desktop. No interactive CLI session was running. Whether Desktop can start the service automatically remains unverified.
+The Windows and macOS tests started the local OpenCode service with `opencode serve` before launching Desktop. No interactive CLI session was running. Whether Desktop can start the service automatically remains unverified.
 
 On December 28, 2026, the [Windows acceptance test](../tools/acceptance/opencode/README.md#test-the-windows-desktop-runtime) ran two native OpenCode Desktop 2.6.7 processes in headless Drive mode against a local service, a temporary router and a scripted model. The development plugin directory supplied the window plugin. All nine tools and four linked PING/PONG exchanges passed, including a busy receiver, zero delivery attempts after closing its window, and recovery under its original shortcode. A background tab received a message and replied. The same foreground tab was active before and after the exchange. The test did not continuously monitor input focus. Closing the background tab removed its binding.
 
@@ -65,6 +66,10 @@ A separate Windows run launched one Desktop window without Drive, using a dispos
 The [Windows installer test](../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test) verified discovery from the regular plugin directory, then enabled copies of the installed plugin in two disposable Drive profiles through the native `process` and `server-write` prompt. It repeated the delivery checks, removed Desktop while preserving the CLI, and verified removal of both integrations.
 
 A separate assisted run used the installer and a visible Windows Desktop window with a disposable profile. Desktop found Sesswire in the regular plugin directory. Only the tab driver came from a development directory. The Desktop log recorded the plugin waiting for approval and then saved it as enabled. The script left that decision to the operator. Two tabs completed the same four exchanges against an isolated local service and scripted model without opening an interactive CLI. The window responded before and after the exchanges. Removing Desktop preserved the CLI entries. The test then reinstalled the plugin, removed both integrations and verified that the temporary router released its port. This run did not test a hosted model or macOS Desktop.
+
+On December 30, 2026, two OpenCode Desktop 2.7.0 processes ran in headless Drive mode on macOS 26.6.1 (Apple silicon) with Node.js 25.9.0. The test adapted the Windows harness in a temporary checkout. Each isolated profile loaded the installer-generated plugin from its regular plugin directory and approved only `process` and `server-write`. Only the tab driver used a development directory. Both sessions joined explicitly, reported distinct shortcodes and appeared as `OpenCode Desktop` on the temporary router.
+
+A scripted local model completed four linked PING/PONG exchanges. Each of the eight messages had one delivery attempt and appeared once in the intended native transcript. The test covered a busy receiver, a background reply, and zero attempts while the recipient window was closed. Reopening restored the shortcode and delivered the pending message once. The same tab was active before and after the background exchange. The test did not continuously monitor input focus or exercise a visible Mac window, a hosted model or cross-machine delivery.
 
 Three limits apply.
 
