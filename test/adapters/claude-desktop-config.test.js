@@ -168,6 +168,21 @@ test('explicit test settings take precedence and cannot fall back even after all
   assert.equal(host.lookups.some(key => Object.hasOwn(override, key) || key === 'LOCALAPPDATA'), false)
 })
 
+test('test settings accept every usable router port except the production port', async () => {
+  const lowPort = 10000
+  const host = await desktop({
+    ...isolated,
+    SESSWIRE_DESKTOP_TEST_URL: 'http://127.0.0.1:' + lowPort
+  })
+  await observed(host, lowPort, 'isolated', isolated.SESSWIRE_DESKTOP_TEST_TOKEN)
+
+  const deniedHost = await desktop({
+    ...isolated,
+    SESSWIRE_DESKTOP_TEST_URL: 'http://127.0.0.1:43129'
+  })
+  await denied(deniedHost, 'desktop-test-config-invalid')
+})
+
 test('even one empty test setting prevents access to installed files and regular overrides', async () => {
   for (const key of Object.keys(isolated)) {
     const host = await desktop({ ...override, [key]: '' })

@@ -104,8 +104,8 @@ async function config($, state) {
     state.isolated ??= isolated
     check(state.isolated === isolated, invalidConfig)
     if (!isolated) return await installedConfig($)
-    const port = typeof base === 'string' && Number(/^http:\/\/127\.0\.0\.1:([1-9][0-9]{4})$/.exec(base)?.[1])
-    check(port >= 10240 && port <= 65535 && port !== 43129 && printable(namespace, 128) &&
+    const port = typeof base === 'string' && Number(/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(base)?.[1])
+    check(Number.isInteger(port) && port >= 1 && port <= 65535 && !unusablePorts.has(port) && port !== 43129 && printable(namespace, 128) &&
       printable(token, 512) && token.length >= 32, 'desktop-test-config-invalid')
     return { base, token, namespace }
   } catch {
