@@ -14,6 +14,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     'connection-error', 'observation', 'node-id', 'session-count', 'joined-count', 'online-count', 'message-count', 'refresh-button', 'logout-button', 'delivery-counts',
     'session-window', 'message-window', 'session-filter-count', 'session-search', 'session-product-filter', 'session-state-filter',
     'reset-sessions', 'sessions-prev', 'sessions-next', 'session-list', 'remote-session-list', 'remote-session-count',
+    'nickname-unlock-button', 'nickname-unlock-form', 'nickname-admin-token', 'nickname-unlock-cancel', 'nickname-feedback',
     'local-sessions-tab', 'remote-sessions-tab', 'local-sessions-panel', 'remote-sessions-panel', 'message-list', 'message-search',
     'message-session-filter', 'message-state-filter', 'message-filter-count', 'load-older-messages',
     'message-dates', 'custom-dates', 'message-from', 'message-to', 'date-error', 'reset-messages', 'latest-messages', 'newer-messages',
@@ -37,6 +38,9 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let remoteTab = false
   let localPending = false
   let messagesPending = false
+  let renameAccess = null
+  const nicknameDrafts = new Map()
+  let sessionCards = new Map()
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
   const local = blankSessionFilter()
   const remote = blankSessionFilter()
@@ -71,6 +75,54 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function setNotice(node, visible, text) {
     node.hidden = !visible
     node.textContent = visible ? text : ''
+  }
+
+  function nicknameFeedback(text, failed = false) {
+    ui['nickname-feedback'].hidden = !text
+    ui['nickname-feedback'].textContent = text || ''
+    ui['nickname-feedback'].classList.toggle('error-banner', failed)
+  }
+
+  function showNicknameUnlock(show = true) {
+    ui['nickname-unlock-form'].hidden = !show
+    if (show) ui['nickname-admin-token'].focus()
+    else ui['nickname-admin-token'].value = ''
+  }
+
+  function lockNicknames({ preserveDrafts = false } = {}) {
+    renameAccess?.controller.abort()
+    renameAccess = null
+    if (!preserveDrafts) nicknameDrafts.clear()
+    clearSessionCards()
+    showNicknameUnlock(false)
+    ui['nickname-unlock-button'].textContent = '解锁改名'
+    nicknameFeedback('')
+    if (!remoteTab) showSessions()
+  }
+
+  async function renameSession(address, nickname, signal) {
+    if (signal.aborted) return
+    const response = await fetch('/v1/admin/session/rename', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + renameAccess.token },
+      body: JSON.stringify({ address, nickname }),
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (signal.aborted) return
+    if (response.status === 401) {
+      lockNicknames({ preserveDrafts: true })
+      nicknameFeedback(nicknameDrafts.size
+        ? '管理令牌无效，请重新解锁。未保存草稿已保留。'
+        : '管理令牌无效，请重新解锁。', true)
+      showNicknameUnlock(true)
+      return
+    }
+    if (!response.ok) throw new Error(result.error || 'rename-failed')
+    nicknameFeedback(`昵称已${result.nickname ? '设置为「' + result.nickname + '」' : '清除'}。`)
+    requestRefresh()
+    return true
   }
 
   function emptyState(text) {
@@ -119,33 +171,103 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     }
   }
 
+  function clearSessionCards() {
+    sessionCards.clear()
+    ui['session-list'].replaceChildren()
+  }
+
+  function createSessionCard(address) {
+    const card = element('article', null, 'session-card')
+    const heading = element('div', null, 'session-heading')
+    const meta = element('div', null, 'session-meta')
+    const project = element('p', null, 'session-project')
+    const heartbeat = element('p', null, 'muted')
+    const choose = element('button', '筛选此会话', 'link-button session-filter-link')
+    choose.type = 'button'
+    choose.dataset.address = address
+    choose.addEventListener('click', () => {
+      ui['message-session-filter'].value = address
+      changeMessages()
+      document.querySelector('.message-panel').scrollIntoView({ block: 'start' })
+    })
+    const rename = element('button', '编辑昵称', 'link-button session-filter-link')
+    rename.type = 'button'
+    rename.addEventListener('click', () => {
+      if (!renameAccess) {
+        nicknameFeedback('请先解锁改名操作。')
+        showNicknameUnlock(true)
+        return
+      }
+      // A fresh unlock can use the same token, but never the previous editor.
+      const { signal } = renameAccess.controller
+      const form = element('form', null, 'session-rename-form')
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.maxLength = 256
+      input.value = nicknameDrafts.has(address) ? nicknameDrafts.get(address) : participants.get(address)?.nickname || ''
+      input.placeholder = '留空后保存可清除昵称'
+      input.autocomplete = 'off'
+      input.addEventListener('input', () => nicknameDrafts.set(address, input.value))
+      const save = element('button', '保存', 'secondary')
+      save.type = 'submit'
+      const clear = element('button', '清除', 'link-button')
+      clear.type = 'button'
+      const cancel = element('button', '取消', 'link-button')
+      cancel.type = 'button'
+      form.append(input, save, clear, cancel)
+      rename.replaceWith(form)
+      form.addEventListener('submit', async event => {
+        event.preventDefault()
+        if (save.disabled || signal.aborted) return
+        nicknameDrafts.set(address, input.value)
+        input.disabled = save.disabled = clear.disabled = cancel.disabled = true
+        try {
+          if (await renameSession(address, input.value.trim() || null, signal)) {
+            nicknameDrafts.delete(address)
+            form.replaceWith(rename)
+          }
+        } catch {
+          if (!signal.aborted) nicknameFeedback('昵称未保存，请检查输入或稍后重试。', true)
+        } finally {
+          input.disabled = save.disabled = clear.disabled = cancel.disabled = false
+        }
+      })
+      clear.addEventListener('click', () => { input.value = ''; form.requestSubmit() })
+      cancel.addEventListener('click', () => {
+        nicknameDrafts.delete(address)
+        form.replaceWith(rename)
+      })
+      input.focus()
+    })
+    card.append(heading, meta, project, element('code', address, 'session-address'), choose, rename, heartbeat)
+    return { card, heading, meta, project, heartbeat }
+  }
+
   function renderSessions(sessions) {
-    const fragment = document.createDocumentFragment()
+    const list = ui['session-list']
+    const next = new Map()
     for (const session of sessions) {
-      const card = element('article', null, 'session-card')
-      const heading = element('div', null, 'session-heading')
+      const view = sessionCards.get(session.address) ?? createSessionCard(session.address)
+      next.set(session.address, view)
       const title = element('h3', null, 'session-name')
       const [name, ...details] = labelsFor(session)
       title.append(code(session.shortcode, session.product), ' ', name || '未命名会话')
-      heading.append(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
-      const meta = element('div', null, 'session-meta')
-      for (const label of details) meta.append(element('span', label))
-      meta.append(statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
-      const choose = element('button', '筛选此会话', 'link-button session-filter-link')
-      choose.type = 'button'
-      choose.dataset.address = session.address
-      choose.addEventListener('click', () => {
-        ui['message-session-filter'].value = session.address
-        changeMessages()
-        document.querySelector('.message-panel').scrollIntoView({ block: 'start' })
-      })
-      card.append(heading, meta, element('p', session.projectPath || '未提供项目', 'session-project'), element('code', session.address, 'session-address'), choose,
-        element('p', `最近心跳 ${formatTime(session.lastSeenAt)}`, 'muted'))
-      fragment.append(card)
+      view.heading.replaceChildren(title, statusBadge(session.online ? 'online' : 'offline', { online: '在线', offline: '离线' }))
+      view.meta.replaceChildren(...details.map(label => element('span', label)),
+        statusBadge(session.joined ? 'joined' : 'unjoined', { joined: '已加入', unjoined: '未加入' }))
+      view.project.textContent = session.projectPath || '未提供项目'
+      view.heartbeat.textContent = `最近心跳 ${formatTime(session.lastSeenAt)}`
     }
-    const focused = ui['session-list'].contains(document.activeElement) ? document.activeElement.dataset.address : null
-    ui['session-list'].replaceChildren(sessions.length ? fragment : emptyState(snapshot.counts.sessions ? '没有匹配的会话' : '尚无会话'))
-    if (focused) [...ui['session-list'].querySelectorAll('button')].find(button => button.dataset.address === focused)?.focus({ preventScroll: true })
+    sessionCards = next
+    // Keep live editors attached during polling, including while composing text.
+    const cards = [...next.values()].map(view => view.card)
+    if (!cards.length) {
+      list.replaceChildren(emptyState(snapshot.counts.sessions ? '没有匹配的会话' : '尚无会话'))
+    } else if (list.children.length !== cards.length || cards.some((card, i) => list.children[i] !== card)) {
+      const focused = list.contains(document.activeElement) ? document.activeElement : null
+      list.replaceChildren(...cards)
+      if (focused?.isConnected) focused.focus({ preventScroll: true })
+    }
   }
 
   function renderRemoteSessions(sessions) {
@@ -175,7 +297,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function showSessions() {
     if (!snapshot) return
     if (!remoteTab && localPending) {
-      ui['session-list'].replaceChildren()
+      clearSessionCards()
       ui['session-window'].textContent = ''
       ui['session-filter-count'].textContent = '正在查询…'
       ui['sessions-prev'].hidden = true
@@ -502,15 +624,11 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
       lastSuccessAt = data.capturedAt || new Date().toISOString()
       ui['connection-error'].hidden = true
       ui['auth-panel'].hidden = true
+      ui['connection-controls'].hidden = false
       setConnection('connected', '已连接 · 只读')
     } catch (error) {
       if (controller !== activeRequest) return
-      if (error.message === 'AUTH') {
-        token = ''
-        autoAuth = false
-        ui['auth-panel'].hidden = false
-        ui['connection-controls'].hidden = true
-      }
+      if (error.message === 'AUTH') disconnect()
       if (localPending && !remoteTab) ui['session-filter-count'].textContent = '会话查询失败'
       if (bounds && !ui['message-list'].childElementCount) ui['message-filter-count'].textContent = '消息查询失败'
       ui['connection-error'].textContent = errorMessage(error)
@@ -617,6 +735,28 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   ui['session-search'].addEventListener('input', () => changeSessions(0, 200))
   ui['session-product-filter'].addEventListener('change', () => changeSessions())
   ui['session-state-filter'].addEventListener('change', () => changeSessions())
+  ui['nickname-unlock-button'].addEventListener('click', () => {
+    if (renameAccess) {
+      lockNicknames()
+      nicknameFeedback('已退出改名操作。')
+      return
+    }
+    showNicknameUnlock(true)
+  })
+  ui['nickname-unlock-cancel'].addEventListener('click', () => showNicknameUnlock(false))
+  ui['nickname-unlock-form'].addEventListener('submit', event => {
+    event.preventDefault()
+    const value = ui['nickname-admin-token'].value.trim()
+    ui['nickname-admin-token'].value = ''
+    if (!value) return
+    if (renameAccess || ui.observation.hidden) return
+    renameAccess = { token: value, controller: new AbortController() }
+    showNicknameUnlock(false)
+    ui['nickname-unlock-button'].textContent = '退出改名'
+    nicknameFeedback(nicknameDrafts.size
+      ? `改名编辑已启用，管理令牌会在首次保存时验证。已保留 ${nicknameDrafts.size} 个未保存草稿。`
+      : '改名编辑已启用，管理令牌会在首次保存时验证。')
+  })
   ui['reset-sessions'].addEventListener('click', () => {
     for (const id of ['session-search', 'session-product-filter', 'session-state-filter']) ui[id].value = ''
     changeSessions()
@@ -631,7 +771,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const remote = event.key === 'End' || (event.key !== 'Home' && tab === ui['local-sessions-tab'])
     selectSessionTab(remote).focus()
   })
-  ui['logout-button'].addEventListener('click', () => {
+  function disconnect() {
     token = ''
     autoAuth = false
     activeRequest?.abort()
@@ -639,6 +779,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     clearTimeout(timer)
     lastSuccessAt = null
     snapshot = null
+    lockNicknames()
     participants.clear()
     Object.assign(local, blankSessionFilter())
     Object.assign(remote, blankSessionFilter())
@@ -648,6 +789,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     clearMessagePage()
     ui['auth-panel'].hidden = false
     ui['connection-controls'].hidden = true
+    ui['refresh-button'].disabled = false
     ui.observation.hidden = true
     ui['message-detail'].hidden = true
     ui['connection-error'].hidden = true
@@ -656,7 +798,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     for (const id of ['session-list', 'remote-session-list', 'message-list', 'detail-content', 'delivery-counts', 'message-session-filter']) ui[id].replaceChildren()
     setConnection('idle', '已断开')
     ui['console-token'].focus()
-  })
+  }
+  ui['logout-button'].addEventListener('click', disconnect)
   ui['close-detail'].addEventListener('click', () => {
     const closedMessageId = selectedMessageId
     selectedMessageId = null

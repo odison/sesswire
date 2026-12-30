@@ -5,11 +5,17 @@ import test from 'node:test'
 class Element extends EventTarget {
   value = ''
   options = []
+  children = []
   dataset = {}
+  classList = { toggle() {} }
+  setAttribute() {}
+  querySelectorAll() { return [] }
+  replaceWith(node) { this.replacement = node }
+  submit() { this.dispatchEvent(new Event('submit', { cancelable: true })) }
   contains() { return false }
-  append() {}
+  append(...children) { this.children.push(...children) }
   add(option) { this.options.push(option) }
-  replaceChildren(...children) { this.options = children }
+  replaceChildren(...children) { this.options = this.children = children }
   scrollIntoView() {}
   focus() {}
   click() { this.dispatchEvent(new Event('click')) }
@@ -33,7 +39,7 @@ async function openConsole(t) {
   const ui = {}, buttons = [], requests = []
   globalThis.window = { location: { hash: '' } }
   globalThis.document = {
-    getElementById: id => ui[id] ??= new Element(), querySelector: () => new Element(),
+    getElementById: id => ui[id] ??= Object.assign(new Element(), { hidden: id === 'connection-controls' }), querySelector: () => new Element(),
     createDocumentFragment: () => new Element(), createTextNode: String,
     createElement(tag) {
       const element = new Element()
@@ -44,10 +50,13 @@ async function openConsole(t) {
   globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value } }
   t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.Option })
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  t.mock.method(globalThis, 'fetch', (_, { body }) => {
+  t.mock.method(globalThis, 'fetch', (url, { body, signal }) => {
     const { promise, resolve } = Promise.withResolvers()
     const page = JSON.parse(body)
-    requests.push({ ...page, async reply(shrunk = false) {
+    requests.push({ ...page, url, signal, async respond(status, data = {}) {
+      resolve({ ok: status === 200, status, json: async () => data })
+      await setImmediate()
+    }, async reply(shrunk = false) {
       resolve({ ok: shrunk !== null, json: async () => snapshot(page, shrunk) })
       await setImmediate()
     } })
@@ -62,6 +71,163 @@ async function openConsole(t) {
     return requests.shift()
   } }
 }
+
+function unlock(ui, value = 'test-admin') {
+  ui['nickname-unlock-button'].click()
+  ui['nickname-admin-token'].value = value
+  ui['nickname-unlock-form'].submit()
+}
+
+async function reconnect({ ui, request }) {
+  ui['console-token'].value = 'next-observer'
+  ui['auth-form'].submit()
+  await request().reply()
+}
+
+test('automatic console connection exposes disconnect and discards an unfinished unlock', async t => {
+  const { ui, request } = await openConsole(t)
+  await request().reply()
+  assert.equal(ui['connection-controls'].hidden, false)
+  ui['nickname-unlock-button'].click()
+  ui['nickname-admin-token'].value = 'unfinished'
+  ui['logout-button'].click()
+  assert.equal(ui['nickname-admin-token'].value, '')
+  assert.equal(ui['nickname-unlock-form'].hidden, true)
+})
+
+for (const reason of ['disconnect', 401, 403]) {
+  test('nickname access ends on ' + reason + ' and is not inherited on reconnect', async t => {
+    const page = await openConsole(t)
+    const { ui, buttons, request } = page
+    await request().reply()
+    unlock(ui)
+    if (reason === 'disconnect') ui['logout-button'].click()
+    else await request(3000).respond(reason)
+    assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+    assert.equal(ui['nickname-feedback'].hidden, true)
+    assert.equal(ui.observation.hidden, true)
+    await reconnect(page)
+    buttons.findLast(button => button.textContent === '编辑昵称').click()
+    assert.equal(ui['nickname-unlock-form'].hidden, false)
+  })
+}
+
+for (const status of [200, 401, 500]) {
+  test('late nickname response ' + status + ' cannot affect a new unlock with the same token', async t => {
+    const page = await openConsole(t)
+    const { ui, buttons, request } = page
+    await request().reply()
+    unlock(ui)
+    const edit = buttons.find(button => button.textContent === '编辑昵称')
+    edit.click()
+    edit.replacement.submit()
+    const pending = request()
+    assert.equal(pending.url, '/v1/admin/session/rename')
+    ui['logout-button'].click()
+    await reconnect(page)
+    unlock(ui)
+    const feedback = ui['nickname-feedback'].textContent
+    // Simulate a response that has already arrived despite client-side cancellation.
+    await pending.respond(status, { nickname: 'previous' })
+    assert.equal(ui['nickname-feedback'].textContent, feedback)
+    assert.equal(ui['nickname-unlock-button'].textContent, '退出改名')
+    assert.equal(ui['nickname-unlock-form'].hidden, true)
+    assert.equal(pending.signal.aborted, true)
+  })
+}
+
+test('polls and saving one nickname keep the other editor on its own session', async t => {
+  const { ui, buttons, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui)
+  const [a, b] = buttons.filter(button => button.textContent === '编辑昵称')
+  a.click()
+  b.click()
+  const first = a.replacement, second = b.replacement
+  first.children[0].value = '甲'
+  second.children[0].value = '乙'
+  const list = ui['session-list']
+  const original = list.children
+  await request(3000).reply()
+  assert.equal(list.children === original, true, 'poll detached the focused editor')
+  first.submit()
+  const save = request()
+  assert.equal(save.address, 's0')
+  assert.equal(save.nickname, '甲')
+  await save.respond(200, { nickname: '甲' })
+  const refresh = request()
+  const updated = snapshot(refresh, false)
+  updated.sessions[0].nickname = '甲'
+  updated.sessions.reverse()
+  await refresh.respond(200, updated)
+  assert.equal(first.replacement === a, true)
+  assert.equal(list.children.at(-2) === original[1], true, 'draft must follow its address')
+  second.submit()
+  const next = request()
+  assert.equal(next.address, 's1')
+  assert.equal(next.nickname, '乙')
+  await next.respond(400, { error: 'invalid-name' })
+  assert.equal(second.replacement, undefined)
+  assert.equal(second.children[0].value, '乙')
+  assert.equal(ui['nickname-feedback'].hidden, false)
+})
+
+test('exiting nickname mode discards draft editors even on the remote tab', async t => {
+  const { ui, buttons, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui)
+  const old = buttons.find(button => button.textContent === '编辑昵称')
+  old.click()
+  ui['remote-sessions-tab'].click()
+  ui['nickname-unlock-button'].click()
+  ui['local-sessions-tab'].click()
+  const fresh = buttons.findLast(button => button.textContent === '编辑昵称')
+  fresh.click()
+  assert.equal(ui['nickname-unlock-form'].hidden, false)
+  unlock(ui)
+  old.replacement.submit()
+  await request(3000).reply()
+})
+
+test('invalid admin credentials explain deferred validation and preserve drafts for re-unlock', async t => {
+  const { ui, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui, 'invalid-admin')
+  assert.equal(ui['nickname-feedback'].textContent, '改名编辑已启用，管理令牌会在首次保存时验证。')
+
+  const [firstCard, secondCard] = ui['session-list'].children.slice(0, 2)
+  const first = firstCard.children[5], second = secondCard.children[5]
+  first.click()
+  second.click()
+  first.replacement.children[0].value = '保留草稿A'
+  first.replacement.children[0].dispatchEvent(new Event('input'))
+  second.replacement.children[0].value = '保留草稿B'
+  second.replacement.children[0].dispatchEvent(new Event('input'))
+  first.replacement.submit()
+  const failedSave = request()
+  assert.equal(failedSave.address, 's0')
+  await failedSave.respond(401)
+
+  assert.equal(ui['nickname-feedback'].textContent, '管理令牌无效，请重新解锁。未保存草稿已保留。')
+  assert.equal(ui['nickname-unlock-form'].hidden, false)
+  assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+  unlock(ui, 'correct-admin')
+  await request(3000).reply()
+
+  const [restoredFirstCard, restoredSecondCard] = ui['session-list'].children.slice(0, 2)
+  const restoredFirst = restoredFirstCard.children[5], restoredSecond = restoredSecondCard.children[5]
+  restoredFirst.click()
+  restoredSecond.click()
+  assert.equal(restoredFirst.replacement.children[0].value, '保留草稿A')
+  assert.equal(restoredSecond.replacement.children[0].value, '保留草稿B')
+
+  ui['nickname-unlock-button'].click()
+  unlock(ui, 'correct-admin')
+  await request(3000).reply()
+  const firstAfterExit = ui['session-list'].children[0].children[5]
+  firstAfterExit.click()
+  assert.equal(firstAfterExit.replacement.children[0].value, '')
+})
 
 for (const [next, previous] of [['load-older-messages', 'newer-messages'], ['sessions-next', 'sessions-prev']]) {
   test(previous + ' cannot invalidate polling while the first page reloads after the last row disappears', async t => {

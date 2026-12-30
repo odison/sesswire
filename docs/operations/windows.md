@@ -35,6 +35,10 @@ node .\src\cli\index.js messages --limit 20
 
 用 `node .\src\cli\index.js sessions` 核对昵称与短码。控制台可按当前昵称和日期搜索本机保存的历史消息。离线时消息继续排队，主动 `leave` 后昵称仍保留，发给该昵称会返回 `recipient-left`。若遇到 `ambiguous-target`，请改用短码。共享名片的公开名称需要另行设置。
 
+本机控制台的会话列表提供「解锁改名」。输入本机数据目录中的 `admin.token` 后，可以直接设置、修改或清除本机会话昵称。重名时使用页面显示的实际名称，路由器可能追加四位数字后缀。
+
+管理令牌只保留在当前页面内存中。点击「退出改名」或「断开」、只读授权失效或关闭页面后，再次改名需要重新输入令牌。断开不会撤销路由器已处理的改名，重新连接后请核对实际昵称。
+
 只有用户明确要求时，持有者才调用 `sesswire_transfer_nickname`（Claude Code 用 `mcp__sesswire__transfer_nickname`），传入 `{"recipient":"@VX7C4"}`。接收方已有昵称时会返回 `recipient-has-nickname`。改名和转让需要有效的会话绑定，可以在加入前操作。
 
 管理员也可以转让离线会话的昵称。下面的命令用本机 `admin.token` 把“小舟”从 `@9M955` 转给 `@VX7C4`。**接收方原有的昵称会被释放**，结果中的 `releasedNickname` 会列出该名称。

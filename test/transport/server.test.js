@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRouterServer } from '../../src/transport/server.js'
 import { Store } from '../../src/core/store.js'
@@ -13,11 +14,11 @@ import { runNetwork } from '../../src/cli/network.js'
 import { localPaths } from '../../src/runtime/config.js'
 
 const token = 'local-test-token-with-enough-entropy-0123456789'
-function fixture(t) {
+function fixture(t, { adminToken, observerToken, nicknameSuffix } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sesswire-server-'))
-  const store = new Store(join(dir, 'router.db'))
+  const store = new Store(join(dir, 'router.db'), { nicknameSuffix })
   const router = new Router(store)
-  const service = createRouterServer({ router, store, token })
+  const service = createRouterServer({ router, store, token, adminToken, observerToken })
   t.after(async () => { await service.close(); store.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) })
   return { store, router, service, dir }
 }
@@ -163,6 +164,84 @@ test('only admin.token can transfer by expected holder and replace an existing n
   assert.equal((await transfer(adminToken, { nickname: '始皇', recipient: b.shortcode })).status, 400)
   assert.deepEqual(await transfer(adminToken), { status: 200, body: { ...body, releasedNickname: '秦王' } })
   assert.equal((await transfer(adminToken)).body.error, 'nickname-holder-changed')
+})
+
+test('admin session rename is local-only, works for offline sessions, and clears explicitly', async t => {
+  const adminToken = 'admin-session-rename-'.repeat(3), observerToken = 'observer-session-rename-'.repeat(3)
+  const { service: managed, store, router } = fixture(t, { adminToken, observerToken })
+  await listen(managed)
+  const observed = router.observe(identity('codex', 'admin-rename', 'alice', 'runtime-a'))
+  store.setOffline(observed.address, observed.bindingId, observed.generation)
+  const rename = (tokenValue, body) => call(managed, 'POST', '/v1/admin/session/rename', body, { tokenValue })
+  const sameOrigin = `http://127.0.0.1:${managed.address().port}`
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '同源改名' }, {
+    tokenValue: adminToken, headers: { origin: sameOrigin }
+  })).status, 200)
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '普通令牌' }, {
+    tokenValue: token, headers: { origin: sameOrigin }
+  })).status, 401)
+  assert.equal((await call(managed, 'POST', '/v1/admin/nickname/transfer', {}, {
+    tokenValue: adminToken, headers: { origin: sameOrigin }
+  })).status, 403)
+  assert.equal((await call(managed, 'POST', '/v1/admin/session/rename', { address: observed.address, nickname: '异源改名' }, {
+    tokenValue: adminToken, headers: { origin: 'https://example.invalid' }
+  })).status, 403)
+  for (const credential of [token, observerToken]) assert.equal((await rename(credential, { address: observed.address, nickname: '桌面A' })).status, 401)
+  assert.equal((await rename(adminToken, { address: observed.address, nickname: '桌面A', extra: true })).status, 400)
+  assert.deepEqual((await rename(adminToken, { address: observed.address, nickname: '桌面A' })).body, {
+    requestedName: '桌面A', nickname: '桌面A', shortcode: observed.shortcode, adjusted: false
+  })
+  assert.equal(store.getSessionByAddress(observed.address).nickname, '桌面A')
+  assert.equal((await rename(adminToken, { address: observed.address, nickname: null })).body.nickname, null)
+  assert.equal(store.getSessionByAddress(observed.address).nickname, null)
+  assert.equal((await rename(adminToken, { address: randomUUID(), nickname: 'missing' })).body.error, 'session-not-found')
+})
+
+test('admin rename enforces normalized Unicode limits and preserves the previous nickname on errors', async t => {
+  const adminToken = 'admin-session-rename-'.repeat(3)
+  const { service, store, router } = fixture(t, { adminToken })
+  await listen(service)
+  const { address } = router.observe(identity('codex', 'admin-rename', 'a', 'a'))
+  const rename = nickname => call(service, 'POST', '/v1/admin/session/rename', { address, nickname }, { tokenValue: adminToken })
+  const limit = '𠮷'.repeat(64)
+  assert.equal((await rename(limit)).body.nickname, limit)
+  for (const invalid of ['', 'a b', '@ABCDE', limit + '字', 'ﬃ'.repeat(22)]) {
+    assert.deepEqual(await rename(invalid), { status: 400, body: { error: 'invalid-name' } })
+  }
+  for (const malformed of [1, 'a\u0000b', '\ud800', 'a'.repeat(257)]) {
+    assert.deepEqual(await rename(malformed), { status: 400, body: { error: 'invalid-session-nickname' } })
+  }
+  assert.equal(store.getSessionByAddress(address).nickname, limit)
+})
+
+test('admin rename returns the assigned suffix and audits only actual changes', async t => {
+  const adminToken = 'admin-session-rename-'.repeat(3)
+  const { service, store, router, dir } = fixture(t, { adminToken, nicknameSuffix: () => 1234 })
+  await listen(service)
+  const first = router.observe(identity('codex', 'admin-rename', 'a', 'a'))
+  const second = router.observe(identity('claude', 'admin-rename', 'b', 'b'))
+  const rename = (address, nickname) => call(service, 'POST', '/v1/admin/session/rename', { address, nickname }, { tokenValue: adminToken })
+  assert.equal((await rename(first.address, '桌面Ａ')).body.nickname, '桌面Ａ')
+  const assigned = await rename(second.address, '桌面a')
+  assert.equal(assigned.status, 200)
+  assert.match(assigned.body.nickname, /^桌面a[1-9][0-9]{3}$/)
+  assert.equal(assigned.body.adjusted, true)
+  assert.equal(assigned.body.shortcode, second.shortcode)
+  assert.equal(assigned.body.requestedName, '桌面a')
+  assert.deepEqual(await rename(second.address, '桌面a'), assigned)
+  assert.equal(store.getSessionByAddress(second.address).nickname, assigned.body.nickname)
+  assert.equal((await rename(second.address, null)).body.nickname, null)
+  assert.equal((await rename(second.address, null)).body.nickname, null)
+  assert.equal(store.getSessionByAddress(first.address).nickname, '桌面Ａ')
+  const db = new DatabaseSync(join(dir, 'router.db'), { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT action, name, actor FROM nickname_audit ORDER BY id').all()
+    assert.deepEqual(rows.map(row => Object.values(row)), [
+      ['rename', '桌面a', 'local-admin'],
+      ['rename', assigned.body.nickname, 'local-admin'],
+      ['clear', assigned.body.nickname, 'local-admin']
+    ])
+  } finally { db.close() }
 })
 
 test('loopback API handles 48 concurrent health requests without resetting connections', async t => {

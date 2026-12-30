@@ -99,7 +99,13 @@
             </section>
           </div>
           <aside class="panel session-panel" aria-labelledby="sessions-heading">
-            <div class="section-header"><h2 id="sessions-heading">会话</h2><span id="session-window" class="muted"></span></div>
+            <div class="section-header"><div><h2 id="sessions-heading">会话</h2><span id="session-window" class="muted"></span></div><button id="nickname-unlock-button" class="secondary" type="button">解锁改名</button></div>
+            <form id="nickname-unlock-form" class="nickname-unlock" hidden>
+              <label class="filter-field" for="nickname-admin-token">本机管理令牌<input id="nickname-admin-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+              <div class="nickname-unlock-actions"><button type="submit">解锁</button><button id="nickname-unlock-cancel" class="secondary" type="button">取消</button></div>
+              <p class="muted">仅在本页内存中使用，不会写入网址、消息或配置。令牌位于本机数据目录的 <code>admin.token</code>。</p>
+            </form>
+            <p id="nickname-feedback" class="notice" role="status" hidden></p>
             <div class="session-tabs" role="tablist" aria-label="会话范围">
               <button id="local-sessions-tab" type="button" role="tab" aria-selected="true" aria-controls="local-sessions-panel" tabindex="0">本机</button>
               <button id="remote-sessions-tab" type="button" role="tab" aria-selected="false" aria-controls="remote-sessions-panel" tabindex="-1">邻居共享 <span id="remote-session-count">0</span></button>
