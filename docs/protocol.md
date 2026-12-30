@@ -66,6 +66,10 @@ Names start with a letter or number and may continue with letters, marks, number
 
 For a collision the router appends four random digits (1000–9999), shortening the base if needed. Repeating the request keeps the assigned suffix until the original name is free. After 20 unsuccessful attempts, `nickname-unavailable` leaves the current nickname intact.
 
+The local console can POST `{address, nickname}` to `/v1/admin/session/rename` with the local admin token. The address must identify a local session, which can be offline. Use `null` to clear the nickname. The response has the same fields as `/v1/session/rename`. Only changes produce audit entries, with actor `local-admin`.
+
+The admin route returns HTTP 400 with `invalid-session-nickname` for malformed fields, including strings containing NUL or unpaired surrogates and inputs longer than 256 UTF-16 code units. Invalid name syntax or more than 64 code points after normalization returns HTTP 400 with `invalid-name`. Both errors preserve the previous nickname.
+
 An administrator can POST `{nickname, holder, recipient}` to `/v1/admin/nickname/transfer` with the local admin token. Both session references are shortcodes. An offline holder is eligible. A stale holder returns `nickname-holder-changed`. This operation releases the recipient's previous nickname. Transfers return `nickname`, `holder`, `recipient` and `releasedNickname` (or `null`). Both shortcodes stay unchanged.
 
 ## Message size
