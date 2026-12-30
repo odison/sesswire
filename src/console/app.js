@@ -39,6 +39,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let localPending = false
   let messagesPending = false
   let renameAccess = null
+  const nicknameDrafts = new Map()
   let sessionCards = new Map()
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
   const local = blankSessionFilter()
@@ -88,9 +89,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     else ui['nickname-admin-token'].value = ''
   }
 
-  function lockNicknames() {
+  function lockNicknames({ preserveDrafts = false } = {}) {
     renameAccess?.controller.abort()
     renameAccess = null
+    if (!preserveDrafts) nicknameDrafts.clear()
     clearSessionCards()
     showNicknameUnlock(false)
     ui['nickname-unlock-button'].textContent = '解锁改名'
@@ -110,8 +112,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const result = await response.json().catch(() => ({}))
     if (signal.aborted) return
     if (response.status === 401) {
-      lockNicknames()
-      nicknameFeedback('管理令牌无效，请重新解锁。', true)
+      lockNicknames({ preserveDrafts: true })
+      nicknameFeedback(nicknameDrafts.size
+        ? '管理令牌无效，请重新解锁。未保存草稿已保留。'
+        : '管理令牌无效，请重新解锁。', true)
       showNicknameUnlock(true)
       return
     }
@@ -200,9 +204,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
       const input = document.createElement('input')
       input.type = 'text'
       input.maxLength = 256
-      input.value = participants.get(address)?.nickname || ''
+      input.value = nicknameDrafts.has(address) ? nicknameDrafts.get(address) : participants.get(address)?.nickname || ''
       input.placeholder = '留空后保存可清除昵称'
       input.autocomplete = 'off'
+      input.addEventListener('input', () => nicknameDrafts.set(address, input.value))
       const save = element('button', '保存', 'secondary')
       save.type = 'submit'
       const clear = element('button', '清除', 'link-button')
@@ -214,9 +219,13 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
       form.addEventListener('submit', async event => {
         event.preventDefault()
         if (save.disabled || signal.aborted) return
+        nicknameDrafts.set(address, input.value)
         input.disabled = save.disabled = clear.disabled = cancel.disabled = true
         try {
-          if (await renameSession(address, input.value.trim() || null, signal)) form.replaceWith(rename)
+          if (await renameSession(address, input.value.trim() || null, signal)) {
+            nicknameDrafts.delete(address)
+            form.replaceWith(rename)
+          }
         } catch {
           if (!signal.aborted) nicknameFeedback('昵称未保存，请检查输入或稍后重试。', true)
         } finally {
@@ -224,7 +233,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
         }
       })
       clear.addEventListener('click', () => { input.value = ''; form.requestSubmit() })
-      cancel.addEventListener('click', () => form.replaceWith(rename))
+      cancel.addEventListener('click', () => {
+        nicknameDrafts.delete(address)
+        form.replaceWith(rename)
+      })
       input.focus()
     })
     card.append(heading, meta, project, element('code', address, 'session-address'), choose, rename, heartbeat)
@@ -741,7 +753,9 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     renameAccess = { token: value, controller: new AbortController() }
     showNicknameUnlock(false)
     ui['nickname-unlock-button'].textContent = '退出改名'
-    nicknameFeedback('改名操作已解锁。')
+    nicknameFeedback(nicknameDrafts.size
+      ? `改名编辑已启用，管理令牌会在首次保存时验证。已保留 ${nicknameDrafts.size} 个未保存草稿。`
+      : '改名编辑已启用，管理令牌会在首次保存时验证。')
   })
   ui['reset-sessions'].addEventListener('click', () => {
     for (const id of ['session-search', 'session-product-filter', 'session-state-filter']) ui[id].value = ''

@@ -72,9 +72,9 @@ async function openConsole(t) {
   } }
 }
 
-function unlock(ui) {
+function unlock(ui, value = 'test-admin') {
   ui['nickname-unlock-button'].click()
-  ui['nickname-admin-token'].value = 'test-admin'
+  ui['nickname-admin-token'].value = value
   ui['nickname-unlock-form'].submit()
 }
 
@@ -187,6 +187,46 @@ test('exiting nickname mode discards draft editors even on the remote tab', asyn
   unlock(ui)
   old.replacement.submit()
   await request(3000).reply()
+})
+
+test('invalid admin credentials explain deferred validation and preserve drafts for re-unlock', async t => {
+  const { ui, request } = await openConsole(t)
+  await request().reply()
+  unlock(ui, 'invalid-admin')
+  assert.equal(ui['nickname-feedback'].textContent, '改名编辑已启用，管理令牌会在首次保存时验证。')
+
+  const [firstCard, secondCard] = ui['session-list'].children.slice(0, 2)
+  const first = firstCard.children[5], second = secondCard.children[5]
+  first.click()
+  second.click()
+  first.replacement.children[0].value = '保留草稿A'
+  first.replacement.children[0].dispatchEvent(new Event('input'))
+  second.replacement.children[0].value = '保留草稿B'
+  second.replacement.children[0].dispatchEvent(new Event('input'))
+  first.replacement.submit()
+  const failedSave = request()
+  assert.equal(failedSave.address, 's0')
+  await failedSave.respond(401)
+
+  assert.equal(ui['nickname-feedback'].textContent, '管理令牌无效，请重新解锁。未保存草稿已保留。')
+  assert.equal(ui['nickname-unlock-form'].hidden, false)
+  assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+  unlock(ui, 'correct-admin')
+  await request(3000).reply()
+
+  const [restoredFirstCard, restoredSecondCard] = ui['session-list'].children.slice(0, 2)
+  const restoredFirst = restoredFirstCard.children[5], restoredSecond = restoredSecondCard.children[5]
+  restoredFirst.click()
+  restoredSecond.click()
+  assert.equal(restoredFirst.replacement.children[0].value, '保留草稿A')
+  assert.equal(restoredSecond.replacement.children[0].value, '保留草稿B')
+
+  ui['nickname-unlock-button'].click()
+  unlock(ui, 'correct-admin')
+  await request(3000).reply()
+  const firstAfterExit = ui['session-list'].children[0].children[5]
+  firstAfterExit.click()
+  assert.equal(firstAfterExit.replacement.children[0].value, '')
 })
 
 for (const [next, previous] of [['load-older-messages', 'newer-messages'], ['sessions-next', 'sessions-prev']]) {
