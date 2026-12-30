@@ -6,6 +6,11 @@ class Element extends EventTarget {
   value = ''
   options = []
   dataset = {}
+  classList = { toggle() {} }
+  setAttribute() {}
+  querySelectorAll() { return [] }
+  replaceWith(node) { this.replacement = node }
+  submit() { this.dispatchEvent(new Event('submit', { cancelable: true })) }
   contains() { return false }
   append() {}
   add(option) { this.options.push(option) }
@@ -33,7 +38,7 @@ async function openConsole(t) {
   const ui = {}, buttons = [], requests = []
   globalThis.window = { location: { hash: '' } }
   globalThis.document = {
-    getElementById: id => ui[id] ??= new Element(), querySelector: () => new Element(),
+    getElementById: id => ui[id] ??= Object.assign(new Element(), { hidden: id === 'connection-controls' }), querySelector: () => new Element(),
     createDocumentFragment: () => new Element(), createTextNode: String,
     createElement(tag) {
       const element = new Element()
@@ -44,10 +49,13 @@ async function openConsole(t) {
   globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value } }
   t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.Option })
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  t.mock.method(globalThis, 'fetch', (_, { body }) => {
+  t.mock.method(globalThis, 'fetch', (url, { body, signal }) => {
     const { promise, resolve } = Promise.withResolvers()
     const page = JSON.parse(body)
-    requests.push({ ...page, async reply(shrunk = false) {
+    requests.push({ ...page, url, signal, async respond(status, data = {}) {
+      resolve({ ok: status === 200, status, json: async () => data })
+      await setImmediate()
+    }, async reply(shrunk = false) {
       resolve({ ok: shrunk !== null, json: async () => snapshot(page, shrunk) })
       await setImmediate()
     } })
@@ -61,6 +69,70 @@ async function openConsole(t) {
     assert.equal(requests.length, 1)
     return requests.shift()
   } }
+}
+
+function unlock(ui) {
+  ui['nickname-unlock-button'].click()
+  ui['nickname-admin-token'].value = 'test-admin'
+  ui['nickname-unlock-form'].submit()
+}
+
+async function reconnect({ ui, request }) {
+  ui['console-token'].value = 'next-observer'
+  ui['auth-form'].submit()
+  await request().reply()
+}
+
+test('automatic console connection exposes disconnect and discards an unfinished unlock', async t => {
+  const { ui, request } = await openConsole(t)
+  await request().reply()
+  assert.equal(ui['connection-controls'].hidden, false)
+  ui['nickname-unlock-button'].click()
+  ui['nickname-admin-token'].value = 'unfinished'
+  ui['logout-button'].click()
+  assert.equal(ui['nickname-admin-token'].value, '')
+  assert.equal(ui['nickname-unlock-form'].hidden, true)
+})
+
+for (const reason of ['disconnect', 401, 403]) {
+  test('nickname access ends on ' + reason + ' and is not inherited on reconnect', async t => {
+    const page = await openConsole(t)
+    const { ui, buttons, request } = page
+    await request().reply()
+    unlock(ui)
+    if (reason === 'disconnect') ui['logout-button'].click()
+    else await request(3000).respond(reason)
+    assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+    assert.equal(ui['nickname-feedback'].hidden, true)
+    assert.equal(ui.observation.hidden, true)
+    await reconnect(page)
+    buttons.findLast(button => button.textContent === '编辑昵称').click()
+    assert.equal(ui['nickname-unlock-form'].hidden, false)
+  })
+}
+
+for (const status of [200, 401, 500]) {
+  test('late nickname response ' + status + ' cannot affect a new unlock with the same token', async t => {
+    const page = await openConsole(t)
+    const { ui, buttons, request } = page
+    await request().reply()
+    unlock(ui)
+    const edit = buttons.find(button => button.textContent === '编辑昵称')
+    edit.click()
+    edit.replacement.submit()
+    const pending = request()
+    assert.equal(pending.url, '/v1/admin/session/rename')
+    ui['logout-button'].click()
+    await reconnect(page)
+    unlock(ui)
+    const feedback = ui['nickname-feedback'].textContent
+    // Simulate a response that has already arrived despite client-side cancellation.
+    await pending.respond(status, { nickname: 'previous' })
+    assert.equal(ui['nickname-feedback'].textContent, feedback)
+    assert.equal(ui['nickname-unlock-button'].textContent, '退出改名')
+    assert.equal(ui['nickname-unlock-form'].hidden, true)
+    assert.equal(pending.signal.aborted, true)
+  })
 }
 
 for (const [next, previous] of [['load-older-messages', 'newer-messages'], ['sessions-next', 'sessions-prev']]) {

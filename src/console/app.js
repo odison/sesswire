@@ -38,7 +38,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let remoteTab = false
   let localPending = false
   let messagesPending = false
-  let adminToken = ''
+  let renameAccess = null
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
   const local = blankSessionFilter()
   const remote = blankSessionFilter()
@@ -84,27 +84,34 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   function showNicknameUnlock(show = true) {
     ui['nickname-unlock-form'].hidden = !show
     if (show) ui['nickname-admin-token'].focus()
+    else ui['nickname-admin-token'].value = ''
   }
 
-  async function renameSession(session, nickname) {
-    if (!adminToken) {
-      nicknameFeedback('请先解锁改名操作。')
-      showNicknameUnlock(true)
-      return
-    }
+  function lockNicknames() {
+    renameAccess?.controller.abort()
+    renameAccess = null
+    showNicknameUnlock(false)
+    ui['nickname-unlock-button'].textContent = '解锁改名'
+    nicknameFeedback('')
+    if (!remoteTab) showSessions()
+  }
+
+  async function renameSession(session, nickname, signal) {
+    if (signal.aborted) return
     const response = await fetch('/v1/admin/session/rename', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + adminToken },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + renameAccess.token },
       body: JSON.stringify({ address: session.address, nickname }),
-      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+      credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     })
     const result = await response.json().catch(() => ({}))
+    if (signal.aborted) return
     if (response.status === 401) {
-      adminToken = ''
-      ui['nickname-unlock-button'].textContent = '解锁改名'
+      lockNicknames()
       nicknameFeedback('管理令牌无效，请重新解锁。', true)
       showNicknameUnlock(true)
-      throw new Error('invalid-admin-token')
+      return
     }
     if (!response.ok) throw new Error(result.error || 'rename-failed')
     nicknameFeedback(`昵称已${result.nickname ? '设置为「' + result.nickname + '」' : '清除'}。`)
@@ -180,11 +187,13 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
       const rename = element('button', '编辑昵称', 'link-button session-filter-link')
       rename.type = 'button'
       rename.addEventListener('click', () => {
-        if (!adminToken) {
+        if (!renameAccess) {
           nicknameFeedback('请先解锁改名操作。')
           showNicknameUnlock(true)
           return
         }
+        // A fresh unlock can use the same token, but never the previous editor.
+        const { signal } = renameAccess.controller
         const form = element('form', null, 'session-rename-form')
         const input = document.createElement('input')
         input.type = 'text'
@@ -203,8 +212,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
         form.addEventListener('submit', async event => {
           event.preventDefault()
           save.disabled = clear.disabled = cancel.disabled = true
-          try { await renameSession(session, input.value.trim() || null) }
-          catch (error) { if (error.message !== 'invalid-admin-token') nicknameFeedback('昵称未保存，请检查输入或稍后重试。', true) }
+          try { await renameSession(session, input.value.trim() || null, signal) }
+          catch { if (!signal.aborted) nicknameFeedback('昵称未保存，请检查输入或稍后重试。', true) }
           finally { if (form.isConnected) save.disabled = clear.disabled = cancel.disabled = false }
         })
         clear.addEventListener('click', () => { input.value = ''; form.requestSubmit() })
@@ -574,15 +583,11 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
       lastSuccessAt = data.capturedAt || new Date().toISOString()
       ui['connection-error'].hidden = true
       ui['auth-panel'].hidden = true
+      ui['connection-controls'].hidden = false
       setConnection('connected', '已连接 · 只读')
     } catch (error) {
       if (controller !== activeRequest) return
-      if (error.message === 'AUTH') {
-        token = ''
-        autoAuth = false
-        ui['auth-panel'].hidden = false
-        ui['connection-controls'].hidden = true
-      }
+      if (error.message === 'AUTH') disconnect()
       if (localPending && !remoteTab) ui['session-filter-count'].textContent = '会话查询失败'
       if (bounds && !ui['message-list'].childElementCount) ui['message-filter-count'].textContent = '消息查询失败'
       ui['connection-error'].textContent = errorMessage(error)
@@ -690,10 +695,9 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   ui['session-product-filter'].addEventListener('change', () => changeSessions())
   ui['session-state-filter'].addEventListener('change', () => changeSessions())
   ui['nickname-unlock-button'].addEventListener('click', () => {
-    if (adminToken) {
-      adminToken = ''
+    if (renameAccess) {
+      lockNicknames()
       nicknameFeedback('已退出改名操作。')
-      ui['nickname-unlock-button'].textContent = '解锁改名'
       return
     }
     showNicknameUnlock(true)
@@ -704,7 +708,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const value = ui['nickname-admin-token'].value.trim()
     ui['nickname-admin-token'].value = ''
     if (!value) return
-    adminToken = value
+    if (renameAccess || ui.observation.hidden) return
+    renameAccess = { token: value, controller: new AbortController() }
     showNicknameUnlock(false)
     ui['nickname-unlock-button'].textContent = '退出改名'
     nicknameFeedback('改名操作已解锁。')
@@ -723,7 +728,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const remote = event.key === 'End' || (event.key !== 'Home' && tab === ui['local-sessions-tab'])
     selectSessionTab(remote).focus()
   })
-  ui['logout-button'].addEventListener('click', () => {
+  function disconnect() {
     token = ''
     autoAuth = false
     activeRequest?.abort()
@@ -731,6 +736,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     clearTimeout(timer)
     lastSuccessAt = null
     snapshot = null
+    lockNicknames()
     participants.clear()
     Object.assign(local, blankSessionFilter())
     Object.assign(remote, blankSessionFilter())
@@ -740,6 +746,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     clearMessagePage()
     ui['auth-panel'].hidden = false
     ui['connection-controls'].hidden = true
+    ui['refresh-button'].disabled = false
     ui.observation.hidden = true
     ui['message-detail'].hidden = true
     ui['connection-error'].hidden = true
@@ -748,7 +755,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     for (const id of ['session-list', 'remote-session-list', 'message-list', 'detail-content', 'delivery-counts', 'message-session-filter']) ui[id].replaceChildren()
     setConnection('idle', '已断开')
     ui['console-token'].focus()
-  })
+  }
+  ui['logout-button'].addEventListener('click', disconnect)
   ui['close-detail'].addEventListener('click', () => {
     const closedMessageId = selectedMessageId
     selectedMessageId = null
