@@ -92,6 +92,8 @@ codex -a on-request
 
 ### Claude Code
 
+`--products claude` 仅接入 Claude Code 命令行。Claude Desktop 目前仅限 **Cowork**，普通 **Chat（聊天）** 暂不支持。
+
 安装器从本地 marketplace 安装插件。请使用能加载本地插件和 JavaScript Hook 模块的 Claude Code。
 
 ```sh

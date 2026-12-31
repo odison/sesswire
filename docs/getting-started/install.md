@@ -138,6 +138,8 @@ Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口�
 
 ### 选择 A：Claude Code
 
+安装器的 `claude` 选项仅接入 Claude Code 命令行。Claude Desktop 目前仅限 **Cowork**，普通 **Chat（聊天）** 暂不支持。
+
 ```powershell
 claude
 ```

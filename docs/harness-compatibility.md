@@ -20,7 +20,7 @@ Last updated January 1, 2027.
 | Codex CLI | MCP adapter plus native queue handoff | Supported | `accepted` proves queue handoff, not model completion. |
 | Codex / ChatGPT app | Codex MCP tools | Supported | Call `sesswire_join` in each new session. The optional Desktop overview card still needs visual verification. |
 | Claude Code | Local plugin and hook adapter | Supported | Native product behavior and upstream availability still affect when a message becomes visible. |
-| Claude Desktop | Local chat plugin under investigation | Planned | The Windows identity probe distinguished two chats in one app run. End-to-end delivery and automatic wake-up remain unverified. |
+| Claude Desktop | Cowork tasks only | Planned | The preview is limited to Cowork. Regular Chat is unsupported. The `claude` installer option covers Claude Code only. Sesswire 0.4.0 does not include a supported Claude Desktop integration. |
 | GitHub Copilot CLI | Local session extension with `--experimental` | Experimental | `accepted` confirms the CLI took the message. Model processing requires separate evidence. |
 | GitHub Copilot in VS Code | [Chats that load the Copilot CLI extension](getting-started/install.md#copilot-vscode) | Experimental | Verified automatic and manual join and identity lookup on Windows. Two-way chat delivery and a persistent status display remain unverified. |
 | Qoder CLI | Qoder Agent SDK session launcher | Experimental | Starts a separate SDK session; it does not attach to an already-open Qoder desktop window. |

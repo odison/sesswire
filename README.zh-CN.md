@@ -44,7 +44,7 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | Codex CLI | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 启用状态栏 provider 和自动加入后，符合条件的交互会话会自动加入；否则调用 `sesswire_join`。`codex exec` 不会自动加入。 |
 | Codex / ChatGPT app | 正式支持 | MCP 工具结果；Codex 桌面版可选概览卡片尚待实测 | 手动 | 每个新的应用会话都要调用 `sesswire_join`。 |
 | Claude Code | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 安装时开启自动加入后，交互会话启动时加入；也可调用 `mcp__sesswire__join`。 |
-| Claude Desktop | 计划中 / 开发中 | 暂无 | 暂不可用 | 目前仍在探针阶段，尚未确认稳定的会话身份和收信适配方式。 |
+| Claude Desktop | 仅限 Cowork（开发中） | 待验证 | 待验证 | 请使用 **Cowork**，普通 **Chat（聊天）** 暂不支持。安装器的 `claude` 选项仅接入 Claude Code。 |
 | GitHub Copilot CLI | 实验性 | 工具结果，兼容时还会在终端状态栏追加 Sesswire 行 | 自动 / 手动 | 首次使用需批准本地扩展。自动加入按安装设置执行，关闭时调用 `sesswire_join`。 |
 | VS Code 中的 GitHub Copilot | 实验性 | 工具结果，常驻状态展示待验证 | 自动 / 手动 | 加载 Copilot CLI 扩展的聊天沿用其自动加入设置。手动加入时调用 `sesswire_join`。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
@@ -138,6 +138,8 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 ### 2. 会话接入
 
 在你平常工作的项目目录打开产品窗口。适配器会自行读取本机凭据和 `router.json`，无需把路由器令牌写进产品配置。
+
+试用 **Claude Desktop** 接入时，请新建 **Cowork** 任务。普通 **Chat（聊天）** 会话暂不支持。下方 Claude Code 的接入步骤适用于命令行。
 
 **自动接入**
 

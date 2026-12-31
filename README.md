@@ -45,7 +45,7 @@ In this example, `project/reviewer` is a role you configure once. Claude replies
 | Codex CLI | Supported | Native status line and MCP tool results | Automatic / manual | Eligible interactive threads join automatically when the status-line provider and auto-join are enabled. Otherwise call `sesswire_join`. `codex exec` does not auto-join. |
 | Codex / ChatGPT app | Supported | MCP tool results; the optional Codex Desktop overview card is unverified | Manual | Call `sesswire_join` in each new app session. |
 | Claude Code | Supported | Native status line and MCP tool results | Automatic / manual | Interactive sessions auto-join when enabled in the installer. To join explicitly, call `mcp__sesswire__join`. |
-| Claude Desktop | Planned / in progress | Not available | Not available | Probe-only work has not established a supported session identity or delivery adapter. |
+| Claude Desktop | Cowork only (in development) | Unverified | Unverified | Use **Cowork**. Regular **Chat** is unsupported. The `claude` installer option sets up Claude Code only. |
 | GitHub Copilot CLI | Experimental | Tool results and a compatible terminal status line | Automatic / manual | Approve the extension on first use. Auto-join follows the installer setting. If disabled, call `sesswire_join`. |
 | GitHub Copilot in VS Code | Experimental | Tool results. Persistent display unverified. | Automatic / manual | Chats that load the Copilot CLI extension follow its auto-join setting. Call `sesswire_join` to join manually. |
 | Qoder CLI | Experimental | Startup shortcode and tool results | Automatic / manual | The SDK launcher follows `integrations.json`; an absent file keeps auto-join enabled. Use `--join` for an explicit join. Each launch creates a new SDK session. |
@@ -139,6 +139,8 @@ Copilot requires accepting its experimental features. Choose one OpenCode comman
 ### 2. Join sessions
 
 Open the product windows in the project directory where you want to work. Adapters read local credentials and `router.json` themselves. Keep the router token out of product settings.
+
+If you have the **Claude Desktop** preview, start a **Cowork** task. Regular **Chat** sessions are unsupported. The Claude Code instructions below apply to the CLI.
 
 **Automatic join**
 
