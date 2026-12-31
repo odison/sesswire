@@ -43,21 +43,50 @@ const unusablePorts = new Set([
 ])
 const invalidConfig = 'router-config-invalid'
 
+function posixBase(value) {
+  check(text(value) && value.startsWith('/') && !/[\\\x00-\x1f]/.test(value), invalidConfig)
+  const path = value.replace(/\/+$/, '')
+  check(path.slice(1).split('/').every(part => part && part !== '.' && part !== '..'), invalidConfig)
+  return path
+}
+
+// Keep the standalone mod aligned with runtime/config.js without importing Node.
+// Choose one directory before looking for either file. Never mix router identities.
+async function installedRoot($) {
+  const { platform } = await $.session.info()
+  const local = await $.env.get('LOCALAPPDATA')
+  if (platform === 'windows') {
+    const path = text(local) && local.replace(/\\/g, '/').replace(/\/+$/, '')
+    check(path && /^[a-z]:\//i.test(path) && path.slice(3).split('/').every(part =>
+      part && !/[<>:"|?*\x00-\x1f]/.test(part) && !/[. ]$/.test(part)), invalidConfig)
+    return path + '/Sesswire'
+  }
+  check(['macos', 'linux', 'wsl'].includes(platform), invalidConfig)
+  if (local != null) return posixBase(local) + '/Sesswire'
+  const home = posixBase(await $.env.get('HOME'))
+  const xdg = platform === 'macos' ? null : await $.env.get('XDG_DATA_HOME')
+  const base = platform === 'macos' ? home + '/Library/Application Support'
+    : xdg?.startsWith('/') ? posixBase(xdg) : home + '/.local/share'
+  const root = base + '/Sesswire'
+  const legacy = home + '/AppData/Local/Sesswire'
+  for (const dir of [root, legacy]) {
+    if (await $.fs.exists(dir)) {
+      check((await $.fs.stat(dir)).kind === 'dir', invalidConfig)
+      return dir
+    }
+  }
+  return root
+}
+
 async function installedConfig($) {
   const [url, namespace, token] = await Promise.all([
     $.env.get('SESSWIRE_URL'), $.env.get('SESSWIRE_NAMESPACE'), $.env.get('SESSWIRE_TOKEN')
   ])
   const needsSettings = url == null || namespace == null
-  let root, saved
-  if (needsSettings || token == null) {
-    const local = await $.env.get('LOCALAPPDATA')
-    const path = text(local) && local.replace(/\\/g, '/').replace(/\/+$/, '')
-    check(path && /^[a-z]:\//i.test(path) && path.slice(3).split('/').every(part =>
-      part && !/[<>:"|?*\x00-\x1f]/.test(part) && !/[. ]$/.test(part)), invalidConfig)
-    root = path + '/Sesswire/'
-  }
+  const root = needsSettings || token == null ? await installedRoot($) : undefined
+  let saved
   if (needsSettings) {
-    const configPath = root + 'router.json'
+    const configPath = root + '/router.json'
     const present = await $.fs.exists(configPath)
     const contents = present ? await $.fs.read(configPath) : undefined
     saved = present ? JSON.parse(contents) : { port: 43129, namespace: 'local' }
@@ -72,7 +101,7 @@ async function installedConfig($) {
 
   let credential = token
   if (credential == null) {
-    const tokenPath = root + 'router.token'
+    const tokenPath = root + '/router.token'
     const present = await $.fs.exists(tokenPath)
     const contents = present ? await $.fs.read(tokenPath) : undefined
     check(present && typeof contents === 'string' && /^[0-9a-f]{64}(?:\r?\n)?$/i.test(contents), invalidConfig)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { register } from '../../src/adapters/claude-desktop/hooks/register.js'
+import { localPaths } from '../../src/runtime/config.js'
 import { isRouterPort } from '../../src/runtime/port.js'
 
 const local = 'D:/mock profile/本机'
@@ -19,20 +20,28 @@ const isolated = {
 
 // All capabilities are synthetic. Even a request to the example installer port
 // terminates in this function without a listener or a network connection.
-async function desktop(overrides = {}, { exists } = {}) {
-  const hooks = new Map(), reads = [], requests = [], lookups = []
+async function desktop(overrides = {}, { exists, platform = 'windows' } = {}) {
+  const hooks = new Map(), reads = [], requests = [], lookups = [], probes = []
   const env = { LOCALAPPDATA: local, ...overrides }
   const files = new Map([[json, JSON.stringify(saved)], [tokenPath, token + '\r\n']])
-  const existsFile = exists ?? (path => files.has(path))
+  const directories = new Set()
+  const existsFile = exists ?? (path => files.has(path) || directories.has(path))
   const id = randomUUID()
   const context = {
-    session: { id: async () => id },
+    session: { id: async () => id, info: async () => {
+      lookups.push('session.info')
+      if (platform instanceof Error) throw platform
+      return { platform }
+    } },
     env: { get: async key => {
       lookups.push(key)
       if (env[key] instanceof Error) throw env[key]
       return env[key] ?? null
     } },
-    fs: { exists: async path => existsFile(path), read: async path => {
+    fs: { exists: async path => {
+      probes.push(path)
+      return existsFile(path)
+    }, stat: async path => ({ kind: directories.has(path) ? 'dir' : 'file' }), read: async path => {
       reads.push(path)
       const value = files.get(path)
       if (value instanceof Error) throw value
@@ -50,7 +59,7 @@ async function desktop(overrides = {}, { exists } = {}) {
   register((name, filter, fn) => hooks.set(filter.tool ?? name, fn ?? filter))
   await hooks.get('session.start')(context, {}, async event => event)
   const call = (tool = 'sesswire_identity') => hooks.get(tool)(context, { tool, tool_use_id: randomUUID() })
-  return { env, files, reads, requests, lookups, call }
+  return { env, files, directories, probes, reads, requests, lookups, call }
 }
 
 async function observed(host, port, namespace, credential) {
@@ -101,11 +110,107 @@ test('Desktop uses the contract defaults when router.json is absent', async () =
   assert.deepEqual(host.reads, [tokenPath])
 })
 
-test('Desktop treats an absent router.json as a default through fs.exists', async () => {
-  const host = await desktop()
-  host.files.delete(json)
-  await observed(host, 43129, 'local', token)
-  assert.deepEqual(host.reads, [tokenPath])
+const home = '/Users/测试 user'
+const mac = home + '/Library/Application Support/Sesswire'
+const legacy = home + '/AppData/Local/Sesswire'
+
+function install(host, root, settings = saved) {
+  host.directories.add(root)
+  host.files.set(root + '/router.json', JSON.stringify(settings))
+  host.files.set(root + '/router.token', token + '\n')
+}
+
+for (const [platform, os, env] of [
+  ['macos', 'darwin', { XDG_DATA_HOME: '/ignored' }],
+  ['linux', 'linux', {}],
+  ['linux', 'linux', { XDG_DATA_HOME: '/var/data/' }],
+  ['linux', 'linux', { XDG_DATA_HOME: './relative' }],
+  ['wsl', 'linux', {}]
+]) {
+  test('Desktop matches runtime paths on ' + platform + ' ' + JSON.stringify(env), async () => {
+    const host = await desktop({ LOCALAPPDATA: null, HOME: home + '/', ...env }, { platform })
+    const { root, tokenPath } = localPaths(env, { platform: os, home, stat: () => undefined })
+    install(host, root)
+    install(host, legacy, { port: 51111, namespace: 'stale' })
+    await observed(host, saved.port, saved.namespace, token)
+    assert.deepEqual(host.reads, [root + '/router.json', tokenPath])
+    assert.equal(host.probes.includes(legacy), false)
+  })
+}
+
+test('Desktop respects an absolute POSIX data override without probing either home directory', async () => {
+  for (const platform of ['macos', 'linux']) {
+    const host = await desktop({ LOCALAPPDATA: '/isolated/path/', HOME: new Error(token) }, { platform })
+    install(host, '/isolated/path/Sesswire')
+    await observed(host, saved.port, saved.namespace, token)
+    assert.deepEqual(host.reads, ['/isolated/path/Sesswire/router.json', '/isolated/path/Sesswire/router.token'])
+    assert.equal(host.lookups.includes('HOME'), false)
+  }
+})
+
+test('Desktop selects a legacy directory only when the preferred directory is absent', async () => {
+  for (const platform of ['macos', 'linux']) {
+    const host = await desktop({ LOCALAPPDATA: null, HOME: home }, { platform })
+    install(host, legacy)
+    await observed(host, saved.port, saved.namespace, token)
+    assert.deepEqual(host.reads, [legacy + '/router.json', legacy + '/router.token'])
+  }
+})
+
+test('Desktop never mixes current and legacy settings, even when a file is missing or damaged', async () => {
+  for (const issue of ['missing settings', 'missing token', 'bad settings', 'denied', 'not a directory']) {
+    const host = await desktop({ LOCALAPPDATA: null, HOME: home }, { platform: 'macos' })
+    install(host, mac)
+    install(host, legacy)
+    if (issue === 'missing settings') host.files.delete(mac + '/router.json')
+    if (issue === 'missing token') host.files.delete(mac + '/router.token')
+    if (issue === 'bad settings') host.files.set(mac + '/router.json', '{' + token)
+    if (issue === 'denied') host.files.set(mac + '/router.json', new Error(token))
+    if (issue === 'not a directory') {
+      host.directories.delete(mac)
+      host.files.set(mac, 'file')
+    }
+    if (issue === 'missing settings') await observed(host, 43129, 'local', token)
+    else await denied(host)
+    assert.equal([...host.reads, ...host.probes].some(path => path.startsWith(legacy)), false)
+  }
+})
+
+test('Desktop refuses unknown platforms and unsafe paths before any filesystem access', async () => {
+  for (const [platform, env] of [
+    ['unknown', { LOCALAPPDATA: local }], [new Error(token), { LOCALAPPDATA: local }],
+    ['macos', { LOCALAPPDATA: local }], ['linux', { XDG_DATA_HOME: '/var/../other' }],
+    ['linux', { LOCALAPPDATA: '../other' }], ['windows', { LOCALAPPDATA: '/Users/test' }],
+    ...[null, '', 'relative', '/', '//host/share', '/tmp/../other', '/tmp/./other', '/bad\\path', '/home/\0x',
+      new Error(token)].map(HOME => ['macos', { HOME }])
+  ]) {
+    const host = await desktop({ LOCALAPPDATA: null, HOME: home, ...env }, { platform })
+    await denied(host)
+    assert.deepEqual([...host.reads, ...host.probes], [])
+  }
+})
+
+test('Desktop does not fall back after a failed preferred directory lookup', async () => {
+  const host = await desktop({ LOCALAPPDATA: null, HOME: home }, {
+    platform: 'macos', exists: path => {
+      if (path === mac) throw new Error(token)
+      return true
+    }
+  })
+  install(host, legacy)
+  await denied(host)
+  assert.deepEqual(host.probes, [mac])
+  assert.deepEqual(host.reads, [])
+})
+
+test('complete overrides and isolated tests skip platform detection and all filesystem probes', async () => {
+  for (const settings of [override, isolated]) {
+    const host = await desktop(settings, { platform: new Error(token) })
+    if (settings === override) await observed(host, 54321, 'override', envToken)
+    else await observed(host, 51000, 'isolated', isolated.SESSWIRE_DESKTOP_TEST_TOKEN)
+    assert.equal(host.lookups.includes('session.info'), false)
+    assert.deepEqual([...host.reads, ...host.probes], [])
+  }
 })
 
 test('Desktop fails closed when fs.exists is unreadable', async () => {

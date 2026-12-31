@@ -6,13 +6,27 @@ Status remains **Planned**. The installer and normal router settings stay unchan
 
 On Windows Claude Desktop 3P 20.3155.2 two Chat conversations produced different anonymous tags. A repeated its tag four times, including a sidebar return and reopening after closing a separate window. The interactive and desktop flags were both false throughout. Neither flag distinguishes Chat from Tasks, Code or a CLI invocation. Use only a controlled test environment.
 
-Claude Code 2.1.335 and 2.1.358 demonstrated that a mod can see a stored tool result. Desktop restart stability, plugin access to the isolated endpoint, stored results and targeted delivery still require a real Desktop run. Automatic wake, background polling, automatic join and unattended installation are outside this experiment.
+On December 31, 2026, the Windows 3P Chat trial with plugin 0.0.1 verified explicit join and manual messaging in both directions with Codex. Both PING/PONG pairs preserved the reply reference. The router recorded acceptance of the Desktop tool result. Desktop restart stability, automatic wake, background polling, automatic join and unattended installation remain unverified.
+
+## Portable plugin 0.0.2
+
+Use the same ZIP on each platform. Package the contents of `src/adapters/claude-desktop` with `.claude-plugin/plugin.json` and `hooks/` at the archive root. The plugin needs a local router that recognizes `claude-desktop`. The plugin does not install or upgrade the router.
+
+| Host platform | Data directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%/Sesswire` |
+| macOS | `~/Library/Application Support/Sesswire` |
+| Linux or WSL | `$XDG_DATA_HOME/Sesswire` for an absolute XDG path, otherwise `~/.local/share/Sesswire` |
+
+An absolute `LOCALAPPDATA` overrides the POSIX defaults. Without that override, use the legacy `~/AppData/Local/Sesswire` directory only when the preferred directory is absent. Never search another directory for a missing file. The platform comes from `$.session.info()` when files are needed. An unknown platform or an unsafe path stops the call before any router request.
+
+Automated path tests use simulated hosts. Repeat the Windows Chat trial with this ZIP on macOS and Windows before claiming support. Linux and WSL paths cover the runtime convention only. No desktop host on either has been verified.
 
 ## Identity and permissions
 
 - Register on root start without connecting. Read the host session ID on each call, recheck it around asynchronous operations and invalidate in-flight work on root end. Reject subagents, shadowed fields, unsupported arguments and missing IDs. No tool parameters select a sender or inbox.
 - Derive the native key from the entire printable ID with a full SHA-256 digest scoped to this product. Keep the raw ID out of results, logs and router requests. The product `claude-desktop` and a dedicated test namespace isolate these sessions from Claude Code. Diagnostic tags never select an inbox.
-- In normal mode resolve `SESSWIRE_URL`, `SESSWIRE_NAMESPACE` and `SESSWIRE_TOKEN` with the shared adapter contract. Read only `%LOCALAPPDATA%/Sesswire/router.json` and the existing `router.token` when the corresponding environment values are absent. A missing `router.json` uses the contract defaults `43129/local`; an unreadable or malformed file and a missing or invalid token fail closed. Never create credentials or follow redirects.
+- In normal mode resolve `SESSWIRE_URL`, `SESSWIRE_NAMESPACE` and `SESSWIRE_TOKEN` with the shared adapter contract. Read only `router.json` and the existing `router.token` in the selected directory when the corresponding environment values are absent. A missing `router.json` uses the contract defaults `43129/local`. An unreadable or malformed file and a missing or invalid token fail closed. Never create credentials or follow redirects.
 - An isolated test mode is selected only when one of `SESSWIRE_DESKTOP_TEST_URL`, `SESSWIRE_DESKTOP_TEST_NAMESPACE` or `SESSWIRE_DESKTOP_TEST_TOKEN` is present. It requires all three values, uses an ephemeral IPv4 loopback router and disposable credentials, rejects port 43129, and never reads normal router files. A plugin registration cannot switch between normal and test sources after its first configuration read.
 - Observe with a new runtime per call. Verify the observed product, namespace, native ID and runtime. Release only that binding ID and generation on exit, including errors. A competing binding returns a conflict. Between calls the member is offline and queued messages remain pending. Explicit leave cancels waiting deliveries under the existing [protocol](../../../protocol.md).
 
