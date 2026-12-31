@@ -136,6 +136,16 @@ Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口�
 
 如果 `/mcp verbose` 列出了 Sesswire 工具，模型却找不到它们，可先用 `codex features list` 确认当前版本提供 `mcp_lazy_stdio_startup`。用上面的命令重新启动时，在 `-a on-request` 后面加上 `--disable mcp_lazy_stdio_startup`。本机使用 Codex CLI 0.177.4 这样启动后，模型成功调用了工具。该参数只影响本次启动。
 
+<a id="codex-resume"></a>
+
+#### 新窗口正常，恢复旧会话后没有 SW 行
+
+在 Windows 的 Codex CLI 0.180.0 中，安装前已在后台运行的线程可能沿用旧的 MCP 配置。若状态栏启动时找不到 Sesswire，Codex 会停止读取。之后即使 MCP 已连接，状态栏也可能仍显示 `Status line unavailable · /statusline`。
+
+1. 在受影响的窗口输入 `/mcp`，查看 `sesswire` 的状态。`unknown` 后的工具数可能来自缓存。若一直未连接，在同一 `CODEX_HOME` 下运行 `codex mcp list`，确认已注册 `sesswire`。如果是在安装前打开的会话，可等本次工作结束后退出该会话，待后台卸载旧线程，再用 `codex resume` 选回原会话并复查 `/mcp`。立即重开可能仍会复用旧线程。
+2. 出现 `connected` 后，输入 `/statusline`，选择 **Choose a status line provider**。等列表加载完，选中 `sesswire / sesswire_statusline`，**即使已经选中也再按一次回车**。返回上层菜单后按 `Esc`。
+3. 查看底部是否出现 `● SW @ABCDE`（示例短码）。如果窗口太小，先放大终端。已有成员可让模型调用 `sesswire_identity` 恢复收信并核对原短码；该工具不会重启状态栏。
+
 ### 选择 A：Claude Code
 
 ```powershell

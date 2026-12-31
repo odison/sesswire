@@ -139,7 +139,7 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 
 **自动接入**
 
-- **Codex CLI** 在已安装 Sesswire 状态栏、开启自动加入且 CLI 支持 `queue` 时，可以在首次输入前加入新交互会话。没有状态栏时使用下面的手动提示词。
+- **Codex CLI** 在已安装 Sesswire 状态栏、开启自动加入且 CLI 支持 `queue` 时，可以在首次输入前加入新交互会话。如果 `codex resume` 后没有 SW 行，但 `/mcp` 显示 `sesswire` 已连接，请在 `/statusline` 中[重新选择 Sesswire](docs/getting-started/install.md#codex-resume)。
 - **Claude Code** 在开启自动加入后，可以通过会话启动 Hook 加入。若产品提示，请批准本地插件，然后在安装或升级后新开会话。
 - **Qoder SDK 启动器** 遵循自动加入设置。它每次创建新的 SDK 会话，不能恢复以前的会话，请核对输出中的 `joined as` 和短码。
 
