@@ -140,11 +140,14 @@ Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口�
 
 #### 新窗口正常，恢复旧会话后没有 SW 行
 
-在 Windows 的 Codex CLI 0.180.0 中，安装前已在后台运行的线程可能沿用旧的 MCP 配置。若状态栏启动时找不到 Sesswire，Codex 会停止读取。之后即使 MCP 已连接，状态栏也可能仍显示 `Status line unavailable · /statusline`。
+先等当前任务结束，退出受影响窗口里的 Codex，然后在原工作目录运行 `codex resume`，选择**原会话**。知道会话 ID 时也可以运行 `codex resume <会话 ID>`。恢复原会话会沿用原短码，例如 `● SW @ABCDE`。不用退出其他窗口。
 
-1. 在受影响的窗口输入 `/mcp`，查看 `sesswire` 的状态。`unknown` 后的工具数可能来自缓存。若一直未连接，在同一 `CODEX_HOME` 下运行 `codex mcp list`，确认已注册 `sesswire`。如果是在安装前打开的会话，可等本次工作结束后退出该会话，待后台卸载旧线程，再用 `codex resume` 选回原会话并复查 `/mcp`。立即重开可能仍会复用旧线程。
-2. 出现 `connected` 后，输入 `/statusline`，选择 **Choose a status line provider**。等列表加载完，选中 `sesswire / sesswire_statusline`，**即使已经选中也再按一次回车**。返回上层菜单后按 `Esc`。
-3. 查看底部是否出现 `● SW @ABCDE`（示例短码）。如果窗口太小，先放大终端。已有成员可让模型调用 `sesswire_identity` 恢复收信并核对原短码；该工具不会重启状态栏。
+如果仍看不到 SW 行，先放大终端，再在该窗口输入 `/mcp`：
+
+- **`connected`**：输入 `/statusline`。第一层是状态栏项目设置，选择 **Choose a status line provider** 才会进入提供者列表。若看到 `sesswire / sesswire_statusline`，即使已选中也可再按一次回车，返回上层后按 `Esc`。如果列表里没有 Sesswire，先核对安装时是否跳过了状态栏设置。已有成员可让模型调用 `sesswire_identity` 恢复收信并核对短码。
+- **`unknown` 或未列出**：工具数可能来自缓存。在同一 `CODEX_HOME` 下运行 `codex mcp list`，确认已注册 `sesswire`。如果安装时旧线程已经在后台运行，立即重开可能复用旧配置。等后台卸载该线程后，再恢复原会话。
+
+在 Windows 上的 Codex CLI 0.180.0 中，状态栏启动时若找不到提供者，Codex 会停止读取。后来即使 MCP 已连接，也可能需要重新打开会话或重新选择提供者。
 
 ### 选择 A：Claude Code
 
