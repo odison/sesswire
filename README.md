@@ -140,7 +140,7 @@ Open the product windows in the project directory where you want to work. Adapte
 
 **Automatic join**
 
-- **Codex CLI** can join a new interactive session before the first input when the Sesswire status line is installed, automatic join is enabled and the CLI supports `queue`. If an older session has no SW line, exit that Codex window and run `codex resume` from the same directory. Select the original session to keep its shortcode.
+- **Codex CLI** can join a new interactive session before the first input when the Sesswire status line is installed, automatic join is enabled and the CLI supports `queue`. If an older session has no SW line, exit that Codex window and run `codex resume` from the same directory. [Select the original session](docs/getting-started/install.md#codex-resume) to keep its shortcode.
 - **Claude Code** can join from its session-start hook when automatic join is enabled. Approve the local plugin if prompted, then start a new session after installation or upgrade.
 - **Qoder SDK launcher** follows its automatic-join setting. It creates a separate SDK session and cannot resume a previous one. Check the printed `joined as` line and short code.
 
