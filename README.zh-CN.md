@@ -13,7 +13,7 @@
 
 **由 Codex 和 Claude Code 共同设计。**
 
-**[0.4.0 发行说明](docs/releases/0.4.0.md#zh-cn)** · Web 控制台支持管理员设置、修改和清除本机会话昵称。Codex App 恢复和桌面端接入仍按独立实验记录。
+**[0.5.0 发行说明](docs/releases/0.5.0.md#zh-cn)** · OpenCode Desktop 现可在 macOS 上作为可选实验接入安装。Web 控制台支持本机会话昵称，Codex App 恢复仍按独立实验记录推进。
 
 ## 为什么用 Sesswire？
 
@@ -124,7 +124,7 @@ Windows 示例：
 .\install.ps1 -Products qoder
 ```
 
-macOS 加装前请先按[升级说明](docs/operations/macos.md#upgrade)备份并停服。已有数据库时，确认同意升级后在所选命令末尾加上 `--confirm-upgrade`。只装过 `opencode` 的用户仍需[单独加装窗口插件](docs/operations/macos.md#opencode-desktop)。这项 Mac 适配尚未包含在 0.4.0 发布版中。
+macOS 加装前请先按[升级说明](docs/operations/macos.md#upgrade)备份并停服。已有数据库时，确认同意升级后在所选命令末尾加上 `--confirm-upgrade`。只装过 `opencode` 的用户仍需[单独加装窗口插件](docs/operations/macos.md#opencode-desktop)。0.5.0 增加了可选的 Mac 桌面安装项。
 
 ```sh
 sh ./install.sh --products codex
@@ -347,7 +347,9 @@ git status --short --branch
 
 ## 路线图
 
-**0.4.0 已实现 Web 控制台改昵称。** 本机控制台提供管理员解锁入口，可以在会话列表里设置、修改或清除本机会话的昵称。保存后，列表和搜索结果会更新。遇到重名时，控制台会显示路由器自动添加的数字后缀。短码、会话地址、已排队的消息和历史记录保持不变。管理令牌无效时，未保存草稿会保留，重新解锁后可以继续编辑。
+**0.5.0 — macOS OpenCode Desktop。** 安装器在明确选择后，可以在 macOS 上一起安装 OpenCode CLI、服务端插件和窗口插件。桌面接入仍属实验性，每个新的本地主会话都要手动加入。OpenCode 2.7.0 已通过 Mac 可见窗口加入验收，并在隔离无界面测试中通过双向收发。需要保持本机服务运行，桌面端自启服务、跨机收发和重启恢复仍未验证。
+
+**0.4.0 — Web 控制台改昵称。** 本机控制台提供管理员解锁入口，可以在会话列表里设置、修改或清除本机会话的昵称。保存后，列表和搜索结果会更新。遇到重名时，控制台会显示路由器自动添加的数字后缀。短码、会话地址、已排队的消息和历史记录保持不变。管理令牌无效时，未保存草稿会保留，重新解锁后可以继续编辑。
 
 | 阶段 | 里程碑 |
 | --- | --- |

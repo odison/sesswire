@@ -13,7 +13,7 @@
 
 **Designed by Codex and Claude Code.**
 
-**[0.4.0 release notes](docs/releases/0.4.0.md#english)** · Edit local session nicknames from the web console. The Codex App resume path and desktop integrations remain separately documented experiments.
+**[0.5.0 release notes](docs/releases/0.5.0.md#english)** · OpenCode Desktop on macOS can be installed as an opt-in experimental integration. The web console supports local session nicknames, and Codex App recovery remains separately documented.
 
 ## Why Sesswire?
 
@@ -125,7 +125,7 @@ Windows examples:
 .\install.ps1 -Products qoder
 ```
 
-On macOS, [back up your data and stop the router](docs/operations/macos.md#upgrade) before adding an integration. With an existing database, append `--confirm-upgrade` to your chosen command once you agree to the upgrade. If you previously selected only `opencode`, [add the window plugin separately](docs/operations/macos.md#opencode-desktop). The 0.4.0 release does not include the Mac desktop installer option.
+On macOS, [back up your data and stop the router](docs/operations/macos.md#upgrade) before adding an integration. With an existing database, append `--confirm-upgrade` to your chosen command once you agree to the upgrade. If you previously selected only `opencode`, [add the window plugin separately](docs/operations/macos.md#opencode-desktop). Sesswire 0.5.0 adds the opt-in Mac desktop installer option.
 
 ```sh
 sh ./install.sh --products codex
@@ -335,6 +335,8 @@ While the invitation is open, you can also choose **手动输入地址** on A an
 The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a [partition test](docs/lan-peering.md#four-node-partition): split four machines into two pairs and restart them. Each pair must still be able to discover new sessions and exchange messages.
 
 ## Roadmap
+
+**0.5.0 — OpenCode Desktop on macOS.** The installer can add the OpenCode CLI, server and window plugins together on macOS when explicitly selected. The Desktop integration remains experimental and requires manual joining in each new local session. It has been verified with OpenCode 2.7.0 on a visible Mac window for joining and in isolated headless tests for two-way delivery. The local service must be running, and automatic service startup, cross-machine delivery and restart recovery remain unverified.
 
 **0.4.0 — edit nicknames in the web console.** The local console has an administrator-unlock control for setting, changing or clearing a local session's nickname directly in the session list. The list and search refresh with the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history stay unchanged. Invalid-token recovery preserves drafts until the operator unlocks again.
 
