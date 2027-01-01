@@ -19,35 +19,35 @@
           <p class="intro">查看局域网连接、已信任的邻居和共享会话。配对或更改共享设置前，请先解锁管理操作。</p>
         </div>
         <div class="header-tools">
-          <a class="console-link" href="/console/">← 本机观测</a>
+          <a class="console-link" href="/console/" target="_blank" rel="noopener">← 本机观测</a>
           <div class="actions" id="controls" hidden>
             <span class="muted" id="expires"></span>
             <button class="secondary" type="button" id="logout">退出管理</button>
           </div>
         </div>
       </header>
-      <section id="admin-unlock" class="panel" aria-labelledby="admin-unlock-title" hidden>
+      <section id="admin-unlock" class="panel" aria-labelledby="admin-unlock-title">
         <div class="unlock-row">
-          <div><h2 id="admin-unlock-title">只读模式</h2><p class="hint">管理操作解锁后在此标签页内有效 10 分钟。</p></div>
+          <div><h2 id="admin-unlock-title">只读模式</h2><p class="hint">同机浏览器可用本机管理密码解锁，授权在 10 分钟无操作后失效。</p></div>
           <form id="admin-unlock-form" method="post">
-            <label for="admin-token">本机管理令牌</label>
-            <input id="admin-token" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false">
+            <label for="console-admin-password">本机管理密码</label>
+            <input id="console-admin-password" type="password" required autocomplete="current-password">
             <button type="submit">解锁管理</button>
           </form>
         </div>
-        <details>
-          <summary>在哪里找到管理令牌？</summary>
-          <p class="hint">用文本编辑器打开本机数据目录下的 <code>admin.token</code>，将内容粘贴到上方。请只在本机的 Sesswire 页面使用，切勿发给他人。</p>
-          <ul class="hint">
-            <li>Windows 在文件资源管理器地址栏输入 <code>%LOCALAPPDATA%\Sesswire</code>。</li>
-            <li>macOS 在访达按 ⌘⇧G，输入 <code>~/Library/Application Support/Sesswire</code>。</li>
-            <li>Linux 默认目录为 <code>~/.local/share/Sesswire</code>。设置了 XDG_DATA_HOME 时请查看该目录下的 <code>Sesswire</code>。</li>
-          </ul>
-        </details>
+        <form id="console-password-change-form" class="password-change" hidden>
+          <label for="console-current-password">当前密码<input id="console-current-password" type="password" autocomplete="current-password" required></label>
+          <label for="console-new-password">新密码<input id="console-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+          <label for="console-confirm-password">再次输入新密码<input id="console-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+          <button type="submit">修改密码</button>
+          <button id="console-password-change-cancel" class="secondary" type="button">取消</button>
+        </form>
+        <p class="hint">修改密码会锁定所有已解锁的控制台页面。忘记密码时，在本机运行 <code>sesswire console password reset</code> 可恢复为 9527。</p>
       </section>
+      <p id="console-password-warning" class="panel hint">默认密码为 <code>9527</code>。同机任何能打开此页面的浏览器都可使用，直到你主动修改。</p>
       <section id="locked" class="panel auth-panel" aria-labelledby="locked-title" hidden>
         <h2 id="locked-title">无法取得只读权限</h2>
-        <p>请允许本机页面使用 Cookie 并刷新，或在上方解锁管理。</p>
+        <p>请允许本机页面使用 Cookie 并刷新。也可以用本机管理密码解锁。</p>
       </section>
       <p id="feedback" role="status" hidden></p>
       <p id="offline" class="error-banner" role="alert" hidden>暂时无法连接本机路由器，正在重试。页面上的状态可能已过期。</p>

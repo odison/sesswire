@@ -1,4 +1,5 @@
 import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
+import { createConsoleAdminClient } from './admin-session.js'
 
 (() => {
   const byId = id => document.getElementById(id)
@@ -9,6 +10,7 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
   const peers = new Map()
   const localDirectory = new Map()
   let session, expiresAt, poll, noticeTimer, request, view, feedbackField
+  let consoleAdmin
   let changing = false
   let remoteDirectorySignature = ''
 
@@ -22,15 +24,40 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
     if (message && !failed) noticeTimer = setTimeout(() => { box.hidden = true }, 5000)
   }
 
+  const hasManagement = () => !!session || !!consoleAdmin?.session
+
+  function renderManagement() {
+    const unlocked = hasManagement()
+    byId('controls').hidden = !unlocked
+    byId('admin-unlock-form').hidden = !!consoleAdmin?.session
+    byId('network').disabled = !unlocked
+    byId('expires').textContent = session ? `授权至 ${time(expiresAt)}` : consoleAdmin?.session ? '10 分钟无操作后锁定' : ''
+  }
+
   function setManagement(grant) {
     session = grant?.session
     expiresAt = grant?.expiresAt
-    byId('controls').hidden = !session
-    byId('admin-unlock').hidden = !!session
-    byId('network').disabled = !session
-    byId('expires').textContent = session ? `授权至 ${time(expiresAt)}` : ''
-    if (!session && view) {
+    renderManagement()
+    if (!hasManagement() && view) {
       // Drop any cached approval forms together with the management grant.
+      view = { ...view, pendingCount: view.pendingCount ?? view.pending.length, pending: [] }
+      clearImportedInvite()
+      showInvite('')
+      renderRequests()
+    }
+  }
+
+  function updateConsoleAdmin(status) {
+    byId('console-password-change-form').hidden = status.locked !== false
+    byId('admin-unlock-form').hidden = status.locked === false
+    if (status.locked !== false) byId('console-password-change-form').reset()
+    byId('console-password-warning').textContent = status.defaultPasswordInUse === true
+      ? '默认密码 9527 仍在使用。同机任何能打开控制台的浏览器都可解锁，直到你主动修改。'
+      : status.defaultPasswordInUse === false
+        ? '管理密码仅保存在本机。忘记后可运行 sesswire console password reset 恢复为 9527。'
+        : '管理密码状态不可用，网页管理保持锁定。可运行 sesswire console password reset 恢复。'
+    renderManagement()
+    if (!hasManagement() && view) {
       view = { ...view, pendingCount: view.pendingCount ?? view.pending.length, pending: [] }
       clearImportedInvite()
       showInvite('')
@@ -49,7 +76,8 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
 
   async function post(action, args, signal) {
     const headers = { 'content-type': 'application/json' }
-    if (session) headers.authorization = 'Bearer ' + session
+    if (action !== 'exchange' && consoleAdmin?.session) headers['X-Sesswire-Console-Session'] = consoleAdmin.session
+    else if (session) headers.authorization = 'Bearer ' + session
     const response = await fetch('/v1/network/' + action, {
       method: 'POST', headers, body: JSON.stringify(args), signal,
       credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error'
@@ -69,7 +97,7 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
 
   function renderInvite() {
     const { host, port, nodeId, fingerprint, inviteUntil } = view
-    if (!session || !view.listening || !inviteUntil || !seconds(inviteUntil)) return showInvite('')
+    if (!hasManagement() || !view.listening || !inviteUntil || !seconds(inviteUntil)) return showInvite('')
     try {
       showInvite(createPairingInvite({ host, port, nodeId, fingerprint, expiresAt: inviteUntil }))
     } catch (error) {
@@ -87,7 +115,12 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
 
   function tick() {
     if (session && !seconds(expiresAt)) {
-      readOnly('管理授权已到期，页面仍可查看。')
+      const expired = session
+      session = null
+      void fetch('/v1/network/logout', { method: 'POST', headers: { authorization: 'Bearer ' + expired, 'content-type': 'application/json' },
+        body: '{}', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error' }).catch(() => {})
+      renderManagement()
+      if (!hasManagement()) readOnly('管理授权已到期，页面仍可查看。')
       return
     }
     if (!view) return
@@ -271,7 +304,7 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
     const count = view.pendingCount ?? view.pending.length
     byId('requests').hidden = !count
     byId('pending-count').textContent = count
-    byId('pending-hint').textContent = session
+    byId('pending-hint').textContent = hasManagement()
       ? '请在对方电脑的「本机节点」逐项核对下方节点 ID 和完整公钥指纹。双方都确认后才会建立信任。'
       : '请解锁管理以查看和处理配对请求。'
     reconcile(pending, view.pending, 'pending-list', 'request-template', requestCard)
@@ -335,7 +368,7 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
   // A write supersedes any in-flight poll. An older response must not replace
   // a newer snapshot or restore controls after logout.
   async function run(action = 'status', args = {}) {
-    if (changing || (action !== 'status' && !session)) return
+    if (changing || (action !== 'status' && !hasManagement())) return
     const submittedInvite = action === 'pair' && args.expectedNodeId ? imported.value : null
     clearTimeout(poll)
     request?.abort()
@@ -363,6 +396,7 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
       if (error.message === 'unauthorized') {
         if (session) readOnly('管理授权已失效，页面仍可查看。')
         else {
+          void consoleAdmin?.refreshStatus().catch(() => {})
           byId('locked').hidden = false
           byId('network').hidden = byId('offline').hidden = true
         }
@@ -434,8 +468,11 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
   }
   byId('sync').onclick = () => run('sync')
   byId('logout').onclick = () => {
-    void post('logout', {}, AbortSignal.timeout(5000)).catch(() => {})
-    readOnly('已退出管理。网络状态仍可查看。')
+    const ticket = session
+    session = null
+    if (ticket) void fetch('/v1/network/logout', { method: 'POST', headers: { authorization: 'Bearer ' + ticket, 'content-type': 'application/json' },
+      body: '{}', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) }).catch(() => {})
+    void consoleAdmin.lock().finally(() => readOnly('已锁定管理。网络状态仍可查看。'))
   }
 
   async function exchangeTicket(ticket) {
@@ -446,28 +483,28 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
 
   byId('admin-unlock-form').onsubmit = async event => {
     event.preventDefault()
-    if (changing || session) return
-    const input = byId('admin-token')
-    const token = input.value.trim()
+    if (changing || hasManagement()) return
+    const input = byId('console-admin-password')
+    const password = input.value
     input.value = ''
-    if (!token) return
+    if (!password) return
     changing = true
     clearTimeout(poll)
     request?.abort()
     request = null
     const submit = event.currentTarget.querySelector('button[type="submit"]')
     submit.disabled = true
-    feedback('正在解锁管理操作…')
+    feedback('正在验证本机管理密码…')
     try {
-      const response = await fetch('/v1/admin/network/ticket', {
-        method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-        body: '{}', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
-      })
-      if (!response.ok) throw new Error(response.status === 401 ? 'invalid-token' : 'request-failed')
-      await exchangeTicket((await response.json()).ticket)
+      await consoleAdmin.unlock(password)
       feedback('管理操作已解锁。')
     } catch (error) {
-      feedback(error.message === 'invalid-token' ? '本机管理令牌无效，请检查 admin.token。' : '无法解锁管理，请稍后重试。', true)
+      const message = error.code === 'invalid-password' ? '管理密码不正确。'
+        : error.code === 'console-auth-cooldown' ? `尝试次数过多，请 ${error.retryAfterSeconds ?? '稍后'} 秒后重试。`
+          : error.code === 'console-auth-unavailable' ? '本机密码状态不可用，请使用 CLI 重置后再试。'
+            : '无法解锁管理，请稍后重试。'
+      feedback(message, true)
+      input.focus()
     } finally {
       changing = false
       submit.disabled = false
@@ -475,7 +512,47 @@ import { createPairingInvite, parsePairingInvite } from './pairing-invite.js'
     }
   }
 
+  byId('console-password-change-cancel').onclick = () => {
+    byId('console-password-change-form').reset()
+    byId('console-password-change-form').hidden = true
+  }
+  byId('console-password-change-form').onsubmit = async event => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const current = byId('console-current-password').value
+    const next = byId('console-new-password').value
+    const confirm = byId('console-confirm-password').value
+    if (next !== confirm) return feedback('两次输入的新密码不一致。', true)
+    const submit = event.currentTarget.querySelector('button[type="submit"]')
+    submit.disabled = true
+    try {
+      await consoleAdmin.changePassword(current, next)
+      session = null
+      expiresAt = null
+      renderManagement()
+      form.reset()
+      feedback('管理密码已修改，所有控制台页面均已锁定。')
+    } catch (error) {
+      feedback(error.code === 'invalid-password-policy' ? '新密码至少 12 个字符。'
+        : error.code === 'invalid-password' ? '当前密码不正确。' : '无法修改管理密码，请稍后重试。', true)
+    } finally { submit.disabled = false }
+  }
+
   async function open() {
+    consoleAdmin = createConsoleAdminClient({ Channel: window.BroadcastChannel ?? null, onChange: updateConsoleAdmin })
+    await consoleAdmin.initialize().catch(() => updateConsoleAdmin({ locked: true, defaultPasswordInUse: null }))
+    let adminStatusTimer
+    let adminStatusActive = true
+    const refreshAdminStatus = async () => {
+      try { await consoleAdmin.refreshStatus() } catch { /* A failed status check cannot extend a grant. */ }
+      if (adminStatusActive) adminStatusTimer = setTimeout(refreshAdminStatus, 30_000)
+    }
+    adminStatusTimer = setTimeout(refreshAdminStatus, 30_000)
+    window.addEventListener('pagehide', () => {
+      adminStatusActive = false
+      clearTimeout(adminStatusTimer)
+      consoleAdmin.close()
+    }, { once: true })
     const ticket = location.hash ? new URLSearchParams(location.hash.slice(1)).get('ticket') : null
     if (location.hash) history.replaceState(null, '', location.pathname)
     if (ticket) {

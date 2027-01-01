@@ -4,11 +4,10 @@
 #admin-unlock { margin-bottom: 18px; }
 .unlock-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 #admin-unlock-form { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; flex: 1 1 420px; max-width: 580px; }
-#admin-token { margin: 0; flex: 1 1 160px; }
+#console-admin-password { margin: 0; flex: 1 1 160px; }
 #admin-unlock .hint { margin-top: 6px; }
-#admin-unlock details { margin-bottom: 0; }
-#admin-unlock summary { color: var(--accent); }
-#admin-unlock ul { padding-left: 18px; margin-bottom: 0; }
+#console-password-change-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+#console-password-change-form button { align-self: end; }
 .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .page-header > :first-child { max-width: 680px; }
 .header-tools { flex-shrink: 0; }
@@ -79,7 +78,8 @@ summary { width: fit-content; cursor: pointer; font-size: .8rem; color: var(--su
 }
 @media (max-width: 560px) {
   #admin-unlock-form label { flex-basis: 100%; }
-  #admin-token { flex-basis: 110px; }
+  #console-admin-password { flex-basis: 110px; }
+  #console-password-change-form { grid-template-columns: minmax(0, 1fr); }
   .fields { grid-template-columns: minmax(0, 1fr) 80px; }
   .fields button { grid-column: 1 / -1; }
   .identity { grid-template-columns: minmax(0, 1fr); gap: 4px; }

@@ -13,6 +13,7 @@ const usage = `Usage: sesswire status [--json]
        sesswire messages [--limit 1..100] [--json]
        sesswire message <UUID> [--json]
        sesswire console
+       sesswire console password reset
        sesswire network [--help | <action> ...]
        sesswire scope show <scope>
        sesswire scope set <scope> <expectedVersion> <memberShortcodesCsv> [defaultShortcodesCsv]
@@ -180,6 +181,13 @@ export async function runCli(args, { env = process.env, stdout = process.stdout,
   try {
     if (args[0] === 'network') { await runNetwork(args.slice(1), { env, stdout, openBrowser }); return 0 }
     if (['scope', 'name', 'nickname'].includes(args[0])) { await runAdminCommand(args, env, stdout); return 0 }
+    if (args[0] === 'console' && args[1] === 'password') {
+      if (args.length !== 3 || args[2] !== 'reset') throw new CliError(usage, 2)
+      const result = await adminRequest(env, '/v1/admin/console/password/reset', {})
+      if (result?.reset !== true || result.defaultPasswordInUse !== true) throw new CliError('Sesswire returned an invalid password reset response.')
+      stdout.write('Local console password reset.\n')
+      return 0
+    }
     const options = parseArgs(args)
     if (options.help) { stdout.write(usage); return 0 }
     const endpoint = localEndpoint(env)

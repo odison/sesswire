@@ -36,6 +36,8 @@ npm run console
 
 `Login startup: configured` 表示已保存登录项，`Background service: healthy` 表示后台进程和路由器健康检查均通过。`npm run status` 显示当前节点 ID 和会话数。首次运行时[只读控制台](http://127.0.0.1:43129/console/)的会话列表可以为空。关闭网页不会停服。
 
+0.6.0 起，首页昵称管理和网络管理需要输入本机管理密码。默认密码为 `9527`，修改前任何能打开本机控制台的浏览器都可使用。它是公开默认值，不提供本机多用户隔离。管理授权在 10 分钟没有用户操作后锁定，详见[网络管理](network.md#pair)。
+
 **自定义端口**会写入 `router.json`，由后台启动器、服务管理命令和产品适配器读取。前台 `supervisor` 和查询 CLI 不读取该文件。例如安装时指定 `--port 43131`，请在前台启动、查询或打开控制台前执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43131`。浏览器地址也要改用相同端口。
 
 <a id="service"></a>

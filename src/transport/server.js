@@ -8,6 +8,7 @@ import { isKnownProduct } from '../core/products.js'
 import { validObservationFilters } from '../core/observation.js'
 import { normalizeNodeId, UUID } from '../core/identity.js'
 import { messageBodyError, validText } from '../core/text.js'
+import { ConsoleAuthError } from '../runtime/console-auth.js'
 
 const MAX_BODY = 20_000
 // A one-byte control character can take six bytes in JSON, plus the envelope.
@@ -64,6 +65,7 @@ const consoleAssets = new Map([
   ['/console/', ['index.html', 'text/html; charset=utf-8']],
   ['/console/network', ['network.html', 'text/html; charset=utf-8']],
   ['/console/network.js', ['network.js', 'text/javascript; charset=utf-8']],
+  ['/console/admin-session.js', ['admin-session.js', 'text/javascript; charset=utf-8']],
   ['/console/pairing-invite.js', ['pairing-invite.js', 'text/javascript; charset=utf-8']],
   ['/console/network.css', ['network.css', 'text/css; charset=utf-8']],
   ['/console/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -76,8 +78,10 @@ const browserHeaders = {
   'x-frame-options': 'DENY'
 }
 
-export function createRouterServer({ router, store, token, observerToken, adminToken, nodeId, network }) {
+export function createRouterServer({ router, store, token, observerToken, adminToken, nodeId, network, consoleAuth,
+  now = () => Date.now() }) {
   if (!router || !store || typeof token !== 'string' || token.length < 32) throw new TypeError('Router, store, and a 32-character local token are required')
+  if (typeof now !== 'function') throw new TypeError('A clock function is required')
   if (observerToken !== undefined && (typeof observerToken !== 'string' || observerToken.length < 32 || observerToken === token)) throw new TypeError('Observation token must be distinct from the adapter token and at least 32 characters')
   if (adminToken !== undefined && (typeof adminToken !== 'string' || adminToken.length < 32 || adminToken === token || adminToken === observerToken)) throw new TypeError('Administration token must be distinct from other credentials and at least 32 characters')
   if (router.store && router.store.nodeId !== store.nodeId) throw new TypeError('Router node ID does not match database node ID')
@@ -90,31 +94,49 @@ export function createRouterServer({ router, store, token, observerToken, adminT
   // HttpOnly session cookie. This keeps the console convenient without
   // putting the bearer token in the address bar or asking the user to paste it.
   const consoleSessions = new Map()
+  const removeConsoleRevocation = consoleAuth?.onRevoke?.(() => {
+    access?.revokeAll()
+  })
   const consoleSessionTtlMs = 30 * 60 * 1000
   const pruneConsoleSessions = () => {
-    const now = Date.now()
-    for (const [session, expiresAt] of consoleSessions) if (expiresAt <= now) consoleSessions.delete(session)
+    const currentTime = now()
+    for (const [session, expiresAt] of consoleSessions) if (expiresAt <= currentTime) consoleSessions.delete(session)
     while (consoleSessions.size > 128) consoleSessions.delete(consoleSessions.keys().next().value)
   }
   const issueConsoleSession = () => {
     pruneConsoleSessions()
     const session = randomUUID()
-    consoleSessions.set(session, Date.now() + consoleSessionTtlMs)
+    consoleSessions.set(session, now() + consoleSessionTtlMs)
     return session
   }
-  const consoleSessionMatches = header => {
+  const cookieForConsoleSession = session => `sesswire_console=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`
+  const consoleSessionId = header => {
     pruneConsoleSessions()
-    if (typeof header !== 'string') return false
+    if (typeof header !== 'string') return null
     const match = /(?:^|;\s*)sesswire_console=([^;]+)/.exec(header)
-    if (!match) return false
+    if (!match) return null
     const expiresAt = consoleSessions.get(match[1])
-    return Number.isSafeInteger(expiresAt) && expiresAt > Date.now()
+    return Number.isSafeInteger(expiresAt) && expiresAt > now() ? match[1] : null
   }
+  const refreshConsoleSession = session => {
+    const expiresAt = consoleSessions.get(session)
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= now()) return null
+    consoleSessions.set(session, now() + consoleSessionTtlMs)
+    return cookieForConsoleSession(session)
+  }
+  const consoleSessionMatches = header => consoleSessionId(header) !== null
   let stopping = false
   const server = createServer({ maxHeaderSize: 4096 }, (req, res) => {
+    const requestConsoleSession = consoleSessionId(req.headers.cookie)
+    let renewConsoleSessionOnResponse = false
     const finish = (status, body) => {
       if (res.destroyed || res.writableEnded) return
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+      const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+      if (status < 400 && renewConsoleSessionOnResponse && requestConsoleSession) {
+        const cookie = refreshConsoleSession(requestConsoleSession)
+        if (cookie) headers['set-cookie'] = cookie
+      }
+      res.writeHead(status, headers)
       res.end(JSON.stringify(body))
     }
 
@@ -125,15 +147,18 @@ export function createRouterServer({ router, store, token, observerToken, adminT
       if (req.headers.host !== expectedHost || hostHeaders.length !== 1) throw new HttpError(403, 'local-origin-required')
       const isObserver = req.url === '/v1/observe' && observerToken !== undefined
       const isAdmin = req.url?.startsWith('/v1/admin/') && adminToken !== undefined
-      const isNetwork = access && req.url.startsWith('/v1/network/')
+      const isNetwork = network && req.url.startsWith('/v1/network/')
       const consoleRoot = observerToken !== undefined && req.method === 'GET' && req.url === '/'
       const asset = observerToken === undefined ? undefined : consoleAssets.get(req.url)
       const browserConsoleSession = isObserver && consoleSessionMatches(req.headers.cookie)
       const browserTicket = access && req.method === 'POST' && req.url === '/v1/admin/network/ticket'
       const browserAdminRename = isAdmin && req.method === 'POST' && req.url === '/v1/admin/session/rename'
+      const consoleAdminRoute = req.url?.startsWith('/v1/console/admin/')
+      const consoleAdminRename = browserAdminRename && req.headers['x-sesswire-console-session'] !== undefined
       const sameOrigin = 'http://' + expectedHost
-      if (isNetwork ? req.headers.origin !== sameOrigin :
+      if (isNetwork || consoleAdminRoute || consoleAdminRename ? req.headers.origin !== sameOrigin :
           req.headers.origin !== undefined && ((!isObserver && !asset && !consoleRoot && !browserTicket && !browserAdminRename) || req.headers.origin !== sameOrigin)) throw new HttpError(403, 'local-origin-required')
+      renewConsoleSessionOnResponse = requestConsoleSession !== null
       if (consoleRoot) {
         res.writeHead(302, { ...browserHeaders, location: '/console/' })
         return res.end()
@@ -143,34 +168,83 @@ export function createRouterServer({ router, store, token, observerToken, adminT
         const data = await readFile(new URL('../console/' + filename, import.meta.url))
         if (res.destroyed || res.writableEnded) return
         const headers = { ...browserHeaders, 'content-type': contentType }
-        if (filename === 'index.html' || filename === 'network.html') headers['set-cookie'] = `sesswire_console=${issueConsoleSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`
+        if (filename === 'index.html' || filename === 'network.html') {
+          const cookie = requestConsoleSession ? refreshConsoleSession(requestConsoleSession) : null
+          headers['set-cookie'] = cookie ?? cookieForConsoleSession(issueConsoleSession())
+        }
         res.writeHead(200, headers)
         return res.end(data)
       }
-      if (!isNetwork && !browserConsoleSession && !authMatches(req.headers.authorization, isObserver ? observerToken : isAdmin ? adminToken : token)) throw new HttpError(401, 'unauthorized')
+      if (consoleAdminRoute) {
+        if (req.method !== 'POST') throw new HttpError(404, 'not-found')
+      } else if (browserAdminRename) {
+        if (!authMatches(req.headers.authorization, adminToken) && !consoleAuth?.authorize(req.headers['x-sesswire-console-session'])) throw new HttpError(401, 'unauthorized')
+      } else if (!isNetwork && !browserConsoleSession && !authMatches(req.headers.authorization, isObserver ? observerToken : isAdmin ? adminToken : token)) {
+        throw new HttpError(401, 'unauthorized')
+      }
       if (req.method !== 'POST') throw new HttpError(404, 'not-found')
       if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new HttpError(415, 'json-required')
       const body = await readJson(req)
       if (!isObject(body)) throw new HttpError(400, 'object-required')
+      if (consoleAdminRoute) {
+        if (!consoleAuth) throw new HttpError(503, 'console-auth-unavailable')
+        const session = req.headers['x-sesswire-console-session']
+        if (req.url === '/v1/console/admin/unlock') {
+          if (!exactKeys(body, ['password']) || typeof body.password !== 'string') throw new HttpError(400, 'invalid-fields')
+          return finish(200, await consoleAuth.unlock(body.password, consoleSessionId(req.headers.cookie)))
+        }
+        if (req.url === '/v1/console/admin/status') {
+          if (!exactKeys(body, [])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, consoleAuth.status(session))
+        }
+        if (req.url === '/v1/console/admin/lock') {
+          if (!exactKeys(body, [])) throw new HttpError(400, 'invalid-fields')
+          return finish(200, consoleAuth.lock(session))
+        }
+        if (req.url === '/v1/console/admin/password/change') {
+          if (!exactKeys(body, ['currentPassword', 'newPassword']) || typeof body.currentPassword !== 'string' || typeof body.newPassword !== 'string') {
+            throw new HttpError(400, 'invalid-fields')
+          }
+          return finish(200, await consoleAuth.changePassword(session, body.currentPassword, body.newPassword))
+        }
+        throw new HttpError(404, 'not-found')
+      }
       // The first activation loads certificate modules, which can exceed the
       // idle limit on a cold disk. The body is complete, so allow the work to finish.
       if (isNetwork || (isAdmin && req.url.startsWith('/v1/admin/network/'))) res.setTimeout(60_000)
       if (isNetwork) {
+        const action = req.url.slice('/v1/network/'.length)
         // Never mask an expired management grant with the read-only cookie.
-        if (req.url === '/v1/network/status' && req.headers.authorization === undefined && consoleSessionMatches(req.headers.cookie)) {
+        if (action === 'status' && req.headers.authorization === undefined && !req.headers['x-sesswire-console-session'] && consoleSessionMatches(req.headers.cookie)) {
           if (Object.keys(body).length) throw new HttpError(400, 'invalid-fields')
           const status = await network.execute('status', {})
           // Request IDs become pairing grants. Details require management access.
           return finish(200, { ...status, pending: [], pendingCount: status.pending.length })
         }
-        return finish(200, await access.browser(req.url.slice('/v1/network/'.length), body, req.headers.authorization))
+        if (consoleAuth?.authorize(req.headers['x-sesswire-console-session'])) {
+          if (action === 'exchange') throw new HttpError(401, 'unauthorized')
+          if (action !== 'status' && !consoleAuth.authorize(req.headers['x-sesswire-console-session'], { userAction: true })) {
+            throw new HttpError(401, 'console-admin-locked')
+          }
+          return finish(200, await network.execute(action, body))
+        }
+        if (!access) throw new HttpError(401, 'unauthorized')
+        return finish(200, await access.browser(action, body, req.headers.authorization))
       }
       if (isAdmin) {
+        if (req.url === '/v1/admin/console/password/reset') {
+          if (!exactKeys(body, []) || req.headers['x-sesswire-console-session'] !== undefined) throw new HttpError(400, 'invalid-fields')
+          if (!consoleAuth) throw new HttpError(503, 'console-auth-unavailable')
+          return finish(200, await consoleAuth.resetPassword())
+        }
         if (req.url === '/v1/admin/session/rename') {
           if (!exactKeys(body, ['address', 'nickname']) || !UUID.test(body.address) ||
               !(body.nickname === null || (typeof body.nickname === 'string' && validText(body.nickname) && body.nickname.length <= 256))) {
             throw new HttpError(400, 'invalid-session-nickname')
           }
+          if (consoleAuth?.authorize(req.headers['x-sesswire-console-session'], { userAction: true })) {
+            if (req.headers.origin !== sameOrigin) throw new HttpError(403, 'local-origin-required')
+          } else if (!authMatches(req.headers.authorization, adminToken)) throw new HttpError(401, 'unauthorized')
           return finish(200, store.adminRenameSession(body.address, body.nickname))
         }
         if (req.url === '/v1/admin/nickname/transfer') {
@@ -379,6 +453,8 @@ export function createRouterServer({ router, store, token, observerToken, adminT
     }
 
     void handle().catch(error => {
+      if (error instanceof ConsoleAuthError) return finish(error.status, { error: error.code,
+        ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }) })
       if (error?.code === 'ambiguous-target') return finish(409, { error: error.code, hint: 'Use an exact short code, qualified by node if needed.' })
       if (Number.isInteger(error?.errcode) || error?.code?.startsWith('SQLITE_') ||
           error?.code?.startsWith('ERR_SQLITE_') || error?.code === 'ERR_INVALID_STATE') return finish(503, { error: 'storage-unavailable' })
@@ -424,6 +500,7 @@ export function createRouterServer({ router, store, token, observerToken, adminT
     },
     address() { return server.address() },
     async close() {
+      removeConsoleRevocation?.()
       if (!server.listening) return
       stopping = true
       server.closeAllConnections()

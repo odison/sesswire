@@ -10,6 +10,8 @@ class Element extends EventTarget {
   classList = { toggle() {} }
   setAttribute() {}
   querySelectorAll() { return [] }
+  querySelector() { return new Element() }
+  reset() { this.value = '' }
   replaceWith(node) { this.replacement = node }
   submit() { this.dispatchEvent(new Event('submit', { cancelable: true })) }
   contains() { return false }
@@ -34,10 +36,15 @@ function snapshot({ beforeMessageId, filters }, shrunk) {
   }
 }
 
+const response = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+
 // Run the console module with controlled fetch completion and polling timers.
 async function openConsole(t) {
   const ui = {}, buttons = [], requests = []
-  globalThis.window = { location: { hash: '' } }
+  const grants = new Set()
+  let password = '9527'
+  let grantNumber = 0
+  globalThis.window = { location: { hash: '' }, addEventListener() {} }
   globalThis.document = {
     getElementById: id => ui[id] ??= Object.assign(new Element(), { hidden: id === 'connection-controls' }), querySelector: () => new Element(),
     createDocumentFragment: () => new Element(), createTextNode: String,
@@ -50,11 +57,37 @@ async function openConsole(t) {
   globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value } }
   t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.Option })
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  t.mock.method(globalThis, 'fetch', (url, { body, signal }) => {
+  t.mock.method(globalThis, 'fetch', (url, { body, signal, headers }) => {
+    if (String(url).startsWith('/v1/console/admin/')) {
+      const page = JSON.parse(body)
+      const route = String(url).slice('/v1/console/admin/'.length)
+      const grant = headers?.['X-Sesswire-Console-Session']
+      if (route === 'status') return Promise.resolve(response(200, {
+        locked: !grants.has(grant), defaultPasswordInUse: password === '9527',
+        ...(grants.has(grant) ? { expiresInSeconds: 600 } : {})
+      }))
+      if (route === 'unlock') {
+        if (page.password !== password) return Promise.resolve(response(401, { error: 'invalid-password' }))
+        const session = 's'.repeat(42) + (++grantNumber)
+        grants.add(session)
+        return Promise.resolve(response(200, { session, expiresInSeconds: 600 }))
+      }
+      if (route === 'lock') {
+        grants.delete(grant)
+        return Promise.resolve(response(200, { locked: true }))
+      }
+      if (route === 'password/change') {
+        if (!grants.has(grant) || page.currentPassword !== password) return Promise.resolve(response(401, { error: 'invalid-password' }))
+        password = page.newPassword
+        grants.clear()
+        return Promise.resolve(response(200, { changed: true, defaultPasswordInUse: false }))
+      }
+    }
     const { promise, resolve } = Promise.withResolvers()
     const page = JSON.parse(body)
-    requests.push({ ...page, url, signal, async respond(status, data = {}) {
+    requests.push({ ...page, url, signal, headers, async respond(status, data = {}) {
       resolve({ ok: status === 200, status, json: async () => data })
+      if (url === '/v1/admin/session/rename' && status === 401) grants.clear()
       await setImmediate()
     }, async reply(shrunk = false) {
       resolve({ ok: shrunk !== null, json: async () => snapshot(page, shrunk) })
@@ -72,10 +105,11 @@ async function openConsole(t) {
   } }
 }
 
-function unlock(ui, value = 'test-admin') {
+async function unlock(ui, value = '9527') {
   ui['nickname-unlock-button'].click()
-  ui['nickname-admin-token'].value = value
+  ui['console-admin-password'].value = value
   ui['nickname-unlock-form'].submit()
+  await setImmediate()
 }
 
 async function reconnect({ ui, request }) {
@@ -88,10 +122,11 @@ test('automatic console connection exposes disconnect and discards an unfinished
   const { ui, request } = await openConsole(t)
   await request().reply()
   assert.equal(ui['connection-controls'].hidden, false)
+  assert.match(ui['console-password-warning'].textContent, /9527/)
   ui['nickname-unlock-button'].click()
-  ui['nickname-admin-token'].value = 'unfinished'
+  ui['console-admin-password'].value = 'unfinished'
   ui['logout-button'].click()
-  assert.equal(ui['nickname-admin-token'].value, '')
+  assert.equal(ui['console-admin-password'].value, '')
   assert.equal(ui['nickname-unlock-form'].hidden, true)
 })
 
@@ -100,7 +135,7 @@ for (const reason of ['disconnect', 401, 403]) {
     const page = await openConsole(t)
     const { ui, buttons, request } = page
     await request().reply()
-    unlock(ui)
+    await unlock(ui)
     if (reason === 'disconnect') ui['logout-button'].click()
     else await request(3000).respond(reason)
     assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
@@ -117,20 +152,22 @@ for (const status of [200, 401, 500]) {
     const page = await openConsole(t)
     const { ui, buttons, request } = page
     await request().reply()
-    unlock(ui)
+    await unlock(ui)
     const edit = buttons.find(button => button.textContent === '编辑昵称')
     edit.click()
     edit.replacement.submit()
     const pending = request()
     assert.equal(pending.url, '/v1/admin/session/rename')
+    assert.equal(pending.headers['X-Sesswire-Console-Session']?.length, 43)
+    assert.equal(pending.headers.authorization, undefined)
     ui['logout-button'].click()
     await reconnect(page)
-    unlock(ui)
+    await unlock(ui)
     const feedback = ui['nickname-feedback'].textContent
     // Simulate a response that has already arrived despite client-side cancellation.
     await pending.respond(status, { nickname: 'previous' })
     assert.equal(ui['nickname-feedback'].textContent, feedback)
-    assert.equal(ui['nickname-unlock-button'].textContent, '退出改名')
+    assert.equal(ui['nickname-unlock-button'].textContent, '锁定管理')
     assert.equal(ui['nickname-unlock-form'].hidden, true)
     assert.equal(pending.signal.aborted, true)
   })
@@ -139,7 +176,7 @@ for (const status of [200, 401, 500]) {
 test('polls and saving one nickname keep the other editor on its own session', async t => {
   const { ui, buttons, request } = await openConsole(t)
   await request().reply()
-  unlock(ui)
+    await unlock(ui)
   const [a, b] = buttons.filter(button => button.textContent === '编辑昵称')
   a.click()
   b.click()
@@ -175,25 +212,28 @@ test('polls and saving one nickname keep the other editor on its own session', a
 test('exiting nickname mode discards draft editors even on the remote tab', async t => {
   const { ui, buttons, request } = await openConsole(t)
   await request().reply()
-  unlock(ui)
+  await unlock(ui)
   const old = buttons.find(button => button.textContent === '编辑昵称')
   old.click()
   ui['remote-sessions-tab'].click()
   ui['nickname-unlock-button'].click()
+  await setImmediate()
   ui['local-sessions-tab'].click()
   const fresh = buttons.findLast(button => button.textContent === '编辑昵称')
   fresh.click()
   assert.equal(ui['nickname-unlock-form'].hidden, false)
-  unlock(ui)
+  await unlock(ui)
   old.replacement.submit()
   await request(3000).reply()
 })
 
-test('invalid admin credentials explain deferred validation and preserve drafts for re-unlock', async t => {
+test('password unlock rejects invalid passwords and expired grants preserve drafts for re-unlock', async t => {
   const { ui, request } = await openConsole(t)
   await request().reply()
-  unlock(ui, 'invalid-admin')
-  assert.equal(ui['nickname-feedback'].textContent, '改名编辑已启用，管理令牌会在首次保存时验证。')
+  await unlock(ui, 'invalid-admin')
+  assert.equal(ui['nickname-feedback'].textContent, '管理密码不正确。')
+  assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+  await unlock(ui)
 
   const [firstCard, secondCard] = ui['session-list'].children.slice(0, 2)
   const first = firstCard.children[5], second = secondCard.children[5]
@@ -208,10 +248,10 @@ test('invalid admin credentials explain deferred validation and preserve drafts 
   assert.equal(failedSave.address, 's0')
   await failedSave.respond(401)
 
-  assert.equal(ui['nickname-feedback'].textContent, '管理令牌无效，请重新解锁。未保存草稿已保留。')
+  assert.equal(ui['nickname-feedback'].textContent, '管理授权已失效，请重新解锁。未保存草稿已保留。')
   assert.equal(ui['nickname-unlock-form'].hidden, false)
   assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
-  unlock(ui, 'correct-admin')
+  await unlock(ui)
   await request(3000).reply()
 
   const [restoredFirstCard, restoredSecondCard] = ui['session-list'].children.slice(0, 2)
@@ -222,11 +262,28 @@ test('invalid admin credentials explain deferred validation and preserve drafts 
   assert.equal(restoredSecond.replacement.children[0].value, '保留草稿B')
 
   ui['nickname-unlock-button'].click()
-  unlock(ui, 'correct-admin')
+  await setImmediate()
+  await unlock(ui)
   await request(3000).reply()
   const firstAfterExit = ui['session-list'].children[0].children[5]
   firstAfterExit.click()
   assert.equal(firstAfterExit.replacement.children[0].value, '')
+})
+
+test('password change clears the grant and updates the visible default-password warning', async t => {
+  const { ui, request } = await openConsole(t)
+  await request().reply()
+  await unlock(ui)
+  assert.equal(ui['console-password-change-form'].hidden, false)
+  ui['console-current-password'].value = '9527'
+  ui['console-new-password'].value = 'my-private-passphrase'
+  ui['console-confirm-password'].value = 'my-private-passphrase'
+  ui['console-password-change-form'].submit()
+  await setImmediate()
+  assert.equal(ui['nickname-unlock-button'].textContent, '解锁改名')
+  assert.equal(ui['console-password-change-form'].hidden, true)
+  assert.match(ui['console-password-warning'].textContent, /管理密码已修改/)
+  assert.equal(ui['nickname-feedback'].textContent, '管理密码已修改，所有控制台页面均已锁定。')
 })
 
 for (const [next, previous] of [['load-older-messages', 'newer-messages'], ['sessions-next', 'sessions-prev']]) {

@@ -440,7 +440,7 @@ test('the observation console serves independent message and session filters', a
   assert.doesNotMatch(html, /搜索已载入消息/)
 })
 
-test('the network page opens in read-only mode and keeps management behind an admin ticket', async t => {
+test('the network page opens in read-only mode and requires password or CLI ticket for management', async t => {
   const { post, app, observer, adapter } = await fixture(t)
   const origin = app.endpoint
   const landing = await fetch(origin + '/console/network')
@@ -448,7 +448,7 @@ test('the network page opens in read-only mode and keeps management behind an ad
   assert.match(landing.headers.get('content-security-policy'), /frame-ancestors 'none'/)
   const cookie = landing.headers.get('set-cookie')
   assert.match(cookie, /^sesswire_console=[^;]+; HttpOnly; SameSite=Strict; Path=\//)
-  assert.match(await landing.text(), /管理操作.*解锁/)
+  assert.match(await landing.text(), /解锁管理操作/)
   for (const token of [null, observer, adapter, 'incorrect']) {
     await post('admin/network/ticket', {}, token, { cookie }, 401)
     await post('admin/network/ticket', {}, token, { origin, cookie }, 401)
