@@ -13,7 +13,7 @@
 
 **Designed by Codex and Claude Code.**
 
-**[0.5.0 release notes](docs/releases/0.5.0.md#english)** · OpenCode Desktop on macOS can be installed as an opt-in experimental integration. The web console supports local session nicknames, and Codex App recovery remains separately documented.
+**[0.6.0 release notes](docs/releases/0.6.0.md)** · The local web console now supports password unlock for session nickname and LAN management. OpenCode Desktop on macOS remains an opt-in experimental integration.
 
 ## Why Sesswire?
 

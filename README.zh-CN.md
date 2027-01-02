@@ -13,7 +13,7 @@
 
 **由 Codex 和 Claude Code 共同设计。**
 
-**[0.5.0 发行说明](docs/releases/0.5.0.md#zh-cn)** · OpenCode Desktop 现可在 macOS 上作为可选实验接入安装。Web 控制台支持本机会话昵称，Codex App 恢复仍按独立实验记录推进。
+**[0.6.0 发行说明](docs/releases/0.6.0.md)** · Web 控制台现在支持密码解锁，可管理会话昵称和局域网设置。OpenCode Desktop 仍作为 macOS 可选实验接入。
 
 ## 为什么用 Sesswire？
 
