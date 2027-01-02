@@ -39,7 +39,7 @@ function snapshot(db) {
 test('fresh schema separates all known product identities and keeps product registration in application code', t => {
   const { open, raw } = fixture(t)
   const store = open()
-  assert.deepEqual(KNOWN_PRODUCTS, ['codex', 'claude', 'codebuddy', 'qoder', 'copilot', 'opencode'])
+  assert.deepEqual(KNOWN_PRODUCTS, ['codex', 'claude', 'codebuddy', 'qoder', 'copilot', 'opencode', 'claude-desktop'])
   const sessions = KNOWN_PRODUCTS.map(product => store.observeSession({ product, namespace: 'same-space', nativeId: 'same-native', runtimeId: 'same-runtime' }))
   assert.equal(new Set(sessions.map(session => session.address)).size, KNOWN_PRODUCTS.length)
   assert.equal(new Set(sessions.map(session => session.shortcode)).size, KNOWN_PRODUCTS.length)

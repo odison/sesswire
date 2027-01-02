@@ -1,0 +1,5 @@
+{
+  "name": "sesswire-desktop",
+  "version": "0.0.2",
+  "description": "Experimental manual Sesswire messaging for Claude Desktop Chat using the local router"
+}
