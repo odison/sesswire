@@ -90,7 +90,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     const migration = migrationChanges(record, selection)
     const apply = async prepare => {
       if ((windows || mac) && values.uninstall === undefined) await installLaunchers(root, platform)
-      return configure({ root, current: paths.current, selection, record, prepare, rollback: values.rollback })
+      return configure({ root, current: paths.current, selection, record, prepare, platform, rollback: values.rollback })
     }
     if (values.uninstall !== undefined) {
       if (selection.all && state.current) {
@@ -109,7 +109,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     if (!id) throw new Error('No previous release available')
     const configured = process.env.SESSWIRE_URL || process.env.SESSWIRE_PORT || await readOptional(join(root, 'router.json'))
     const beforeRollback = async prepare => {
-      const undo = await withdrawIncompatible({ root, current: paths.current, target: join(paths.versions, id), record, prepare })
+      const undo = await withdrawIncompatible({ root, current: paths.current, target: join(paths.versions, id), record, prepare, platform })
       if (undo) record = await integrations(root)
       return undo
     }
@@ -132,7 +132,7 @@ export async function install(args, { readUser = readUserEnvironment, startupDir
     return recoverDatabase(root, paths, state, current, service, values['confirm-message-loss'], async plan => {
       if (!plan) return
       const record = await integrations(root)
-      await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record, rollback: true })
+      await configure({ root, current: paths.current, selection: reverseMigration(record, plan), record, platform, rollback: true })
     })
   })
 }

@@ -83,7 +83,9 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 当前版本会将根路径 `/` 重定向到控制台。若看到 `{"error":"unauthorized"}`，请使用上面的完整地址，只替换实际端口号，不加查询参数。保留 `127.0.0.1`，`localhost` 会收到 `403 local-origin-required`。
 
-浏览器自动取得 30 分钟的只读会话，过期时刷新即可。若浏览器限制 Cookie，仅在本机页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容，不要发到聊天或放在网址中。
+浏览器自动取得只读会话，连续 30 分钟没有页面请求后过期，控制台仍有请求时会自动续期。过期后刷新即可。若浏览器限制 Cookie，仅在本机页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容，不要发到聊天或放在网址中。
+
+首次升级到 0.6.0 或新建数据目录时，网页管理密码为 `9527`，不会强制修改。默认密码在改密前对所有能打开本机控制台的浏览器有效，页面会持续显示风险提示。首页昵称管理和网络管理共用密码。密码文件与安装版本分开保存，回退到 0.6.0 以前的版本时，旧版仍使用 `admin.token` 和原网络票据流程。
 
 **只在终端里查。** 下文的日常 `npm run` 和 `node .\src\cli\index.js` 查询都在 `app\current` 运行。`npm run console` 也会打开浏览器，和查询命令一样要求服务已启动。
 
@@ -150,6 +152,8 @@ Windows 上的 Codex CLI 0.177.4 使用默认后台服务时，新交互窗口�
 在 Windows 上的 Codex CLI 0.180.0 中，状态栏启动时若找不到提供者，Codex 会停止读取。后来即使 MCP 已连接，也可能需要重新打开会话或重新选择提供者。
 
 ### 选择 A：Claude Code
+
+安装器的 `claude` 选项仅接入 Claude Code 命令行。Claude Desktop 目前仅限 **Cowork**，普通 **Chat（聊天）** 暂不支持。
 
 ```powershell
 claude
@@ -267,6 +271,8 @@ node .\tools\probes\native\copilot-idle.mjs
 
 #### OpenCode Desktop 2.6.7（Windows 实验性）
 
+Mac 用户请看 [OpenCode Desktop 2.7.0 加装和排障](../operations/macos.md#opencode-desktop)。Mac 实机已确认新会话通过桌面窗口插件加入并在线。隔离的无界面测试另验证了授权和双向收发。以下命令用于 Windows。
+
 先确认 `opencode --version` 可以运行。测试使用 Windows 稳定版 Desktop 和 CLI 2.6.7。保存工作并退出 OpenCode 后，在干净的仓库根目录运行以下命令。已有旧版 Sesswire 服务或数据库时，先按本文的升级流程操作。
 
 ```powershell
@@ -293,7 +299,7 @@ node .\tools\probes\native\copilot-idle.mjs
 2. 重新打开桌面端，确认已启用 Sesswire。在本机服务上新建或切换到一个主会话，保持该标签页打开。子会话和远端会话无法独立加入。
 3. 关闭交互式 CLI，保留本机后台服务。让桌面端模型调用 `sesswire_join` 和 `sesswire_identity`，确认 `joined`、`online` 都为 `true`。用另一个会话向该短码发消息，并在桌面端关联回复，确认两端都能看到消息。
 
-Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。macOS Desktop 仍待验证。
+Windows 上的[可见窗口实测](../harness-compatibility.md#opencode-desktop-verification)使用临时配置和本地模拟模型。桌面端从常规插件目录发现安装器写入的 Sesswire，首次授权后，两个标签页在没有交互式 CLI 的情况下完成了四轮收发和关联回复。[自动验收脚本](../../tools/acceptance/opencode/README.md#include-desktop-in-the-windows-installer-test)另用无界面的 Drive 模式测试两个桌面进程。
 
 回退到不识别窗口插件的旧版时，安装器会在切换版本前撤销未改动的窗口插件。若插件有改动，回退会停止。请先备份并检查自定义文件，按第 7 节单独卸载桌面接入后再重试。重新升级后需再次选择 `opencode-desktop`。
 

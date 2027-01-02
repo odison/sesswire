@@ -36,6 +36,8 @@ npm run console
 
 `Login startup: configured` 表示已保存登录项，`Background service: healthy` 表示后台进程和路由器健康检查均通过。`npm run status` 显示当前节点 ID 和会话数。首次运行时[只读控制台](http://127.0.0.1:43129/console/)的会话列表可以为空。关闭网页不会停服。
 
+0.6.0 起，首页昵称管理和网络管理需要输入本机管理密码。默认密码为 `9527`，修改前任何能打开本机控制台的浏览器都可使用。它是公开默认值，不提供本机多用户隔离。管理授权在 10 分钟没有用户操作后锁定，详见[网络管理](network.md#pair)。
+
 **自定义端口**会写入 `router.json`，由后台启动器、服务管理命令和产品适配器读取。前台 `supervisor` 和查询 CLI 不读取该文件。例如安装时指定 `--port 43131`，请在前台启动、查询或打开控制台前执行 `unset SESSWIRE_URL` 和 `export SESSWIRE_PORT=43131`。浏览器地址也要改用相同端口。
 
 <a id="service"></a>
@@ -92,6 +94,8 @@ codex -a on-request
 
 ### Claude Code
 
+`--products claude` 仅接入 Claude Code 命令行。Claude Desktop 目前仅限 **Cowork**，普通 **Chat（聊天）** 暂不支持。
+
 安装器从本地 marketplace 安装插件。请使用能加载本地插件和 JavaScript Hook 模块的 Claude Code。
 
 ```sh
@@ -110,9 +114,52 @@ copilot
 
 确认扩展启动后，请模型调用 `sesswire_join`，报告短码和加入状态。
 
+<a id="opencode-desktop"></a>
+
+### OpenCode Desktop 2.7.0 稳定版（实验性）
+
+只选过 `opencode` 的用户已有 CLI 和服务端插件。常规升级不会自动加装窗口插件，打开桌面端时也就不会出现它的首次授权提示。**Sesswire 0.5.0 才加入 macOS 窗口插件安装项。** 下列命令需使用 0.5.0 或更新版本。
+
+**需要保持终端打开吗？**　通过窗口插件接入后，无需另开交互式 CLI。保持桌面标签页打开，确保 Sesswire 路由器和 OpenCode 本机服务都在运行。Mac 实机加装后，新会话在可见窗口中加入，本机会话列表显示 `OpenCode Desktop`，已加入且在线。该机的 Sesswire 已配置登录自启，尚未验证桌面端能否自行启动 OpenCode 本机服务。
+
+[无界面 Drive 测试](../harness-compatibility.md#opencode-desktop-verification)预先启动了 OpenCode 本机服务，全程没有打开交互式 CLI。两个桌面会话用本地模拟模型完成了四轮收发和关联回复，还验证了忙时排队、后台标签回复，以及窗口关闭期间的待投消息在重开后仅送达一次。隔离测试也验证了插件的加装、重复配置和单独移除。首次授权时，默认焦点在“稍后”按钮上。
+
+1. 保存工作并用 ⌘Q 退出 OpenCode。已有独立安装时，先按[升级说明](#upgrade)备份并停止 Sesswire 服务。确认同意升级数据库后，使用原来的普通用户，在干净的新版源码根目录执行以下命令。首次安装且没有旧数据库时，省略 `--confirm-upgrade`。
+
+   ```sh
+   opencode --version
+   sh ./install.sh --products opencode-desktop --confirm-upgrade
+   ```
+
+2. 此选项同时安装或核对 CLI 和服务端插件。交互安装时，先选择 OpenCode，再选择桌面插件。安装器会检查 `~/Applications` 和 `/Applications` 下的 `OpenCode.app`。放在其他位置时可直接用上面的命令。
+3. 按第 1 节检查 Sesswire 服务。如果安装器没有自动恢复后台服务，在运行目录执行 `npm run start:background`。重新打开 OpenCode Desktop，核对 Sesswire 的插件来源、`process` 和 `server-write` 两项权限，确认后再启用。安装器不会代为授权。
+4. 不开交互式 CLI，保持 OpenCode 本机服务运行。在一个新的本地主会话里输入“请调用 `sesswire_join`，再调用 `sesswire_identity`，报告短码、joined 和 online”。两项均为 `true` 后，保持标签页打开，按第 5 节验证收发和关联回复。
+
+**确认会话使用哪个入口**　同一段对话可以在桌面端打开，同时由 CLI 接收消息。在这台 Mac 的 Sesswire 运行目录执行下列命令，按短码找到在线会话，查看该行末尾的名称。
+
+```sh
+node src/cli/index.js sessions --limit 500
+```
+
+`OpenCode CLI` 表示当前由终端接入，收信时需保持终端会话打开。`OpenCode Desktop` 表示已通过窗口插件接入。验证桌面端独立收发时，请按第 4 步新建会话，避免两个入口同时打开同一会话。
+
+**本机在线，另一台电脑却看不到？**　新会话默认不共享。两台电脑已配对时，在 Mac 的网络管理页解锁，进入「会话目录」→「本机会话」，勾选新短码。该名片会发布给所有已信任的邻居。详见[共享与收发](network.md#round-trip)。
+
+**没有授权提示或出现 `opencode-no-open-window` 时**，先核对窗口插件的两个文件。已有授权时可能不会重复提示。
+
+```sh
+plugin="$HOME/Library/Application Support/rune-opencode.stable/plugins/sesswire-desktop"
+if [ -n "${RUNE_DIRS_ROOT:-}" ]; then
+  plugin="$RUNE_DIRS_ROOT/data/rune-opencode/plugins/sesswire-desktop"
+fi
+ls -l "$plugin/init.js" "$plugin/plugin.toml"
+```
+
+若设置了 `RUNE_DIRS_ROOT`，请让安装器和桌面端使用同一个绝对路径。检查是否使用了稳定版、原来的用户和本机主会话。不要手动删除已登记或自行编辑过的插件。仅撤下窗口插件用 `sh ./install.sh --uninstall opencode-desktop`，CLI 会保留。回退到 0.4.0 时也会先撤下未改动的窗口插件，重新升级后需再次选装。
+
 ## 5. 验证往返并停止
 
-把 `@ABCDE` 换成 Claude Code 或 Copilot 的实际短码，在 Codex 中输入以下请求。
+把 `@ABCDE` 换成接收会话的实际短码，在 Codex 中输入以下请求。
 
 ```text
 调用一次 sesswire_send，target 为 @ABCDE，body 为“PING MAC-01。请用 Sesswire 的回复工具关联本条消息，只回复一次 PONG MAC-01。”收到回复后报告正文和消息 ID，不再回信。

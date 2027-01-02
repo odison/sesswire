@@ -2,19 +2,20 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { desktopPluginFiles } from '../adapters/opencode/desktop-plugin.js'
+import { macDesktopRoot } from './opencode-macos.js'
 
 export const desktop = 'opencode-desktop'
 export const desktopEntries = ['init.js', 'plugin.toml']
 const id = 'sesswire-desktop'
 
-function profile(env, kind) {
-  const root = env.RUNE_DIRS_ROOT || env.APPDATA
+function profile(env, kind, platform) {
+  const root = env.RUNE_DIRS_ROOT || (platform === 'darwin' ? macDesktopRoot(env.HOME) : env.APPDATA)
   if (!root || !isAbsolute(root)) throw new Error('OpenCode Desktop requires an absolute APPDATA or RUNE_DIRS_ROOT.')
   return env.RUNE_DIRS_ROOT ? join(root, kind, 'rune-opencode') : join(root, 'rune-opencode.stable')
 }
 
-export function desktopDirectory(env) {
-  return join(profile(env, 'data'), 'plugins', id)
+export function desktopDirectory(env, platform = process.platform) {
+  return join(profile(env, 'data', platform), 'plugins', id)
 }
 
 async function stat(path) {
@@ -24,8 +25,11 @@ async function stat(path) {
 
 // Earlier builds already shipped a helper for Drive tests. Their installers
 // still reject the new registration, so check the installer as well.
-export async function supportsDesktop(target) {
-  for (const file of ['installer/opencode-desktop.js', 'adapters/opencode/desktop-window.cjs', 'adapters/opencode/desktop-helper.js']) {
+export async function supportsDesktop(target, platform = process.platform) {
+  const required = ['installer/opencode-desktop.js', 'adapters/opencode/desktop-window.cjs', 'adapters/opencode/desktop-helper.js']
+  // 0.4.0 shipped the window runtime but could only manage Windows profiles.
+  if (platform === 'darwin') required.push('installer/opencode-macos.js')
+  for (const file of required) {
     if (!(await stat(join(target, 'src', file)))?.isFile()) return false
   }
   return true
@@ -37,18 +41,19 @@ function conflict(detail) {
 
 // Desktop selects plugins by manifest ID, including higher-priority overrides.
 // Load the parser only after preparing the release. A fresh checkout has no dependencies.
-async function checkRegistrations(directory, env, current, owned) {
+async function checkRegistrations(directory, env, current, owned, platform) {
   const require = createRequire(import.meta.url)
-  const config = profile(env, 'config')
+  const config = profile(env, 'config', platform)
   for (const path of [dirname(config), config]) {
     const entry = await stat(path)
     if (entry && !entry.isDirectory()) conflict('expected a configuration directory without links')
   }
   // Mirror Desktop 2.6.7 scan_roots. Its CLI fallback ignores XDG_CONFIG_HOME.
   const roots = new Set([dirname(directory), join(config, 'plugins-override'),
-    join(dirname(profile(env, 'data')), 'rune-opencode', 'plugins')])
+    join(dirname(profile(env, 'data', platform)), 'rune-opencode', 'plugins')])
+  const home = platform === 'darwin' ? env.HOME : env.USERPROFILE
   if (env.OPENCODE_CONFIG_DIR) roots.add(resolve(env.OPENCODE_CONFIG_DIR, 'plugins'))
-  else if (env.USERPROFILE) roots.add(join(env.USERPROFILE, '.config/opencode/plugins'))
+  else if (home && isAbsolute(home)) roots.add(join(home, '.config/opencode/plugins'))
   for (const parent of roots) {
     const folder = await stat(parent)
     if (!folder) continue
@@ -87,9 +92,9 @@ export function verifyDesktop(files, changes, owned) {
   }
 }
 
-export async function prepareDesktop({ directory, current, files, changes, env, owned }) {
+export async function prepareDesktop({ directory, current, files, changes, env, owned, platform = process.platform }) {
   verifyDesktop(files, changes, owned)
-  await checkRegistrations(directory, env, current, owned)
+  await checkRegistrations(directory, env, current, owned, platform)
   const adapter = join(current, 'src/adapters/opencode')
   for (const name of ['desktop-helper.js', 'desktop-window.cjs']) {
     if (!(await stat(join(adapter, name)))?.isFile()) throw new Error('OpenCode Desktop release is missing ' + name)

@@ -13,7 +13,7 @@
 
 **由 Codex 和 Claude Code 共同设计。**
 
-**[0.4.0 发行说明](docs/releases/0.4.0.md#zh-cn)** · Web 控制台支持管理员设置、修改和清除本机会话昵称。Codex App 恢复和桌面端接入仍按独立实验记录。
+**[0.6.0 发行说明](docs/releases/0.6.0.md)** · Web 控制台现在支持密码解锁，可管理会话昵称和局域网设置。OpenCode Desktop 仍作为 macOS 可选实验接入。
 
 ## 为什么用 Sesswire？
 
@@ -44,12 +44,12 @@ Sesswire 结合了 *session*（会话）和 *wire*（线路）的意象，表达
 | Codex CLI | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 启用状态栏 provider 和自动加入后，符合条件的交互会话会自动加入；否则调用 `sesswire_join`。`codex exec` 不会自动加入。 |
 | Codex / ChatGPT app | 正式支持 | MCP 工具结果；Codex 桌面版可选概览卡片尚待实测 | 手动 | 每个新的应用会话都要调用 `sesswire_join`。 |
 | Claude Code | 正式支持 | 原生状态栏和 MCP 工具结果 | 自动 / 手动 | 安装时开启自动加入后，交互会话启动时加入；也可调用 `mcp__sesswire__join`。 |
-| Claude Desktop | 计划中 / 开发中 | 暂无 | 暂不可用 | 目前仍在探针阶段，尚未确认稳定的会话身份和收信适配方式。 |
+| Claude Desktop | 仅限 Cowork（开发中） | 待验证 | 待验证 | 请使用 **Cowork**，普通 **Chat（聊天）** 暂不支持。安装器的 `claude` 选项仅接入 Claude Code。 |
 | GitHub Copilot CLI | 实验性 | 工具结果，兼容时还会在终端状态栏追加 Sesswire 行 | 自动 / 手动 | 首次使用需批准本地扩展。自动加入按安装设置执行，关闭时调用 `sesswire_join`。 |
 | VS Code 中的 GitHub Copilot | 实验性 | 工具结果，常驻状态展示待验证 | 自动 / 手动 | 加载 Copilot CLI 扩展的聊天沿用其自动加入设置。手动加入时调用 `sesswire_join`。 |
 | Qoder CLI | 实验性 | 启动输出短码和工具结果 | 自动 / 手动 | SDK 启动命令按 `integrations.json` 设置自动加入；文件缺失时默认开启。启动时加 `--join` 可明确加入。每次启动都会新建 SDK 会话。 |
 | OpenCode CLI | 实验性 | MCP 工具结果 | 手动 | 每个新的交互式主会话调用 `sesswire_join`；子会话和一次性运行不能独立加入。 |
-| OpenCode Desktop 2.6.7 | Windows 实验性 | 原生工具结果 | 手动 | 选择 [`opencode-desktop`](docs/getting-started/install.md#opencode-desktop)，在桌面端批准窗口插件。无需保持终端会话。 |
+| OpenCode Desktop | 实验性。Windows 版 2.6.7 已验证可见窗口双向收发。macOS 版 2.7.0 已验证可见窗口加入并在线，双向收发通过无界面测试。 | 原生工具结果 | 手动 | 选择 `opencode-desktop`，并在桌面端授权。见 [Windows](docs/getting-started/install.md#opencode-desktop) 和 [macOS](docs/operations/macos.md#opencode-desktop)。 |
 | CodeBuddy | 探针阶段 | 暂无 | 暂不可用 | 已验证部分 MCP 和 Hook 接口，暂无正式收发适配器。 |
 
 验证标准和接入限制见[产品兼容性矩阵](docs/harness-compatibility.md)。
@@ -124,18 +124,22 @@ Windows 示例：
 .\install.ps1 -Products qoder
 ```
 
-macOS 示例：
+macOS 加装前请先按[升级说明](docs/operations/macos.md#upgrade)备份并停服。已有数据库时，确认同意升级后在所选命令末尾加上 `--confirm-upgrade`。只装过 `opencode` 的用户仍需[单独加装窗口插件](docs/operations/macos.md#opencode-desktop)。0.5.0 增加了可选的 Mac 桌面安装项。
 
 ```sh
 sh ./install.sh --products codex
 sh ./install.sh --products copilot --accept-experimental
+sh ./install.sh --products opencode
+sh ./install.sh --products opencode-desktop
 ```
 
-Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装 Windows 桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
+Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命令选一条即可。`opencode` 安装 CLI 和服务端插件，`opencode-desktop` 包含这两个入口并加装桌面窗口插件。两种安装都需要能运行 `opencode` 命令。要移除单个适配器，请使用[卸载选项](docs/getting-started/install.md#uninstall)。
 
 ### 2. 会话接入
 
 在你平常工作的项目目录打开产品窗口。适配器会自行读取本机凭据和 `router.json`，无需把路由器令牌写进产品配置。
+
+试用 **Claude Desktop** 接入时，请新建 **Cowork** 任务。普通 **Chat（聊天）** 会话暂不支持。下方 Claude Code 的接入步骤适用于命令行。
 
 **自动接入**
 
@@ -150,9 +154,10 @@ Copilot 属于实验性接入，需要接受实验功能。OpenCode 的两条命
 - **[VS Code 中的 Copilot](docs/getting-started/install.md#copilot-vscode)** 可调用 `sesswire_identity` 查看短码和加入状态。Windows 上已验证自动和手动加入，聊天窗口双向收发仍待验证。
 - **OpenCode CLI** 的每个新交互式主会话都要手动加入。如果只安装了 `opencode`，收信时需要保持终端会话打开。
 - **OpenCode Desktop 2.6.7（Windows）** 可以关闭终端，但要保持本机 OpenCode 后台服务运行。已安装 CLI 的用户可运行 `.\install.ps1 -Products opencode-desktop` [加装桌面插件](docs/getting-started/install.md#opencode-desktop)。重新打开桌面端，核对 Sesswire 插件来源及 `process`、`server-write` 权限，确认后启用。在每个新的本地主会话里粘贴下方提示词，加入后保持标签页打开。切换到其他标签页仍能收信。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
+- **OpenCode Desktop 2.7.0（macOS）** 需使用含 Mac 适配的版本[加装窗口插件](docs/operations/macos.md#opencode-desktop)。授权后，在新的本地主会话中使用下方提示词，再到本机会话列表核对短码对应的名称是否为 `OpenCode Desktop`。确认后，保持标签页打开，确保 OpenCode 本机服务运行，无需另开交互式 CLI。要让其他电脑主动发来消息，还需[共享新会话的名片](docs/operations/network.md#round-trip)。详见[实测范围](docs/harness-compatibility.md#opencode-desktop-verification)。
 - **Codex CLI** 在状态栏不可用、关闭自动加入或使用 `codex exec` 时，也要走这条路径。
 
-如果 OpenCode 桌面端能看到 `sesswire_join`，调用时却报 `opencode-no-open-window`，请先[检查桌面插件](docs/getting-started/install.md#opencode-no-open-window)。单独升级 OpenCode 不会给已有的 Sesswire 安装补上桌面插件。
+如果 OpenCode 桌面端能看到 `sesswire_join`，调用时却报 `opencode-no-open-window`，请按 [Windows](docs/getting-started/install.md#opencode-no-open-window) 或 [macOS](docs/operations/macos.md#opencode-desktop) 指南检查桌面插件。单独升级 OpenCode 不会给已有的 Sesswire 安装补上桌面插件。
 
 安装其他产品时，仍从第 1 节所述的同一个干净仓库运行命令，然后打开新的产品会话。手动接入的产品把下面的提示词粘贴到主会话中，子代理跳过。也可以把提示词写进项目的 `AGENTS.md` 或 `CLAUDE.md`，让会读取并执行它的 Agent 在首次处理任务时尝试加入。主动退出过的会话必须明确要求重新加入。
 
@@ -214,7 +219,7 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 *图中为演示数据。会话卡片分别显示加入状态和心跳状态。在线的 Agent 也可能正在忙。*
 
-只读会话有效期为 30 分钟，过期后刷新页面即可。若浏览器禁用 Cookie，仅在本机控制台的输入框里填入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容。请勿把令牌放进网址或聊天消息。
+只读 Cookie 在连续 30 分钟没有页面请求后过期，控制台仍有请求时会自动续期。过期后刷新页面即可重新建立只读会话。若浏览器禁用 Cookie，仅在本机控制台的输入框里填入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容。请勿把令牌放进网址或聊天消息。
 
 ### 在 PowerShell 中查询
 
@@ -236,7 +241,7 @@ npm run status
 | `node .\src\cli\index.js messages --limit 20` | 最近 20 条消息的正文、ID、回复关系和投递状态 |
 | `node .\src\cli\index.js message '<UUID>'` | 指定消息的收件人和每次投递尝试的记录 |
 
-把 `<UUID>` 换成消息列表里的完整 ID。Node 查询命令支持 `--json`。点击控制台的[网络管理](docs/operations/network.md#pair)即可查看连接状态。配对或共享时，用本机 `admin.token` 解锁管理 10 分钟，也可以运行 `npm run network -- open` 直接进入管理模式。
+把 `<UUID>` 换成消息列表里的完整 ID。Node 查询命令支持 `--json`。点击控制台的[网络管理](docs/operations/network.md#pair)即可查看连接状态。配对或共享时，在网页输入本机管理密码即可授权 10 分钟无操作；首次默认密码为 `9527`，改名前同机其他用户也能解锁。也可以运行 `npm run network -- open` 直接进入网络管理。
 
 ### 单独启动或停止路由器
 
@@ -310,7 +315,7 @@ git status --short --branch
 | B · Mac（已实测） | `sh ./install.sh --startup --products claude` |
 | B · 改用 Windows | `.\install.ps1 -Products claude -Startup` |
 
-1. **两端启用局域网。** 各自打开[本机控制台](http://127.0.0.1:43129/console/)，点「网络管理」。按页面提示找到本机 `admin.token`，仅在这台电脑上粘贴文件内容并点「解锁管理」。选择本机私有 IPv4，点「启用局域网」。在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。API 和控制台仍在 `127.0.0.1`。
+1. **两端启用局域网。** 各自打开[本机控制台](http://127.0.0.1:43129/console/)，点「网络管理」。输入本机管理密码解锁，首次默认密码为 `9527`。所有能打开本机控制台的浏览器都可在修改前使用该密码。选择本机私有 IPv4，点「启用局域网」。在防火墙中允许对方访问所选 TCP 端口（默认 `43130`）。API 和控制台仍在 `127.0.0.1`。
 2. **B 发邀请，A 发请求。** B 在「添加邻居」点「生成邀请」和「复制邀请」。通过可信渠道把整段文本传给 A。A 在网络管理页粘贴，点「发送配对请求」。B 在 2 分钟内只接收一个请求。邀请里有 B 的地址和身份信息，不含令牌或会话数据。
 3. **两端核对并确认。** 收到请求后另有 2 分钟供双方确认。各自把「待配对」中的对方节点 ID 和完整公钥指纹，与另一台电脑的「本机节点」逐项比对。全部一致后，A 给 B 取名 `dev`，B 给 A 取名 `desk`，各自勾选核对框并点「确认配对」，再分别点「检查连接」。
 4. **B 共享一个会话。** 配对后默认不共享。启动两端的产品并[加入会话](#2-会话接入)。B 在网络管理页勾选 Claude 会话，向所有已信任邻居发布名片。同步后，A 在控制台首页的「邻居共享」中核对 B 的完整地址和在线状态。关联回复无需 A 共享。
@@ -342,7 +347,11 @@ git status --short --branch
 
 ## 路线图
 
-**0.4.0 已实现 Web 控制台改昵称。** 本机控制台提供管理员解锁入口，可以在会话列表里设置、修改或清除本机会话的昵称。保存后，列表和搜索结果会更新。遇到重名时，控制台会显示路由器自动添加的数字后缀。短码、会话地址、已排队的消息和历史记录保持不变。管理令牌无效时，未保存草稿会保留，重新解锁后可以继续编辑。
+**0.5.0 — macOS OpenCode Desktop。** 安装器在明确选择后，可以在 macOS 上一起安装 OpenCode CLI、服务端插件和窗口插件。桌面接入仍属实验性，每个新的本地主会话都要手动加入。OpenCode 2.7.0 已通过 Mac 可见窗口加入验收，并在隔离无界面测试中通过双向收发。需要保持本机服务运行，桌面端自启服务、跨机收发和重启恢复仍未验证。
+
+**0.6.0 — 本机控制台密码解锁。** 首页昵称管理与网络管理共用本机密码。首次默认值为 `9527`，不强制改密；修改后，所有旧浏览器授权立即失效。管理操作在 10 分钟无用户操作后锁定，定时刷新不会延长授权。旧版本回退期间仍按旧版令牌流程管理。
+
+**0.4.0 — Web 控制台改昵称。** 本机控制台提供管理员解锁入口，可以在会话列表里设置、修改或清除本机会话的昵称。保存后，列表和搜索结果会更新。遇到重名时，控制台会显示路由器自动添加的数字后缀。短码、会话地址、已排队的消息和历史记录保持不变。管理令牌无效时，未保存草稿会保留，重新解锁后可以继续编辑。
 
 | 阶段 | 里程碑 |
 | --- | --- |

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { selectProducts, selectWindowsStartup } from '../../src/installer/selection.js'
+import { productCommand, selectProducts, selectWindowsStartup } from '../../src/installer/selection.js'
 
 const none = { install: {}, remove: [], all: false, experimental: false }
 const existing = { codex: { autoJoin: false }, claude: { autoJoin: true } }
@@ -97,7 +97,57 @@ test('OpenCode Desktop is a separate Windows opt-in with the shared manual CLI r
     { ...none, remove: ['opencode-desktop'] })
   assert.deepEqual(await selectProducts({ uninstall: 'opencode' }, { existing: both }),
     { ...none, remove: ['opencode-desktop', 'opencode'] })
-  await assert.rejects(selectProducts({ products: 'opencode-desktop' }, { platform: 'darwin' }), /Windows/)
+  await assert.rejects(selectProducts({ products: 'opencode-desktop' }, { platform: 'linux' }), /Windows.*macOS/)
+})
+
+test('macOS offers Desktop separately and never adds it during a CLI-only upgrade', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const existing = { opencode: { autoJoin: false } }
+  const both = { ...existing, 'opencode-desktop': { autoJoin: false } }
+  const options = { platform: 'darwin', existing, detected: Object.keys(both) }
+  assert.deepEqual(await selectProducts({ 'non-interactive': true }, options), none)
+  assert.deepEqual((await selectProducts({ products: 'opencode' }, options)).install, existing)
+  assert.deepEqual((await selectProducts({ products: 'opencode-desktop' }, options)).install, both)
+  const answers = ['', '', '', 'y']
+  const ask = () => answers.shift()
+  assert.deepEqual((await selectProducts({}, { ...options, ask })).install, existing)
+  assert.deepEqual((await selectProducts({}, { ...options, ask })).install, both)
+  assert.equal(answers.length, 0)
+})
+
+test('macOS detects the stable OpenCode bundle in user and system Applications', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'sw mac app '))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const system = join(home, 'system/Applications')
+  const find = () => productCommand('opencode-desktop', { platform: 'darwin', env: { HOME: home }, applications: system })
+  assert.equal(find(), undefined)
+  for (const folder of [system, join(home, 'Applications')]) {
+    const app = join(folder, 'OpenCode.app')
+    await mkdir(join(app, 'Contents'), { recursive: true })
+    await writeFile(join(app, 'Contents/Info.plist'), '')
+    assert.equal(find(), app)
+  }
+})
+
+test('macOS skips inaccessible Desktop candidates and still offers other products', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'sw mac probe '))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const user = join(home, 'Applications')
+  const system = join(home, 'system')
+  const app = join(system, 'OpenCode.app')
+  // A link loop makes stat fail on POSIX even if the tests run as root.
+  await symlink(user, user, 'junction')
+  await mkdir(join(app, 'Contents'), { recursive: true })
+  await writeFile(join(app, 'Contents/Info.plist'), '')
+  const options = { platform: 'darwin', env: { HOME: home, PATH: home }, applications: system }
+  assert.equal(productCommand('opencode-desktop', options), app)
+  await rm(app, { recursive: true })
+  await symlink(app, app, 'junction')
+  await writeFile(join(home, 'codex'), '', { mode: 0o700 })
+  const detected = ['codex', 'opencode-desktop'].filter(name => productCommand(name, options))
+  assert.deepEqual(detected, ['codex'])
+  const choice = await selectProducts({}, { platform: 'darwin', detected, ask: () => 'yes' })
+  assert.deepEqual(choice.install, { codex: { autoJoin: true } })
 })
 
 test('interactive choices default to no new integrations and automatic joining where available', async () => {
