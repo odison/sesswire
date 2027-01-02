@@ -94,7 +94,7 @@ codex -a on-request
 
 ### Claude Code
 
-`--products claude` 仅接入 Claude Code 命令行。Claude Desktop 目前仅限 **Cowork**，普通 **Chat（聊天）** 暂不支持。
+`--products claude` 仅接入 Claude Code 命令行。要在本分支试用 Claude Desktop，请按 [Cowork 实验插件指南](../experiments/claude-desktop-macos/README.md)手动上传 ZIP。普通 **Chat（聊天）** 暂不支持。
 
 安装器从本地 marketplace 安装插件。请使用能加载本地插件和 JavaScript Hook 模块的 Claude Code。
 
