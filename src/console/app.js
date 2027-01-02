@@ -1,4 +1,5 @@
 import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedStatus, targetProduct } from './filters.js'
+import { createConsoleAdminClient } from './admin-session.js'
 
 (() => {
   const POLL_MS = 3000
@@ -14,7 +15,9 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     'connection-error', 'observation', 'node-id', 'session-count', 'joined-count', 'online-count', 'message-count', 'refresh-button', 'logout-button', 'delivery-counts',
     'session-window', 'message-window', 'session-filter-count', 'session-search', 'session-product-filter', 'session-state-filter',
     'reset-sessions', 'sessions-prev', 'sessions-next', 'session-list', 'remote-session-list', 'remote-session-count',
-    'nickname-unlock-button', 'nickname-unlock-form', 'nickname-admin-token', 'nickname-unlock-cancel', 'nickname-feedback',
+    'nickname-unlock-button', 'nickname-unlock-form', 'console-admin-password', 'nickname-unlock-cancel', 'nickname-feedback',
+    'console-password-warning', 'console-password-change-form', 'console-current-password', 'console-new-password',
+    'console-confirm-password', 'console-password-change-cancel',
     'local-sessions-tab', 'remote-sessions-tab', 'local-sessions-panel', 'remote-sessions-panel', 'message-list', 'message-search',
     'message-session-filter', 'message-state-filter', 'message-filter-count', 'load-older-messages',
     'message-dates', 'custom-dates', 'message-from', 'message-to', 'date-error', 'reset-messages', 'latest-messages', 'newer-messages',
@@ -39,6 +42,7 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   let localPending = false
   let messagesPending = false
   let renameAccess = null
+  let consoleAdmin
   const nicknameDrafts = new Map()
   let sessionCards = new Map()
   const blankSessionFilter = () => ({ query: '', product: '', state: '', offset: 0 })
@@ -85,8 +89,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
 
   function showNicknameUnlock(show = true) {
     ui['nickname-unlock-form'].hidden = !show
-    if (show) ui['nickname-admin-token'].focus()
-    else ui['nickname-admin-token'].value = ''
+    if (show) ui['console-admin-password'].focus()
+    else ui['console-admin-password'].value = ''
   }
 
   function lockNicknames({ preserveDrafts = false } = {}) {
@@ -95,16 +99,42 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     if (!preserveDrafts) nicknameDrafts.clear()
     clearSessionCards()
     showNicknameUnlock(false)
+    ui['console-password-change-form'].reset()
+    ui['console-password-change-form'].hidden = true
     ui['nickname-unlock-button'].textContent = '解锁改名'
     nicknameFeedback('')
     if (!remoteTab) showSessions()
+  }
+
+  function updateConsoleAdmin(status) {
+    const unlocked = status.locked === false
+    if (unlocked) {
+      if (!renameAccess) renameAccess = { controller: new AbortController() }
+      showNicknameUnlock(false)
+      ui['console-password-change-form'].hidden = false
+      ui['nickname-unlock-button'].textContent = '锁定管理'
+      ui['console-password-warning'].textContent = status.defaultPasswordInUse === true
+        ? '默认密码 9527 仍在使用。同机任何能打开控制台的浏览器都可解锁，直到你主动修改。'
+        : status.defaultPasswordInUse === false
+          ? '管理密码仅保存在本机。忘记后可运行 sesswire console password reset 恢复为 9527。'
+          : '管理密码状态不可用，网页管理保持锁定。可运行 sesswire console password reset 恢复。'
+      return
+    }
+    if (renameAccess) lockNicknames({ preserveDrafts: true })
+    ui['console-password-change-form'].hidden = true
+    ui['nickname-unlock-button'].textContent = '解锁改名'
+    ui['console-password-warning'].textContent = status.defaultPasswordInUse === false
+      ? '管理密码已修改。忘记后可运行 sesswire console password reset 恢复为 9527。'
+      : status.defaultPasswordInUse === true
+        ? '默认密码为 9527。同机任何能打开此页面的浏览器都可使用，直到你主动修改。'
+        : '管理密码状态不可用，网页管理保持锁定。可运行 sesswire console password reset 恢复。'
   }
 
   async function renameSession(address, nickname, signal) {
     if (signal.aborted) return
     const response = await fetch('/v1/admin/session/rename', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + renameAccess.token },
+      headers: { 'content-type': 'application/json', 'X-Sesswire-Console-Session': consoleAdmin.session },
       body: JSON.stringify({ address, nickname }),
       credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
@@ -112,10 +142,11 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const result = await response.json().catch(() => ({}))
     if (signal.aborted) return
     if (response.status === 401) {
+      void consoleAdmin.refreshStatus().catch(() => {})
       lockNicknames({ preserveDrafts: true })
       nicknameFeedback(nicknameDrafts.size
-        ? '管理令牌无效，请重新解锁。未保存草稿已保留。'
-        : '管理令牌无效，请重新解锁。', true)
+        ? '管理授权已失效，请重新解锁。未保存草稿已保留。'
+        : '管理授权已失效，请重新解锁。', true)
       showNicknameUnlock(true)
       return
     }
@@ -737,8 +768,10 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   ui['session-state-filter'].addEventListener('change', () => changeSessions())
   ui['nickname-unlock-button'].addEventListener('click', () => {
     if (renameAccess) {
-      lockNicknames()
-      nicknameFeedback('已退出改名操作。')
+      nicknameDrafts.clear()
+      ui['nickname-unlock-button'].disabled = true
+      void consoleAdmin.lock().then(() => nicknameFeedback('已锁定管理操作。'))
+        .finally(() => { ui['nickname-unlock-button'].disabled = false })
       return
     }
     showNicknameUnlock(true)
@@ -746,16 +779,47 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
   ui['nickname-unlock-cancel'].addEventListener('click', () => showNicknameUnlock(false))
   ui['nickname-unlock-form'].addEventListener('submit', event => {
     event.preventDefault()
-    const value = ui['nickname-admin-token'].value.trim()
-    ui['nickname-admin-token'].value = ''
+    const value = ui['console-admin-password'].value
+    ui['console-admin-password'].value = ''
     if (!value) return
     if (renameAccess || ui.observation.hidden) return
-    renameAccess = { token: value, controller: new AbortController() }
-    showNicknameUnlock(false)
-    ui['nickname-unlock-button'].textContent = '退出改名'
-    nicknameFeedback(nicknameDrafts.size
-      ? `改名编辑已启用，管理令牌会在首次保存时验证。已保留 ${nicknameDrafts.size} 个未保存草稿。`
-      : '改名编辑已启用，管理令牌会在首次保存时验证。')
+    const submit = event.currentTarget.querySelector('button[type="submit"]')
+    submit.disabled = true
+    void consoleAdmin.unlock(value).then(() => {
+      nicknameFeedback(nicknameDrafts.size
+        ? `管理操作已解锁。已保留 ${nicknameDrafts.size} 个未保存草稿。`
+        : '管理操作已解锁。')
+    }).catch(error => {
+      const messages = {
+        'invalid-password': '管理密码不正确。',
+        'console-auth-cooldown': `尝试次数过多，请 ${error.retryAfterSeconds ?? '稍后'} 秒后重试。`,
+        'console-auth-unavailable': '本机密码状态不可用，请使用 CLI 重置后再试。'
+      }
+      nicknameFeedback(messages[error.code] || '无法解锁管理操作，请稍后重试。', true)
+      showNicknameUnlock(true)
+    }).finally(() => { submit.disabled = false })
+  })
+  ui['console-password-change-cancel'].addEventListener('click', () => {
+    ui['console-password-change-form'].reset()
+    ui['console-password-change-form'].hidden = true
+  })
+  ui['console-password-change-form'].addEventListener('submit', event => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const current = ui['console-current-password'].value
+    const next = ui['console-new-password'].value
+    const confirm = ui['console-confirm-password'].value
+    if (next !== confirm) return nicknameFeedback('两次输入的新密码不一致。', true)
+    const submit = event.currentTarget.querySelector('button[type="submit"]')
+    submit.disabled = true
+    void consoleAdmin.changePassword(current, next).then(() => {
+      form.reset()
+      nicknameFeedback('管理密码已修改，所有控制台页面均已锁定。')
+    }).catch(error => {
+      nicknameFeedback(error.code === 'invalid-password-policy'
+        ? '新密码至少 12 个字符。'
+        : error.code === 'invalid-password' ? '当前密码不正确。' : '无法修改管理密码，请稍后重试。', true)
+    }).finally(() => { submit.disabled = false })
   })
   ui['reset-sessions'].addEventListener('click', () => {
     for (const id of ['session-search', 'session-product-filter', 'session-state-filter']) ui[id].value = ''
@@ -779,6 +843,8 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     clearTimeout(timer)
     lastSuccessAt = null
     snapshot = null
+    nicknameDrafts.clear()
+    void consoleAdmin.lock().catch(() => {})
     lockNicknames()
     participants.clear()
     Object.assign(local, blankSessionFilter())
@@ -811,6 +877,21 @@ import { messageBounds, participantCode, sessionLabels, sharedMatches, sharedSta
     const trigger = [...ui['message-list'].querySelectorAll('[data-focus-key]')].find(button => button.dataset.focusKey === `details:${closedMessageId}`)
     trigger?.focus({ preventScroll: true })
   })
+
+  consoleAdmin = createConsoleAdminClient({ Channel: window.BroadcastChannel ?? null, onChange: updateConsoleAdmin })
+  void consoleAdmin.initialize().catch(() => updateConsoleAdmin({ locked: true, defaultPasswordInUse: null }))
+  let adminStatusTimer
+  let adminStatusActive = true
+  const refreshAdminStatus = async () => {
+    try { await consoleAdmin.refreshStatus() } catch { /* A failed status check cannot extend a grant. */ }
+    if (adminStatusActive) adminStatusTimer = setTimeout(refreshAdminStatus, 30_000)
+  }
+  adminStatusTimer = setTimeout(refreshAdminStatus, 30_000)
+  window.addEventListener('pagehide', () => {
+    adminStatusActive = false
+    clearTimeout(adminStatusTimer)
+    consoleAdmin.close()
+  }, { once: true })
 
   if (window.location.hash) {
     const fragment = window.location.hash.slice(1)

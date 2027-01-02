@@ -13,7 +13,7 @@
 
 **Designed by Codex and Claude Code.**
 
-**[0.5.0 release notes](docs/releases/0.5.0.md#english)** · OpenCode Desktop on macOS can be installed as an opt-in experimental integration. The web console supports local session nicknames, and Codex App recovery remains separately documented.
+**[0.6.0 release notes](docs/releases/0.6.0.md)** · The local web console now supports password unlock for session nickname and LAN management. OpenCode Desktop on macOS remains an opt-in experimental integration.
 
 ## Why Sesswire?
 
@@ -216,7 +216,7 @@ The read-only dashboard refreshes every three seconds and keeps your filters in 
 
 *Demo data. The session cards show membership and heartbeat status separately. An online agent may still be busy.*
 
-Reload the page to renew the 30-minute read-only session. If the browser blocks cookies, enter the contents of `%LOCALAPPDATA%\Sesswire\console.token` only in the local console prompt. Keep tokens out of URLs and chat.
+The read-only session cookie expires after 30 minutes without a page request. Active console requests renew it automatically. Reload the page after it expires. If the browser blocks cookies, enter the contents of `%LOCALAPPDATA%\Sesswire\console.token` only in the local console prompt. Keep tokens out of URLs and chat.
 
 ### Inspect the router from PowerShell
 
@@ -238,7 +238,7 @@ Look for `Sesswire node` followed by the node ID, session counts and message cou
 | `node .\src\cli\index.js messages --limit 20` | The latest 20 messages, their IDs, reply links and delivery states |
 | `node .\src\cli\index.js message '<UUID>'` | One message, each recipient and the evidence for each delivery attempt |
 
-Replace `<UUID>` with a full message ID. Node queries support `--json`. Open [网络管理](docs/operations/network.md#pair) from the dashboard to view network status. To pair or share, unlock management for ten minutes with the local `admin.token` or run `npm run network -- open`.
+Replace `<UUID>` with a full message ID. Node queries support `--json`. Open [网络管理](docs/operations/network.md#pair) from the dashboard to view network status. To pair or share, unlock with the local console password. The first-run default is `9527`; until it is changed, other users on the same computer can use it too. Management locks after ten minutes without user activity. You can also run `npm run network -- open`.
 
 ### Start or stop the router
 
@@ -304,7 +304,7 @@ If both routers are running, **pair them in the browser**. You can pair without 
 | B · Mac (tested) | `sh ./install.sh --startup --products claude` |
 | B · Windows alternative | `.\install.ps1 -Products claude -Startup` |
 
-1. **Enable LAN on both computers.** Open the [local console](http://127.0.0.1:43129/console/) on each computer. Click **网络管理** and follow the instructions to find the local `admin.token` file. Paste its contents on that computer only and click **解锁管理**. Choose the computer’s private IPv4 address and click **启用局域网**. Allow the other computer through the firewall on the selected TCP port (default `43130`). Keep the API and console on `127.0.0.1`.
+1. **Enable LAN on both computers.** Open the [local console](http://127.0.0.1:43129/console/) on each computer. Click **网络管理** and unlock with the local console password. The first-run default is `9527`, which remains available to any browser that can open the console until you change it. Choose the computer’s private IPv4 address and click **启用局域网**. Allow the other computer through the firewall on the selected TCP port (default `43130`). Keep the API and console on `127.0.0.1`.
 2. **Send the invitation from B to A.** Under **添加邻居** on B, click **生成邀请**, then **复制邀请**. Transfer the text privately to A, paste it into A’s network page and click **发送配对请求**. B opens a two-minute window for one pairing request. The text includes B’s address and identity, with no tokens or session data.
 3. **Confirm on both computers.** Once the request arrives, you have another two minutes. Under **待配对** on each screen, check the peer’s node ID and full public key fingerprint against **本机节点** on the other screen. If both match, name B `dev` on A and A `desk` on B. Tick the verification box and click **确认配对** on each computer, then **检查连接** in both directions.
 4. **Share one session on B.** Pairing leaves sessions private by default. Start the products and [join both sessions](#2-join-sessions). On B’s network page, select the Claude session to publish its card to all trusted peers. Check B’s address and online status under **邻居共享** on A’s dashboard. A can receive a linked reply without sharing its own card.
@@ -337,6 +337,8 @@ The [LAN proposal](docs/lan-peering.md) (Chinese) defines sharing controls and a
 ## Roadmap
 
 **0.5.0 — OpenCode Desktop on macOS.** The installer can add the OpenCode CLI, server and window plugins together on macOS when explicitly selected. The Desktop integration remains experimental and requires manual joining in each new local session. It has been verified with OpenCode 2.7.0 on a visible Mac window for joining and in isolated headless tests for two-way delivery. The local service must be running, and automatic service startup, cross-machine delivery and restart recovery remain unverified.
+
+**0.6.0 — local console password unlock.** The session nickname and network pages share one local password. The first-run default is `9527`, with no forced password change. Until changed, any browser that can open the local console can use it. Management locks after ten minutes without user activity, and polling does not extend the lease. Changing or resetting the password invalidates all old browser grants. Rolling back to an older release restores that release's token-based management behavior.
 
 **0.4.0 — edit nicknames in the web console.** The local console has an administrator-unlock control for setting, changing or clearing a local session's nickname directly in the session list. The list and search refresh with the saved name, including any suffix the router adds to resolve a conflict. The shortcode, session address, queued messages and message history stay unchanged. Invalid-token recovery preserves drafts until the operator unlocks again.
 

@@ -83,7 +83,9 @@ npm --prefix "$env:LOCALAPPDATA\Sesswire\app\current" run open-console
 
 当前版本会将根路径 `/` 重定向到控制台。若看到 `{"error":"unauthorized"}`，请使用上面的完整地址，只替换实际端口号，不加查询参数。保留 `127.0.0.1`，`localhost` 会收到 `403 local-origin-required`。
 
-浏览器自动取得 30 分钟的只读会话，过期时刷新即可。若浏览器限制 Cookie，仅在本机页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容，不要发到聊天或放在网址中。
+浏览器自动取得只读会话，连续 30 分钟没有页面请求后过期，控制台仍有请求时会自动续期。过期后刷新即可。若浏览器限制 Cookie，仅在本机页面提示时输入 `%LOCALAPPDATA%\Sesswire\console.token` 的内容，不要发到聊天或放在网址中。
+
+首次升级到 0.6.0 或新建数据目录时，网页管理密码为 `9527`，不会强制修改。默认密码在改密前对所有能打开本机控制台的浏览器有效，页面会持续显示风险提示。首页昵称管理和网络管理共用密码。密码文件与安装版本分开保存，回退到 0.6.0 以前的版本时，旧版仍使用 `admin.token` 和原网络票据流程。
 
 **只在终端里查。** 下文的日常 `npm run` 和 `node .\src\cli\index.js` 查询都在 `app\current` 运行。`npm run console` 也会打开浏览器，和查询命令一样要求服务已启动。
 

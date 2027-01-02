@@ -35,6 +35,7 @@ export function networkAccess(service, now = Date.now) {
         return { loggedOut: true }
       }
       return service.execute(action, body)
-    }
+    },
+    revokeAll() { tickets.clear(); sessions.clear() }
   }
 }

@@ -15,7 +15,7 @@
         <div>
           <p class="eyebrow">SESSWIRE / LOCAL OBSERVATION</p>
           <h1>本机观测</h1>
-          <p class="intro">查看本机消息、投递记录和邻居共享的会话。 <a href="/console/network" class="console-link">网络管理 →</a></p>
+          <p class="intro">查看本机消息、投递记录和邻居共享的会话。 <a href="/console/network" class="console-link" target="_blank" rel="noopener">网络管理 →</a></p>
         </div>
         <div class="header-tools">
           <div class="connection" role="status" aria-live="polite">
@@ -100,10 +100,17 @@
           </div>
           <aside class="panel session-panel" aria-labelledby="sessions-heading">
             <div class="section-header"><div><h2 id="sessions-heading">会话</h2><span id="session-window" class="muted"></span></div><button id="nickname-unlock-button" class="secondary" type="button">解锁改名</button></div>
+            <p id="console-password-warning" class="muted">默认密码为 <code>9527</code>。同机任何能打开此页面的浏览器都可使用，直到你主动修改。</p>
             <form id="nickname-unlock-form" class="nickname-unlock" hidden>
-              <label class="filter-field" for="nickname-admin-token">本机管理令牌<input id="nickname-admin-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+              <label class="filter-field" for="console-admin-password">本机管理密码<input id="console-admin-password" type="password" autocomplete="current-password" required></label>
               <div class="nickname-unlock-actions"><button type="submit">解锁</button><button id="nickname-unlock-cancel" class="secondary" type="button">取消</button></div>
-              <p class="muted">仅在本页内存中使用，不会写入网址、消息或配置。令牌位于本机数据目录的 <code>admin.token</code>。</p>
+            </form>
+            <form id="console-password-change-form" class="nickname-unlock" hidden>
+              <label class="filter-field" for="console-current-password">当前密码<input id="console-current-password" type="password" autocomplete="current-password" required></label>
+              <label class="filter-field" for="console-new-password">新密码<input id="console-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+              <label class="filter-field" for="console-confirm-password">再次输入新密码<input id="console-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+              <div class="nickname-unlock-actions"><button type="submit">修改密码</button><button id="console-password-change-cancel" class="secondary" type="button">取消</button></div>
+              <p class="muted">密码至少 12 个字符。修改后会立即锁定所有已解锁的控制台页面。</p>
             </form>
             <p id="nickname-feedback" class="notice" role="status" hidden></p>
             <div class="session-tabs" role="tablist" aria-label="会话范围">

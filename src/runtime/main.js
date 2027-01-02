@@ -6,6 +6,7 @@ import { ensureDataDirectory, ensureNodeId, loadLocalConfig, localPaths, readNod
 import { isRouterPort } from './port.js'
 import { acquireInstanceLock } from './instance-lock.js'
 import { isMain } from './is-main.js'
+import { createConsoleAuth } from './console-auth.js'
 
 export const SHUTDOWN_MESSAGE = Object.freeze({ type: 'sesswire:shutdown' })
 export const READY_MESSAGE = Object.freeze({ type: 'sesswire:ready' })
@@ -22,7 +23,9 @@ export async function startSesswire({ env = process.env, port = Number(env.SESSW
     const router = new Router(store)
     network = new NetworkService(root, nodeId)
     network.attachStore(store)
-    const server = createRouterServer({ router, store, token, observerToken, adminToken, network })
+    const consoleAuth = createConsoleAuth({ root })
+    await consoleAuth.initialize()
+    const server = createRouterServer({ router, store, token, observerToken, adminToken, network, consoleAuth })
     // A saved LAN binding must never displace the loopback management API.
     const address = await server.listen(port)
     await network.restore()

@@ -71,12 +71,16 @@ code { overflow-wrap: anywhere; font-size: 0.85rem; }
 .nickname-unlock { display: grid; gap: 10px; margin: -4px 0 16px; padding: 12px; border: 1px solid #34404d; border-radius: 7px; background: #10161d; }
 .nickname-unlock-actions { display: flex; gap: 8px; }
 .nickname-unlock .muted { line-height: 1.6; }
+.password-change { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.password-change button { align-self: end; }
+.password-change .hint { grid-column: 1 / -1; }
 .session-rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 7px; }
 .session-rename-form input { flex: 1 1 170px; min-width: 0; height: 32px; border: 1px solid #394858; border-radius: 5px; padding: 5px 8px; color: #d9e1e9; background: #10161d; font: inherit; font-size: .8rem; }
 .session-rename-form button { font-size: .74rem; }
 .notice { margin: -3px 0 16px; color: #e5c987; background: #e5c9870a; border-left: 2px solid #a58d52; padding: 8px 10px; font-size: 0.76rem; line-height: 1.65; }
 .empty { padding: 26px 0; text-align: center; color: #8997a7; font-size: 0.87rem; }
 .session-card, .message-card { border-top: 1px solid #2a3440; padding: 17px 0; }
+@media (max-width: 760px) { .password-change { grid-template-columns: minmax(0, 1fr); } }
 .session-card:first-child, .message-card:first-child { border-top: 0; padding-top: 0; }
 .session-card:last-child, .message-card:last-child { padding-bottom: 0; }
 .session-heading, .message-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
